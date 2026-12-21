@@ -598,6 +598,12 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
         if m.status != "fitted":
             continue
         X = raw if (frame is None or m.source == "discovered") else frame
+        if m.columns and set(m.columns) <= set(X.columns):
+            # a historian returns tags polled at their own times, joined with gaps: rows where none of this monitor's
+            # tags has a value say nothing to it, and would split one excursion into a run of one-point events
+            X = X[X[m.columns].notna().any(axis=1)]
+            if X.empty:
+                continue
         try:
             res = Monitor(m.monitor_id, store=monitor_store).process(X)
             ev = res.details.get("events")

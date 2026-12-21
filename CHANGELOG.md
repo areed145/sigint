@@ -19,3 +19,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Assets from Lattice: `sigint ops lattice-sync` and `sigint serve --lattice-assets` read assets and their tags from
   Lattice and watch their limits; alerts carry the Lattice id (#78).
 - An InfluxDB 2 source, `influx+http://`, for the home historian Relay writes (#38).
+
+### Fixed
+
+- A tag polled between other tags (a historian's joined rows, with gaps) alarms: each monitor sees only the rows
+  where its own tags have a value, so a limit's `on_delay` is met by a sparse SCADA poll instead of never.

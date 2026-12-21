@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The shared developer kit's work tracking: bug and gap issue forms, a pull request template that links its issue, a Triage workflow that keeps the `needs triage` label honest, a Drills workflow that runs the five drills in `relay/drill/` against each change, and a shorter "Working here" section in `CLAUDE.md`.
 - Alerts on Relay: a `relay+nats://` sink publishes `sigint.<site>.alert.opened`, `.updated` and `.closed` through an
   outbox in the state store, with one correlation per alert, and the kinds ship in the package (Ops OS #10, #12).
 - Causation on alert transitions: `updated` and `closed` name the alert's previous message, so a trace can walk back

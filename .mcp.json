@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "sigint": {
+      "type": "stdio",
+      "command": "${CLAUDE_PROJECT_DIR:-.}/.venv/bin/sigint",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

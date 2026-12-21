@@ -311,6 +311,27 @@ def test_a_short_excursion_raises_nothing(tmp_path):
     assert got == []
 
 
+def test_a_tag_polled_between_other_tags_still_alarms(tmp_path):
+    """A historian joins tags polled at their own times: the limit sees only its own tag's polls, not the gaps."""
+    la = _lattice(tmp_path, FakeLattice())
+    la.sync()
+    a = la.registry.get("lake-chest-freezer")
+    got: list[Alert] = []
+
+    class Sink:
+        def send(self, al: Alert) -> None:
+            got.append(al)
+
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[Sink()])
+    idx = pd.date_range(pd.Timestamp.now().floor("min"), periods=120, freq="1min")
+    temp = np.full(120, np.nan)
+    temp[::15] = np.r_[np.full(3, -18.0), np.full(3, -5.0), np.full(2, -18.0)]  # polled every 15 min, warm for 45
+    battery = np.full(120, 80.0)  # reported every minute, between the temperature polls
+    df = pd.DataFrame({a.tags["temperature"]: temp, a.tags["battery"]: battery}, index=idx)
+    run_asset(a, df, la.store, la.registry, events=log)
+    assert [al.transition for al in got] == ["open", "close"]
+
+
 # -- on a real Relay -------------------------------------------------------------------------------------------
 NATS = os.environ.get("NATS_SERVER") or shutil.which("nats-server")
 

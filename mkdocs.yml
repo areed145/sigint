@@ -63,69 +63,118 @@ markdown_extensions:
           class: diagram
           format: !!python/name:pymdownx.superfences.fence_code_format
 
+plugins:
+  - search
+  - redirects:
+      redirect_maps:
+        getting-started/index.md: tutorials/index.md
+        use-cases/01-quickstart.md: tutorials/first-monitor.md
+        use-cases/32-live-pi-console.md: tutorials/live-from-pi.md
+        getting-started/operate.md: reference/console.md
+        getting-started/cli.md: reference/cli.md
+        how-it-works/data-sources.md: how-to/connect-data-sources.md
+        how-it-works/agents.md: how-to/use-from-agents.md
+        how-it-works/deployment.md: how-to/deploy.md
+        operations/index.md: how-to/operate.md
+        screens/index.md: reference/screens.md
+        screens/api.md: reference/api-docs.md
+        screens/proposed.md: project/proposed-screens.md
+        screens/ui-plan.md: project/building-the-screens.md
+        how-it-works/boundary.md: explanation/scope.md
+        how-it-works/index.md: explanation/index.md
+        how-it-works/assets.md: explanation/assets.md
+        how-it-works/live-runs.md: explanation/live-runs.md
+        how-it-works/alerts.md: explanation/alerts.md
+        use-cases/10-three-stage-compressor.md: how-to/use-cases/10-three-stage-compressor.md
+        use-cases/11-well-decline.md: how-to/use-cases/11-well-decline.md
+        use-cases/12-gas-lift-field.md: how-to/use-cases/12-gas-lift-field.md
+        use-cases/13-pump-train.md: how-to/use-cases/13-pump-train.md
+        use-cases/14-esp-wells.md: how-to/use-cases/14-esp-wells.md
+        use-cases/15-allocation.md: how-to/use-cases/15-allocation.md
+        use-cases/16-column-unit.md: how-to/use-cases/16-column-unit.md
+        use-cases/17-multi-facility.md: how-to/use-cases/17-multi-facility.md
+        use-cases/18-pipeline-linepack.md: how-to/use-cases/18-pipeline-linepack.md
+        use-cases/19-metadata-qc.md: how-to/use-cases/19-metadata-qc.md
+        use-cases/20-equipment-health.md: how-to/use-cases/20-equipment-health.md
+        use-cases/21-flow-assurance.md: how-to/use-cases/21-flow-assurance.md
+        use-cases/22-leak-detection.md: how-to/use-cases/22-leak-detection.md
+        use-cases/23-alarm-floods.md: how-to/use-cases/23-alarm-floods.md
+        use-cases/24-soft-sensor.md: how-to/use-cases/24-soft-sensor.md
+        use-cases/25-energy.md: how-to/use-cases/25-energy.md
+        use-cases/26-emissions.md: how-to/use-cases/26-emissions.md
+        use-cases/27-deferment.md: how-to/use-cases/27-deferment.md
+        use-cases/28-health-scores.md: how-to/use-cases/28-health-scores.md
+        use-cases/29-instrument-air.md: how-to/use-cases/29-instrument-air.md
+        use-cases/30-compressor-types.md: how-to/use-cases/30-compressor-types.md
+        use-cases/31-batch-process.md: how-to/use-cases/31-batch-process.md
+        use-cases/index.md: how-to/use-cases/index.md
+
 nav:
   - Home: index.md
-  - Getting started:
-      - getting-started/index.md
-      - Your first monitor: use-cases/01-quickstart.md
-      - Live from PI, set up in the console: use-cases/32-live-pi-console.md
-      - The console: getting-started/operate.md
-      - Console or headless: getting-started/cli.md
-  - Concepts:
-      - how-it-works/index.md
-      - The boundary: how-it-works/boundary.md
-      - Assets and onboarding: how-it-works/assets.md
-      - Live runs and state: how-it-works/live-runs.md
-      - Alerts and hand-off: how-it-works/alerts.md
-  - Guides:
-      - use-cases/index.md
-      - Compressors and rotating equipment:
-          - Three-stage compressor: use-cases/10-three-stage-compressor.md
-          - Compressors by type: use-cases/30-compressor-types.md
-          - Instrument air: use-cases/29-instrument-air.md
-          - Pump train: use-cases/13-pump-train.md
-          - Equipment health and remaining life: use-cases/20-equipment-health.md
-          - Energy: use-cases/25-energy.md
-          - Health scores: use-cases/28-health-scores.md
-      - Wells and production:
-          - Well decline: use-cases/11-well-decline.md
-          - Gas-lift field: use-cases/12-gas-lift-field.md
-          - ESP wells: use-cases/14-esp-wells.md
-          - Allocation and virtual well tests: use-cases/15-allocation.md
-          - Deferment: use-cases/27-deferment.md
-      - Flow assurance and pipelines:
-          - Flow assurance: use-cases/21-flow-assurance.md
-          - Leak detection: use-cases/22-leak-detection.md
-          - Pipeline line pack: use-cases/18-pipeline-linepack.md
-      - Facilities and control:
-          - Column and control loops: use-cases/16-column-unit.md
-          - Multi-facility balance of plant: use-cases/17-multi-facility.md
-          - Soft sensors: use-cases/24-soft-sensor.md
-          - Batch processes: use-cases/31-batch-process.md
-      - Alarms, data and emissions:
-          - Alarm floods: use-cases/23-alarm-floods.md
-          - Metadata QC: use-cases/19-metadata-qc.md
-          - Emissions and flaring: use-cases/26-emissions.md
-      - Connecting:
-          - Data sources: how-it-works/data-sources.md
-          - Using Sigint from agents: how-it-works/agents.md
-      - Screens:
-          - screens/index.md
-          - REST API: screens/api.md
+  - Tutorials:
+      - tutorials/index.md
+      - Your first monitor: tutorials/first-monitor.md
+      - Live from PI, set up in the console: tutorials/live-from-pi.md
+  - How-to guides:
+      - how-to/index.md
+      - Use cases:
+          - how-to/use-cases/index.md
+          - Compressors and rotating equipment:
+              - Three-stage compressor: how-to/use-cases/10-three-stage-compressor.md
+              - Compressors by type: how-to/use-cases/30-compressor-types.md
+              - Instrument air: how-to/use-cases/29-instrument-air.md
+              - Pump train: how-to/use-cases/13-pump-train.md
+              - Equipment health and remaining life: how-to/use-cases/20-equipment-health.md
+              - Energy: how-to/use-cases/25-energy.md
+              - Health scores: how-to/use-cases/28-health-scores.md
+          - Wells and production:
+              - Well decline: how-to/use-cases/11-well-decline.md
+              - Gas-lift field: how-to/use-cases/12-gas-lift-field.md
+              - ESP wells: how-to/use-cases/14-esp-wells.md
+              - Allocation and virtual well tests: how-to/use-cases/15-allocation.md
+              - Deferment: how-to/use-cases/27-deferment.md
+          - Flow assurance and pipelines:
+              - Flow assurance: how-to/use-cases/21-flow-assurance.md
+              - Leak detection: how-to/use-cases/22-leak-detection.md
+              - Pipeline line pack: how-to/use-cases/18-pipeline-linepack.md
+          - Facilities and control:
+              - Column and control loops: how-to/use-cases/16-column-unit.md
+              - Multi-facility balance of plant: how-to/use-cases/17-multi-facility.md
+              - Soft sensors: how-to/use-cases/24-soft-sensor.md
+              - Batch processes: how-to/use-cases/31-batch-process.md
+          - Alarms, data and emissions:
+              - Alarm floods: how-to/use-cases/23-alarm-floods.md
+              - Metadata QC: how-to/use-cases/19-metadata-qc.md
+              - Emissions and flaring: how-to/use-cases/26-emissions.md
+      - Connect data sources: how-to/connect-data-sources.md
+      - Use Sigint from agents: how-to/use-from-agents.md
+      - Deploy: how-to/deploy.md
+      - Operate Sigint: how-to/operate.md
   - Reference:
       - reference/index.md
+      - The console: reference/console.md
+      - Command line: reference/cli.md
       - Detectors: reference/detectors.md
       - REST endpoints: reference/rest.md
       - Asset templates: reference/templates.md
       - Benchmarks: reference/benchmarks.md
       - Module stability: reference/stability.md
-  - Operations:
-      - operations/index.md
-      - Deployment: how-it-works/deployment.md
+      - Screens:
+          - reference/screens.md
+          - REST API docs: reference/api-docs.md
+  - Explanation:
+      - explanation/index.md
+      - The boundary: explanation/scope.md
+      - Assets and onboarding: explanation/assets.md
+      - Live runs and state: explanation/live-runs.md
+      - Alerts and hand-off: explanation/alerts.md
   - Project:
       - project/index.md
-      - Proposed monitoring screens: screens/proposed.md
-      - Building the screens: screens/ui-plan.md
+      - Plan: project/plan.md
+      - Roadmap: project/roadmap.md
+      - Gaps: project/gaps.md
+      - Proposed monitoring screens: project/proposed-screens.md
+      - Building the screens: project/building-the-screens.md
 
 validation:
   anchors: warn

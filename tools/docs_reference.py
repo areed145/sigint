@@ -40,7 +40,7 @@ def rest():
 
     spec = create_app().openapi()
     out = ["# REST endpoints", "", "The service is `sigint serve` (or the Docker image). Interactive documentation is at "
-           "`/docs` on a running service; see [the API screen](../screens/api.md). If `SIGINT_API_KEY` is set, send it "
+           "`/docs` on a running service; see [the API screen](api-docs.md). If `SIGINT_API_KEY` is set, send it "
            "as `X-API-Key`. Each endpoint wraps a function of the `sigint` package, named below. Generated from the "
            "OpenAPI spec by `tools/docs_reference.py`.", "", "## Data in requests", "", DATA_FORMATS.strip(), ""]
     ops = []
@@ -85,7 +85,7 @@ def _ops_section() -> list[str]:
            "Onboarding runs as a background job: `POST /ops/onboard` returns `{\"job\": id}`; poll `GET /ops/jobs/{id}` "
            "until `state` is `done` (the result is in `result`) or `failed` (`error`). Errors are 404 for an unknown "
            "asset, event, job or view, 409 when there is nothing to act on (no data, an expired plan) and 422 for a bad "
-           "value. See [scripting](../getting-started/cli.md#scripts-and-ci).", "",
+           "value. See [scripting](cli.md#scripts-and-ci).", "",
            "| Method | Path | What it does |", "|---|---|---|"]
     for path, methods in spec["paths"].items():
         if not path.startswith("/ops/"):

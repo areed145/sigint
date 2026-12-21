@@ -40,7 +40,7 @@ def test_event_spanning_two_runs_is_one_event_and_sinks_hear_each_transition():
                      through="2026-01-01 18:00")
     assert [t for t, _ in out] == ["escalate", "close"]
     recs = log.all()
-    assert len(recs) == 1 and recs[0].severity == "high" and recs[0].points == 8 and not recs[0].open
+    assert len(recs) == 1 and recs[0].severity == "critical" and recs[0].points == 8 and not recs[0].open
     assert recs[0].end.startswith("2026-01-01 13:00")
     assert [a.transition for a in sent] == ["open", "escalate", "close"] and sent[0].details["asset"] == "A"
     # a later, separate event is a new record; an open one with no flags in the next run closes
@@ -56,7 +56,7 @@ def test_query_filters_prefix_lookup_and_labels_reach_the_monitor():
     log.record("A", ENTRY, _ev("2026-01-01", "2026-01-01 01:00", 2.1), threshold=2.0)
     log.record("B", ENTRY, _ev("2026-01-03", "2026-01-03 01:00", 9.0), threshold=2.0)
     assert [r.asset for r in log.query()] == ["B", "A"]  # newest first
-    assert [r.asset for r in log.query(severity="high")] == ["B"]
+    assert [r.asset for r in log.query(severity="critical")] == ["B"]
     assert [r.asset for r in log.query(asset="A")] == ["A"]
     rec = log.query(asset="A")[0]
     assert log.get(rec.id[:6]).id == rec.id and log.get("zz") is None

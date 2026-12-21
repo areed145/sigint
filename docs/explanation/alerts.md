@@ -8,7 +8,7 @@ condition doesn't spam.
 stateDiagram-v2
   [*] --> Quiet
   Quiet --> Open: score above threshold
-  Open --> Escalated: severity rises (low → medium → high)
+  Open --> Escalated: severity rises (info → warning → critical)
   Escalated --> Escalated: worse again
   Open --> Closing: below threshold
   Escalated --> Closing: below threshold
@@ -16,7 +16,7 @@ stateDiagram-v2
   Closing --> Quiet: quiet for clear_after (default 15 min)
 ```
 
-Severity comes from the peak score relative to the threshold: under 2× is low, 2–4× medium, 4× or more high.
+Severity comes from the peak score relative to the threshold: under 2× is info, 2–4× warning, 4× or more critical.
 
 ## What an alert carries
 
@@ -25,7 +25,7 @@ Severity comes from the peak score relative to the threshold: under 2× is low, 
 | `source` | Series or asset id, for example `PAD-3/ESP-07` |
 | `kind` | `anomaly`, `forecast`, `drift`, `data_quality` or `limit` |
 | `transition` | `open`, `escalate` or `close` |
-| `severity` | `low`, `medium`, `high` |
+| `severity` | `info`, `warning`, `critical`, the scale `sigint.alert.*` carries on Relay (events kept with the old `low`, `medium`, `high` still read) |
 | `start`, `end` | When it started and, on close, when it ended |
 | `peak_score`, `threshold` | How far past normal it went |
 | `message` | One line for a person |

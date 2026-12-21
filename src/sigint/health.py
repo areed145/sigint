@@ -29,11 +29,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .alerts import normalize_severity
+
 GRADES = [(80.0, "good"), (60.0, "watch"), (40.0, "poor"), (-1.0, "critical")]
 
 DEFAULT_WEIGHTS: dict[str, float] = {
     # alerts
-    "alert_low": 10.0, "alert_medium": 25.0, "alert_high": 45.0,
+    "alert_info": 10.0, "alert_warning": 25.0, "alert_critical": 45.0,
     "recent_alert": 4.0, "recent_alert_cap": 15.0,
     # indices: penalty when an index reaches its bad level
     "index_max": 40.0,
@@ -103,6 +105,14 @@ def _ts(x: Any) -> pd.Timestamp | None:
     return None if pd.isna(t) else t
 
 
+_OLD_WEIGHT = {"info": "alert_low", "warning": "alert_medium", "critical": "alert_high"}
+
+
+def _alert_weight(w: dict, sev: str) -> float:
+    """The penalty for an open alert; weights given with the old names (``alert_high``) still count."""
+    return float(w.get(_OLD_WEIGHT[sev], w.get(f"alert_{sev}", DEFAULT_WEIGHTS[f"alert_{sev}"])))
+
+
 def _alert_factors(alerts: Any, as_of: pd.Timestamp | None, recent: pd.Timedelta, w: dict) -> list[HealthFactor]:
     if alerts is None:
         return []
@@ -110,13 +120,13 @@ def _alert_factors(alerts: Any, as_of: pd.Timestamp | None, recent: pd.Timedelta
         a.to_dict() if hasattr(a, "to_dict") else dict(a) for a in alerts]
     out, recent_pen = [], 0.0
     for a in rows:
-        sev = str(a.get("severity", "medium"))
+        sev = normalize_severity(a.get("severity"))
         name = str(a.get("message") or a.get("source") or a.get("kind") or "alert")
         end = _ts(a.get("end"))
         is_open = a.get("transition") != "close" and (end is None or (as_of is not None and end >= as_of))
         if is_open:
             out.append(HealthFactor(name=f"alert: {a.get('kind', 'anomaly')}", kind="alert",
-                                    penalty=w.get(f"alert_{sev}", w["alert_medium"]),
+                                    penalty=_alert_weight(w, sev),
                                     detail=f"open {sev} alert: {name}", value=sev))
         elif as_of is None or end is None or as_of - end <= recent:
             recent_pen += w["recent_alert"]

@@ -48,7 +48,7 @@ event to them.
 ![The console: alerts](../assets/cli/console-alerts.svg)
 
 The **Alerts** tab lists events on top, newest first, with their short id, severity, how long each lasted, and its
-peak against the threshold. `o` shows only open events and `s` cycles the minimum severity (any, medium, high).
+peak against the threshold. `o` shows only open events and `s` cycles the minimum severity (any, warning, critical).
 
 Moving the cursor charts and explains the highlighted event below. The console reads the asset's data around the
 event (from the file it was onboarded from, `--file` or `--source`) and re-scores it with the monitor's saved model,
@@ -115,7 +115,7 @@ the events it found, and which assets were stale or failed.
 ![The console: sinks](../assets/cli/console-sinks.svg)
 
 **Sinks** lists where events are forwarded, from `--sink` (repeatable), `--sinks FILE` or `SIGINT_SINKS`. `T` sends
-one test alert (`kind: test`, `severity: low`, so receivers can filter it) through each sink and reports delivery, the
+one test alert (`kind: test`, `severity: info`, so receivers can filter it) through each sink and reports delivery, the
 time it took and the error. Webhook paths carry their secret, so they are cut from the screen.
 
 | URL | Sink |
@@ -290,7 +290,7 @@ says whether the scheduler in that process is running.
 
 ![Diagnostics UI: home](../assets/screens/ui-home.png)
 
-**Alerts** lists events with the same strip and table as the console (`?open=true`, `?severity=medium`,
+**Alerts** lists events with the same strip and table as the console (`?open=true`, `?severity=warning`,
 `?asset=ID` filter it), and each event opens on its chart and explanation:
 
 ![Diagnostics UI: alerts](../assets/screens/ui-alerts.png)

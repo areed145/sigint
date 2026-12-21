@@ -21,8 +21,8 @@ from rich.text import Text
 from . import termplot as tp
 from .console import ACCENT, CHART, CONTACT, DIM, INK, LINE, PANEL, WARN, _duration
 
-SEV_STYLE = {"high": f"bold {CONTACT}", "medium": WARN, "low": ACCENT}
-SEV_MARK = {"high": "●", "medium": "●", "low": "●"}
+SEV_STYLE = {"critical": f"bold {CONTACT}", "warning": WARN, "info": ACCENT}
+SEV_MARK = {"critical": "●", "warning": "●", "info": "●"}
 LABEL_STYLE = {"true": f"bold {CONTACT}", "false": INK, "known": DIM}
 STATE_STYLE = {"ok": "sig.ok", "stale": "sig.warn", "read failing": "sig.bad", "monitor errors": "sig.bad",
                "paused": "sig.dim", "waiting for data": "sig.dim"}
@@ -119,14 +119,14 @@ def timeline(recs: list, width: int = 80, max_rows: int = 10, t0: Any = None, t1
 
 
 def _rank(s: str) -> int:
-    return {"low": 0, "medium": 1, "high": 2}.get(s, 0)
+    return {"info": 0, "warning": 1, "critical": 2}.get(s, 0)
 
 
 def alerts_view(recs: list, width: int = 120, title: str = "Alerts", total: int | None = None,
                 show_timeline: bool = True, max_rows: int | None = 40, selected: str | None = None) -> Group:
     """The alert list: a summary line, an asset × time strip of what fired, and the events table."""
     n_open = sum(r.open for r in recs)
-    by_sev = {s: sum(r.severity == s for r in recs) for s in ("high", "medium", "low")}
+    by_sev = {s: sum(r.severity == s for r in recs) for s in ("critical", "warning", "info")}
     head = Text.assemble((title, "sig.title"), ("  ·  ", "sig.dim"),
                          (f"{len(recs)} event{'s' if len(recs) != 1 else ''}", "sig.key"))
     if total is not None and total != len(recs):
@@ -147,8 +147,8 @@ def alerts_view(recs: list, width: int = 120, title: str = "Alerts", total: int 
     if show_timeline:
         parts.append(Text(""))
         parts.append(timeline(recs, width=max(30, width - 20)))
-        parts.append(Text.assemble(("  █ open  ▆ closed  ·  ", "sig.dim"), ("● high  ", SEV_STYLE["high"]),
-                                   ("● medium  ", SEV_STYLE["medium"]), ("● low", SEV_STYLE["low"])))
+        parts.append(Text.assemble(("  █ open  ▆ closed  ·  ", "sig.dim"), ("● critical  ", SEV_STYLE["critical"]),
+                                   ("● warning  ", SEV_STYLE["warning"]), ("● info", SEV_STYLE["info"])))
         parts.append(Text(""))
     years = {(_ts(r.start) or pd.Timestamp(0)).year for r in recs}
     t = Table(header_style="sig.key", border_style=DIM, expand=False)
@@ -448,10 +448,10 @@ def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest
     ev = Text.assemble((f"{len(recs)}", "sig.key"), (" in the log", "sig.dim"), ("  ·  ", "sig.dim"),
                        (f"{len(open_)} open", "sig.alert" if open_ else "sig.dim"), ("  ·  ", "sig.dim"),
                        (f"{len(recent)} in the last 24h", "sig.key" if recent else "sig.dim"))
-    hi = sum(r.severity == "high" for r in open_)
+    hi = sum(r.severity == "critical" for r in open_)
     if hi:
         ev.append("  ·  ", "sig.dim")
-        ev.append(f"{hi} high and open", "sig.alert")
+        ev.append(f"{hi} critical and open", "sig.alert")
     g.add_row("events", ev)
     attention = [a for a in assets if a["state"] not in ("ok", "paused")]
     if attention:

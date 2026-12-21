@@ -27,7 +27,7 @@ It is a Python library first, with the same functions exposed as a REST service,
 * **From an empty console to live monitoring.** The console onboards from a historian and AF (read the tree, review
   what discovery and the templates propose, fit) and runs the scheduler, all from the keyboard. A PI Web API simulator
   (AF and data archive) and a live ESP pad with injected faults let you try it end to end:
-  [Live from PI, set up in the console](https://areed145.github.io/sigint/use-cases/32-live-pi-console/).
+  [Live from PI, set up in the console](https://areed145.github.io/sigint/tutorials/live-from-pi/).
 * **Little configuration.** `discover()` works out tag kinds, control loops, lead/lag structure, process units, key
   variables, first-order-plus-dead-time (FOPDT) models and when the equipment is running, then suggests monitors.
   `qc_mapping()` checks an AF/tag mapping against the data before you trust it.
@@ -57,7 +57,7 @@ It is a Python library first, with the same functions exposed as a REST service,
 
 **Sigint owns behavior over time (what's normal, what changed, why, and what comes next), and nothing about what
 things are or what anyone does about it.** It reads measurements and context
-and writes findings. See [The boundary](docs/how-it-works/boundary.md) for how to decide where a new capability goes.
+and writes findings. See [The boundary](docs/explanation/scope.md) for how to decide where a new capability goes.
 
 ## Part of Ops OS
 
@@ -345,7 +345,7 @@ simulator: `production`, `deferment`, `leaks`, `energy`, `emissions`, `flow_assu
 src/sigint/          library (service/ holds the REST app, MCP server and shared core)
 examples/             runnable scenarios with scorecards
 benchmarks/           benchmark results, CI baseline and the scale test
-docs/                 MkDocs site: use-case walkthroughs, how it works, screens, reference
+docs/                 MkDocs site: tutorials, how-to guides (use cases), reference, explanation, project
 tools/                scripts that generate the docs figures, CLI screenshots and reference pages
 tests/                pytest suite
 ```

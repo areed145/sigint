@@ -1,20 +1,18 @@
 # Project
 
-Sigint is developed in the open at [areed145/sigint](https://github.com/areed145/sigint). This page covers where
-it's going, what changed, and how to work on it.
+Sigint is developed in the open at [areed145/sigint](https://github.com/areed145/sigint). It is the behavior piece
+of Ops OS: its findings are what Dispatch turns into cases, Conn shows as alerts and Seer reasons over.
 
-## Scope
+- [Plan](plan.md): what Sigint is for, what done looks like, and the decisions already made.
+- [Roadmap](roadmap.md): where things stand and what comes next, in Sigint's own issues and Relay's Ops OS
+  milestones.
+- [Gaps](gaps.md): what Sigint doesn't cover yet, including what it needs before it runs unattended.
+- [Proposed monitoring screens](proposed-screens.md) and [Building the screens](building-the-screens.md): design
+  mockups for the screens Sigint doesn't have yet, and how they will be built.
 
-Every capability has to pass the test in [The boundary](../how-it-works/boundary.md): Sigint owns behavior over time
-(what's normal, what changed, why, and what comes next). Measurements belong to the historian, identity and
-relationships to the asset and identity layer, and decisions and actions downstream.
-
-## Roadmap
-
-- [Proposed monitoring screens](../screens/proposed.md): design mockups for the screens Sigint doesn't have yet.
-- [Building the screens](../screens/ui-plan.md): how they will be built.
-- [Module stability](../reference/stability.md): which modules are stable, beta or experimental.
-- Open work is tracked in [GitHub issues](https://github.com/areed145/sigint/issues).
+For Ops OS as a whole, see the [plan](https://areed145.github.io/relay/ops-os/plan/),
+[roadmap](https://areed145.github.io/relay/ops-os/roadmap/) and [gaps](https://areed145.github.io/relay/ops-os/gaps/)
+in Relay's docs.
 
 ## Changelog
 
@@ -34,4 +32,6 @@ mkdocs build --strict
   `tools/docs_cli.py` and the figures by `tools/docs_figures.py`. Regenerate them rather than editing by hand.
 - Benchmarks gate changes in CI: `python -m sigint.benchmarks --datasets skab,tep,nab --limit 8 --check benchmarks/ci_baseline.json`.
 - Use American English.
-- Keep the docs in the shared order: Home, Getting started, Concepts, Guides, Reference, Operations, Project.
+- Keep the docs in the shared [Diátaxis](https://diataxis.fr/) order: Home, Tutorials, How-to guides, Reference,
+  Explanation, Project. A page teaches (tutorial), gets a job done (how-to), states facts to look up (reference) or
+  explains why (explanation); the Project pages hold the plan, roadmap and gaps.

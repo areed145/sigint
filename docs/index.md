@@ -15,7 +15,7 @@
 **Sigint owns behavior over time: what's normal, what changed, why, and what comes next.** **It owns nothing about
 what things are or what anyone does about it.**
 
-[The guiding principle and the boundary](how-it-works/boundary.md)
+[The guiding principle and the boundary](explanation/scope.md)
 
 </div>
 
@@ -35,8 +35,8 @@ All three give the same answers.
     Valve leaks, bearing wear, misfires, fouling, efficiency loss and remaining life, without alarming on normal
     load changes.
 
-    [Three-stage compressor](use-cases/10-three-stage-compressor.md) ·
-    [Equipment health](use-cases/20-equipment-health.md)
+    [Three-stage compressor](how-to/use-cases/10-three-stage-compressor.md) ·
+    [Equipment health](how-to/use-cases/20-equipment-health.md)
 
 -   :material-oil: **Wells and production**
 
@@ -45,7 +45,7 @@ All three give the same answers.
     Decline-aware monitoring, gas lift and ESP problems, allocation QC, virtual well tests and automatic deferment
     accounting.
 
-    [Gas-lift field](use-cases/12-gas-lift-field.md) · [Deferment](use-cases/27-deferment.md)
+    [Gas-lift field](how-to/use-cases/12-gas-lift-field.md) · [Deferment](how-to/use-cases/27-deferment.md)
 
 -   :material-pipe: **Flow assurance and pipelines**
 
@@ -53,7 +53,7 @@ All three give the same answers.
 
     Hydrates, slugging, liquid loading, choke erosion, leaks located along the line, and line-pack balances.
 
-    [Flow assurance](use-cases/21-flow-assurance.md) · [Leak detection](use-cases/22-leak-detection.md)
+    [Flow assurance](how-to/use-cases/21-flow-assurance.md) · [Leak detection](how-to/use-cases/22-leak-detection.md)
 
 -   :material-factory: **Facilities and control**
 
@@ -62,7 +62,7 @@ All three give the same answers.
     Balance of plant across facilities, APC limits, control-loop health, coordinated set-point moves and soft
     sensors.
 
-    [Multi-facility](use-cases/17-multi-facility.md) · [Column and loops](use-cases/16-column-unit.md)
+    [Multi-facility](how-to/use-cases/17-multi-facility.md) · [Column and loops](how-to/use-cases/16-column-unit.md)
 
 -   :material-bell-alert-outline: **Alarms, data quality and emissions**
 
@@ -70,7 +70,7 @@ All three give the same answers.
 
     Alarm flood root finding, AF metadata QC, non-routine flaring, unlit flares, venting and methane estimates.
 
-    [Alarm floods](use-cases/23-alarm-floods.md) · [Metadata QC](use-cases/19-metadata-qc.md)
+    [Alarm floods](how-to/use-cases/23-alarm-floods.md) · [Metadata QC](how-to/use-cases/19-metadata-qc.md)
 
 -   :material-console: **Run it**
 
@@ -78,7 +78,7 @@ All three give the same answers.
 
     Install, point it at a CSV or a PI/ADX source, and get a first monitor running in a few minutes.
 
-    [Getting started](getting-started/index.md) · [Command line](getting-started/cli.md)
+    [Getting started](tutorials/index.md) · [Command line](reference/cli.md)
 
 </div>
 
@@ -103,7 +103,7 @@ flowchart LR
 1. **Clean and align.** PI system states become gaps, irregular polls are resampled time-weighted, and stuck or
    dead tags are found before they fool a model.
 2. **Discover.** It works out when the asset is running, what units tags are in, which tags matter most and how the
-   control loops respond. Check the AF mapping at the same time with [metadata QC](use-cases/19-metadata-qc.md).
+   control loops respond. Check the AF mapping at the same time with [metadata QC](how-to/use-cases/19-metadata-qc.md).
 3. **Monitor.** Each asset gets monitors from a template (compressor, ESP, pump, pipeline and others) or from
    discovery. They learn normal, then score only new data on each run.
 4. **Explain.** An event comes with the tags that moved first, the template signature it matches, and a forecast of

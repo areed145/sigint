@@ -1,6 +1,6 @@
 # REST endpoints
 
-The service is `sigint serve` (or the Docker image). Interactive documentation is at `/docs` on a running service; see [the API screen](../screens/api.md). If `SIGINT_API_KEY` is set, send it as `X-API-Key`. Each endpoint wraps a function of the `sigint` package, named below. Generated from the OpenAPI spec by `tools/docs_reference.py`.
+The service is `sigint serve` (or the Docker image). Interactive documentation is at `/docs` on a running service; see [the API screen](api-docs.md). If `SIGINT_API_KEY` is set, send it as `X-API-Key`. Each endpoint wraps a function of the `sigint` package, named below. Generated from the OpenAPI spec by `tools/docs_reference.py`.
 
 ## Data in requests
 
@@ -381,7 +381,7 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 
 ## Operations (`/ops`)
 
-`sigint serve` adds the operations API: the same calls the console makes, as JSON, for scripts and CI, and for the console itself with `sigint --connect URL`; `sigint ops <action>` runs the same calls from a shell. Each route is one method of `sigint.ops.Ops`, the layer the console and the diagnostics UI draw from, so all three read the same state the same way. Onboarding runs as a background job: `POST /ops/onboard` returns `{"job": id}`; poll `GET /ops/jobs/{id}` until `state` is `done` (the result is in `result`) or `failed` (`error`). Errors are 404 for an unknown asset, event, job or view, 409 when there is nothing to act on (no data, an expired plan) and 422 for a bad value. See [scripting](../getting-started/cli.md#scripts-and-ci).
+`sigint serve` adds the operations API: the same calls the console makes, as JSON, for scripts and CI, and for the console itself with `sigint --connect URL`; `sigint ops <action>` runs the same calls from a shell. Each route is one method of `sigint.ops.Ops`, the layer the console and the diagnostics UI draw from, so all three read the same state the same way. Onboarding runs as a background job: `POST /ops/onboard` returns `{"job": id}`; poll `GET /ops/jobs/{id}` until `state` is `done` (the result is in `result`) or `failed` (`error`). Errors are 404 for an unknown asset, event, job or view, 409 when there is nothing to act on (no data, an expired plan) and 422 for a bad value. See [scripting](cli.md#scripts-and-ci).
 
 | Method | Path | What it does |
 |---|---|---|

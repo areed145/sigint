@@ -254,11 +254,16 @@ def sink_from_url(url: str):
     """A sink from one string, as ``--sink`` takes it:
 
     ``log`` · ``jsonl:alerts.jsonl`` (or any path ending ``.jsonl``) · ``https://hooks.example/...`` (JSON) ·
-    ``teams+https://...`` · ``slack+https://...`` · ``mqtt://host:1883/topic`` · ``kafka://host:9092/topic``
+    ``teams+https://...`` · ``slack+https://...`` · ``mqtt://host:1883/topic`` · ``kafka://host:9092/topic`` ·
+    ``relay+nats://hub:4222?site=lake`` (Ops OS: ``sigint.<site>.alert.*``, see :mod:`sigint.relay_link`)
     """
     from urllib.parse import urlparse
 
     u = url.strip()
+    if u.startswith("relay+"):
+        from .relay_link import RelaySink
+
+        return RelaySink.from_url(u)
     if u in ("log", "log:"):
         return LogSink()
     if u.startswith("jsonl:"):

@@ -1,0 +1,73 @@
+# Sigint's alert lifecycle on Relay: sigint.<site>.alert.opened, .updated and .closed. Sigint owns these kinds; register
+# them with Relay at deploy time: relay kinds --load <this directory> --push http://relay:8096
+# v1 is the first cut, kept for consumers that read it. v2 adds the alarm record (ISA-18.2): class, priority, cause,
+# consequence, response and time to respond. Every v2 payload also fits v1.
+kinds:
+  - kind: sigint.alert.opened
+    description: A monitor opened an alert
+    versions:
+      1:
+        type: object
+        required: [alert_id, monitor, severity]
+        properties:
+          alert_id: {type: string}
+          monitor: {type: string}
+          severity: {enum: [info, warning, critical]}
+          score: {type: number}
+          summary: {type: string}
+      2:
+        type: object
+        required: [alert_id, monitor, severity, class, priority]
+        properties:
+          alert_id: {type: string, description: "Sigint's event id; labels come back against it"}
+          monitor: {type: string}
+          asset: {type: string}
+          severity: {enum: [info, warning, critical], description: How far past its threshold the score went}
+          score: {type: number}
+          threshold: {type: number}
+          summary: {type: string}
+          started: {type: string}
+          class: {enum: [alarm, alert, event], description: "alarm: someone must respond; alert: worth seeing; event: no record"}
+          priority: {enum: [low, medium, high, urgent], description: From the record's consequence and time to respond}
+          record: {type: string, description: The alarm record's id}
+          cause: {type: string}
+          consequence: {type: string}
+          response: {type: string}
+          respond_within_s: {type: number}
+          time_to_threshold_s: {type: number, description: For forecasts, how long until the threshold is crossed}
+  - kind: sigint.alert.updated
+    description: An open alert got worse (its severity rose)
+    versions:
+      2:
+        type: object
+        required: [alert_id, monitor, severity, class, priority]
+        properties:
+          alert_id: {type: string}
+          monitor: {type: string}
+          asset: {type: string}
+          severity: {enum: [info, warning, critical]}
+          score: {type: number}
+          threshold: {type: number}
+          summary: {type: string}
+          class: {enum: [alarm, alert, event]}
+          priority: {enum: [low, medium, high, urgent]}
+          record: {type: string}
+  - kind: sigint.alert.closed
+    description: An alert cleared or was closed
+    versions:
+      1:
+        type: object
+        required: [alert_id]
+        properties:
+          alert_id: {type: string}
+          reason: {type: string}
+      2:
+        type: object
+        required: [alert_id]
+        properties:
+          alert_id: {type: string}
+          monitor: {type: string}
+          asset: {type: string}
+          reason: {type: string}
+          ended: {type: [string, "null"]}
+          class: {enum: [alarm, alert, event]}

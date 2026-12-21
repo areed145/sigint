@@ -1,0 +1,250 @@
+"""Rationalized alarms: the master alarm database (ISA-18.2), and the alarm KPIs that come from it.
+
+Every alarm Sigint can raise gets a record: its cause, its consequence, the response expected of a person, how long
+they have to respond, and so its priority. If no one needs to act, it isn't an alarm: a record without a response is
+an ``alert`` (worth seeing, no case), and an event with no record at all is an ``event``. Only ``alarm`` class alerts
+open cases downstream.
+
+Records are Sigint's configuration, kept in a YAML file (``SIGINT_ALARMS``), and match events by asset, monitor or
+Lattice entity, with shell-style wildcards::
+
+    targets: {low: 80, medium: 15, high: 5}        # % of alarms by priority (EEMUA 191); urgent counts as high
+    records:
+      - id: freezer-warm
+        match: {monitor: "limits:temperature", entity: "ent_*"}
+        summary: "{name} is warm"
+        cause: The door was left open, the freezer lost power, or the compressor is failing
+        consequence: The food in it spoils
+        severity: major                            # minor, major or severe
+        response: Check the door is shut and the freezer has power; move the food if it stays above -10 °C
+        respond_within: 2h
+
+Priority comes from the consequence and the time to respond, not from how far past the threshold a value went:
+
+=================  =========  =========  =========  =========
+time to respond    <= 15 min  <= 1 h     <= 8 h     longer
+=================  =========  =========  =========  =========
+minor              medium     low        low        low
+major              high       high       medium     low
+severe             urgent     urgent     high       medium
+=================  =========  =========  =========  =========
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+import pandas as pd
+
+CLASSES = ("alarm", "alert", "event")
+SEVERITIES = ("minor", "major", "severe")
+PRIORITIES = ("low", "medium", "high", "urgent")
+_LIMITS = (900.0, 3600.0, 28800.0, float("inf"))
+_MATRIX = {
+    "minor": ("medium", "low", "low", "low"),
+    "major": ("high", "high", "medium", "low"),
+    "severe": ("urgent", "urgent", "high", "medium"),
+}
+DEFAULT_TARGETS = {"low": 80.0, "medium": 15.0, "high": 5.0}
+
+
+def priority_of(severity: str, respond_within_s: float | None) -> str:
+    """The priority for a consequence ``severity`` and the time a person has to respond."""
+    if severity not in _MATRIX:
+        raise ValueError(f"severity must be one of {SEVERITIES}, not {severity!r}")
+    t = float("inf") if respond_within_s is None else float(respond_within_s)
+    col = next(i for i, lim in enumerate(_LIMITS) if t <= lim)
+    return _MATRIX[severity][col]
+
+
+def _seconds(v: Any) -> float | None:
+    if v in (None, ""):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    return pd.Timedelta(str(v)).total_seconds()
+
+
+class _Blank(dict):
+    def __missing__(self, key: str) -> str:
+        return ""
+
+
+@dataclass
+class AlarmRecord:
+    """One row of the master alarm database."""
+
+    id: str
+    match: dict[str, str] = field(default_factory=dict)
+    summary: str = ""
+    cause: str = ""
+    consequence: str = ""
+    severity: str = "major"
+    response: str = ""
+    respond_within: str | None = None
+    klass: str | None = None  # "class" in YAML; derived when not given
+
+    def __post_init__(self) -> None:
+        if self.severity not in SEVERITIES:
+            raise ValueError(f"alarm record {self.id!r}: severity must be one of {SEVERITIES}")
+        if self.klass is not None and self.klass not in CLASSES:
+            raise ValueError(f"alarm record {self.id!r}: class must be one of {CLASSES}")
+        if self.klass == "alarm" and not self.response:
+            raise ValueError(f"alarm record {self.id!r}: an alarm needs a response; without one it is an alert")
+
+    @property
+    def cls(self) -> str:
+        """``alarm`` only when someone has something to do; otherwise ``alert``."""
+        return self.klass or ("alarm" if self.response else "alert")
+
+    @property
+    def respond_within_s(self) -> float | None:
+        return _seconds(self.respond_within)
+
+    @property
+    def priority(self) -> str:
+        return priority_of(self.severity, self.respond_within_s)
+
+    def matches(self, fields: dict[str, Any]) -> bool:
+        if not self.match:
+            return False
+        for k, pattern in self.match.items():
+            v = fields.get(k)
+            values = v if isinstance(v, list) else [v]
+            if not any(x is not None and fnmatch.fnmatchcase(str(x), str(pattern)) for x in values):
+                return False
+        return True
+
+    def describe(self, fields: dict[str, Any] | None = None) -> dict[str, Any]:
+        """What an alert carries from its record."""
+        summary = self.summary.format_map(_Blank(fields or {})) if self.summary else ""
+        return {
+            "record": self.id,
+            "class": self.cls,
+            "priority": self.priority,
+            "summary": summary,
+            "cause": self.cause,
+            "consequence": self.consequence,
+            "response": self.response,
+            "respond_within_s": self.respond_within_s,
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["class"] = d.pop("klass")
+        return d | {"priority": self.priority, "class_effective": self.cls}
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> AlarmRecord:
+        d = dict(d)
+        if "class" in d:
+            d["klass"] = d.pop("class")
+        if d.get("respond_within") is not None:
+            d["respond_within"] = str(d["respond_within"])
+        known = {"id", "match", "summary", "cause", "consequence", "severity", "response", "respond_within", "klass"}
+        return cls(**{k: v for k, v in d.items() if k in known})
+
+
+@dataclass
+class AlarmBook:
+    """Every alarm record, and the KPI targets."""
+
+    records: list[AlarmRecord] = field(default_factory=list)
+    targets: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_TARGETS))
+
+    @classmethod
+    def load(cls, path: str | None = None) -> AlarmBook:
+        """From ``path`` or ``$SIGINT_ALARMS``; an empty book when neither is set."""
+        path = path or os.environ.get("SIGINT_ALARMS")
+        if not path:
+            return cls()
+        import yaml
+
+        with open(path) as f:
+            doc = yaml.safe_load(f) or {}
+        book = cls([AlarmRecord.from_dict(r) for r in doc.get("records", [])], {**DEFAULT_TARGETS, **(doc.get("targets") or {})})
+        ids = [r.id for r in book.records]
+        if len(ids) != len(set(ids)):
+            raise ValueError("alarm record ids must be unique")
+        return book
+
+    def find(self, **fields: Any) -> AlarmRecord | None:
+        """The first record that matches ``asset``, ``monitor``, ``entity``, ``kind`` and the like."""
+        return next((r for r in self.records if r.matches(fields)), None)
+
+    def classify(self, **fields: Any) -> dict[str, Any]:
+        """What an alert carries: its record's fields, or ``event`` class when no record covers it."""
+        r = self.find(**fields)
+        if r is None:
+            return {
+                "record": None,
+                "class": "event",
+                "priority": "low",
+                "summary": "",
+                "cause": "",
+                "consequence": "",
+                "response": "",
+                "respond_within_s": None,
+            }
+        return r.describe(fields)
+
+    def kpis(self, events: list[Any]) -> dict[str, Any]:
+        """Priority distribution of alarm-class events against the targets, and how triage labelled each record.
+
+        ``events`` are :class:`~sigint.events.EventRecord` (or dicts with ``asset``, ``monitor``, ``entity`` and
+        ``label``). Declined (``false``) alarms count against their record as false alarms."""
+        by_priority: Counter[str] = Counter()
+        by_record: dict[str, Counter[str]] = {}
+        unrecorded = 0
+        for e in events:
+            d = e if isinstance(e, dict) else e.to_dict()
+            r = self.find(asset=d.get("asset"), monitor=d.get("monitor"), entity=d.get("entity"))
+            if r is None:
+                unrecorded += 1
+                continue
+            c = by_record.setdefault(r.id, Counter())
+            c["events"] += 1
+            c[f"label_{d.get('label') or 'none'}"] += 1
+            if r.cls == "alarm":
+                by_priority[r.priority] += 1
+        n = sum(by_priority.values())
+        share = {p: round(100.0 * by_priority[p] / n, 1) if n else 0.0 for p in PRIORITIES}
+        compare = {"low": share["low"], "medium": share["medium"], "high": round(share["high"] + share["urgent"], 1)}
+        records = []
+        for r in self.records:
+            c = by_record.get(r.id, Counter())
+            labelled = c["label_true"] + c["label_false"] + c["label_consequential"]
+            records.append(
+                {
+                    "record": r.id,
+                    "class": r.cls,
+                    "priority": r.priority,
+                    "events": c["events"],
+                    "true": c["label_true"],
+                    "false": c["label_false"],
+                    "consequential": c["label_consequential"],
+                    "false_alarm_rate": round(c["label_false"] / labelled, 3) if labelled else None,
+                }
+            )
+        return {
+            "alarms": n,
+            "by_priority": dict(by_priority),
+            "share_pct": share,
+            "targets_pct": self.targets,
+            "against_targets": {
+                p: {
+                    "share": compare[p],
+                    "target": self.targets.get(p),
+                    "ok": n == 0 or compare[p] <= self.targets.get(p, 100) + 1e-9
+                    if p != "low"
+                    else n == 0 or compare[p] >= self.targets.get(p, 0) - 1e-9,
+                }
+                for p in ("low", "medium", "high")
+            },
+            "records": records,
+            "events_without_a_record": unrecorded,
+        }

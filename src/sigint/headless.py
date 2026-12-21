@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,6 +41,20 @@ class Headless:
     last: dict | None = None
     ops: Any = None
     error: str | None = None
+    lattice: Any = None  # a LatticeAssets, when assets come from Lattice (Ops OS)
+
+    def sync_assets(self, due_only: bool = False) -> list[dict] | None:
+        """Bring the Lattice assets in (no-op without them). Never raises: the scheduler keeps the last good set."""
+        if self.lattice is None or (due_only and not self.lattice.due()):
+            return None
+        try:
+            return self.lattice.sync()
+        except Exception as e:  # Lattice down: keep running what is registered, try again next time
+            import logging
+
+            logging.getLogger("sigint.lattice").warning("lattice asset sync failed: %s", e)
+            self.lattice.last_sync = time.time()
+            return None
 
     def start(self, max_runs: int | None = None, on_run: Any = None) -> None:
         """Start the scheduler in a background thread (no-op without a source)."""
@@ -47,6 +62,7 @@ class Headless:
             return
 
         def report(rep):
+            self.sync_assets(due_only=True)
             self.runs += 1
             self.last = rep.summary()
             if on_run is not None:
@@ -54,6 +70,7 @@ class Headless:
 
         def body():
             try:
+                self.sync_assets()
                 self.runner.loop(every=self.every, max_runs=max_runs, stop=self.stop, on_run=report)
             except Exception as e:  # keep serving the API; /health and the UI show the error
                 self.error = f"{type(e).__name__}: {e}"
@@ -70,11 +87,14 @@ class Headless:
         running = self.thread is not None and self.thread.is_alive() and not self.stop.is_set()
         return {"scheduler": "running" if running else ("failed" if self.error else "off"),
                 "source": getattr(getattr(self.runner, "source", None), "name", None), "every": self.every,
-                "runs": self.runs, "last": self.last, "error": self.error}
+                "runs": self.runs, "last": self.last, "error": self.error,
+                **({"lattice": {"last_sync": self.lattice.last_sync, "assets": self.lattice.last}}
+                   if self.lattice is not None else {})}
 
 
 def build(url: str | None = None, source: str | None = None, every: str = "15min", ui: bool = False,
-          sinks: list[str] | None = None, file: str | None = None, **runner_kw) -> Headless:
+          sinks: list[str] | None = None, file: str | None = None, lattice_assets: str | None = None,
+          **runner_kw) -> Headless:
     """Build the app (API, ``/ops`` API, optional UI) and the scheduler for ``source``; nothing runs until
     :meth:`Headless.start`."""
     url = state_url(url)
@@ -91,7 +111,13 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
 
         snk = [s for _, s in load_sinks(sinks)] or None
         h.runner = Runner.from_url(url, source, sinks=snk, every=every, **runner_kw)
+    if lattice_assets:
+        from .lattice_assets import LatticeAssets
+
+        h.lattice = LatticeAssets.from_file(lattice_assets, url)
     h.ops = Ops(url, file=file, source=source, sinks=sinks, scheduler=h.status)
+    if h.runner is not None:
+        listen_for_labels(h.runner.events.sinks, h.ops)
     app.state.headless = h
     app.state.ops = h.ops
     app.include_router(ops_router(h.ops, auth=_auth))
@@ -105,6 +131,23 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
 
         mount_ui(app, h.ops)
     return h
+
+
+def listen_for_labels(sinks: list, ops: Any) -> int:
+    """Start each Relay sink's triage-label listener, so declined cases label their events false (Ops OS)."""
+    from .relay_link import RelaySink
+
+    n = 0
+    for s in sinks or []:
+        if isinstance(s, RelaySink) and s.labels:
+            try:
+                s.listen(ops.label)
+                n += 1
+            except Exception as e:  # Relay may be down at start; alerts still queue, labels resume on restart
+                import logging
+
+                logging.getLogger("sigint.relay").warning("not listening for triage labels: %s", e)
+    return n
 
 
 def once(url: str | None = None, source: str = "", sinks: list[str] | None = None, **runner_kw) -> int:

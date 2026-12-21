@@ -15,6 +15,7 @@ runs one console action and prints JSON, locally or with ``--connect`` (:mod:`si
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 
@@ -39,7 +40,8 @@ STATE_HELP = "state store URL (default env SIGINT_STATE_URL, else sqlite:///sigi
 SRC_HELP = ("historian: pi+https://server/piwebapi?auth=kerberos, adx://cluster/database?auth=managed_identity, "
             "or a file or directory path")
 SINK_HELP = ("forward opened, escalated and closed events: log, jsonl:PATH, https://..., teams+https://..., "
-             "slack+https://..., mqtt://host/topic, kafka://host/topic (repeatable; env SIGINT_SINKS)")
+             "slack+https://..., mqtt://host/topic, kafka://host/topic, relay+nats://hub:4222?site=lake "
+             "(repeatable; env SIGINT_SINKS)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -89,6 +91,9 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--stale-after", default="6h", help="report an asset stale after this long without data")
     sc.add_argument("--workers", type=int, default=4, help="assets read in parallel")
     sc.add_argument("--include-review", action="store_true", help="also run assets waiting for review")
+    sc.add_argument("--lattice-assets", default=os.environ.get("SIGINT_LATTICE_ASSETS"),
+                    help="YAML file of assets to read from Lattice, synced at start and every `refresh` "
+                         "(default env SIGINT_LATTICE_ASSETS)")
     sc.add_argument("--once", action="store_true",
                     help="make one pass, print the run report as JSON and exit (2 if an asset failed); for cron and CI")
 
@@ -130,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
                 ap.error("serve --once needs --source")
             return once(url=a.state, source=a.source, sinks=a.sink, **kw)
         return serve(host=a.host, port=a.port, url=a.state, source=a.source, every=a.every, ui=a.ui, sinks=a.sink,
-                     **kw)
+                     lattice_assets=a.lattice_assets, **kw)
 
     if a.cmd == "ops":
         from .cli_ops import main as ops_main

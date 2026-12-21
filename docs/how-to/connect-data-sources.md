@@ -94,6 +94,20 @@ Recommended pattern:
 * **QC the hierarchy first.** Run `qc_mapping(df, h)` once per asset group, before building monitors from AF.
   Fix what it finds in AF, not in code.
 
+## InfluxDB 2 (the home historian)
+
+Relay's `influxdb` bridge writes each Home Assistant reading as a point with the field `value` and the tags `site`
+and `ref`. Read it back with
+
+```bash
+export SIGINT_INFLUX_TOKEN=...       # a read token for the bucket
+sigint serve --source "influx+http://influxdb:8086?org=home&bucket=readings"
+```
+
+A tag names one series as `<site>/<ref>` (`lake/sensor.chest_freezer_temperature`), as Lattice's `ha_entity`
+identifier spells it, so assets read from Lattice (see [Sigint in Ops OS](../explanation/ops-os.md)) find their data
+with no mapping.
+
 ## Files
 
 `connectors.files.read_timeseries` reads CSV and Parquet, in wide or long (timestamp, tag, value) layout.

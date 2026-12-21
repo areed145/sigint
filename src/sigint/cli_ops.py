@@ -72,7 +72,7 @@ def add_parser(sub: Any, fmt: Any, state_help: str, src_help: str, sink_help: st
     p.add_argument("--open", action="store_true", help="only open events")
     p.add_argument("--severity", choices=["low", "medium", "high"], help="at least this severe")
     p.add_argument("--asset", action="append", help="only these assets (repeatable)")
-    p.add_argument("--label", choices=["true", "false", "known", "none"])
+    p.add_argument("--label", choices=["true", "false", "known", "consequential", "none"])
     p.add_argument("--since", help="ISO time or a span such as 7D")
     p.add_argument("--monitor")
     p.add_argument("--limit", type=int)
@@ -82,7 +82,7 @@ def add_parser(sub: Any, fmt: Any, state_help: str, src_help: str, sink_help: st
     p.add_argument("id")
     p = a.add_parser("label", help="mark an event real (true), a false alarm (false), expected (known) or clear it")
     p.add_argument("id")
-    p.add_argument("label", choices=["true", "false", "known", "clear"])
+    p.add_argument("label", choices=["true", "false", "known", "consequential", "clear"])
     p.add_argument("--note", default="")
 
     p = a.add_parser("health", help="runner health: scheduler, and per asset last pull, lag, state and events")
@@ -108,6 +108,12 @@ def add_parser(sub: Any, fmt: Any, state_help: str, src_help: str, sink_help: st
     p.add_argument("--only", action="append", help="only these assets (repeatable)")
     p.add_argument("--dry-run", action="store_true", help="plan only: fit and register nothing")
 
+    p = a.add_parser("lattice-sync", help="bring the assets named in a YAML file in from Lattice (Ops OS)")
+    p.add_argument("file", nargs="?", help="the assets file (default env SIGINT_LATTICE_ASSETS)")
+
+    p = a.add_parser("alarms", help="alarm KPIs: priority share against targets, false alarms per alarm record")
+    p.add_argument("--alarms", help="the alarm records file (default env SIGINT_ALARMS)")
+
     p = a.add_parser("view", help="any console panel, drawn as text (not JSON)")
     p.add_argument("name", help="home, health, runs, asset, event, sinks, detectors or explore")
     p.add_argument("--width", type=int, default=120)
@@ -128,6 +134,32 @@ def _ops(a) -> Any:
 
 def _dict(x: Any) -> Any:
     return x.to_dict() if hasattr(x, "to_dict") else x
+
+
+def _local(a, what: str) -> str:
+    if a.connect or os.environ.get("SIGINT_CONNECT"):
+        raise UsageError(f"{what} reads the local state store; run it where Sigint runs, without --connect")
+    from .headless import state_url
+
+    return state_url(a.state)
+
+
+def _act_ops_os(a) -> tuple[Any, int] | None:
+    """The Ops OS actions, which read the state store directly."""
+    if a.action == "lattice-sync":
+        from .lattice_assets import LatticeAssets
+
+        path = a.file or os.environ.get("SIGINT_LATTICE_ASSETS")
+        if not path:
+            raise UsageError("give the assets file, or set SIGINT_LATTICE_ASSETS")
+        rows = LatticeAssets.from_file(path, _local(a, "lattice-sync")).sync()
+        return rows, EXIT_CHECK if any(r.get("result") in ("error", "not found") for r in rows) else 0
+    if a.action == "alarms":
+        from .alarm_records import AlarmBook
+        from .events import EventLog
+
+        return AlarmBook.load(a.alarms).kpis(EventLog.from_url(_local(a, "alarms")).all()), 0
+    return None
 
 
 def _act(ops: Any, a) -> tuple[Any, int]:
@@ -196,7 +228,8 @@ def main(a) -> int:
     from .ops import RemoteError, jsonable
 
     try:
-        out, code = _act(_ops(a), a)
+        done = _act_ops_os(a)
+        out, code = done if done is not None else _act(_ops(a), a)
     except UsageError as e:
         return _fail(e, EXIT_USAGE)
     except KeyError as e:

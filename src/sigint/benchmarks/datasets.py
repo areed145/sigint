@@ -28,7 +28,7 @@ Priority: public benchmarks set defaults and gate CI; ``synthetic`` only checks
 that the oil and gas paths still run. Large archives can be read from a local
 copy (``SIGINT_TSBAD_DIR`` / ``SIGINT_UCR_ZIP``) instead of downloading.
 
-Each loader yields :class:`Case` objects: ``train`` (assumed normal),
+Each loader yields :class:`BenchmarkCase` objects: ``train`` (assumed normal),
 ``test``, boolean ``labels`` aligned to ``test``.
 """
 
@@ -60,7 +60,7 @@ SKAB_FILES = [f"valve1/{i}" for i in range(16)] + [f"valve2/{i}" for i in range(
 
 
 @dataclass
-class Case:
+class BenchmarkCase:
     dataset: str
     name: str
     train: pd.DataFrame
@@ -91,7 +91,7 @@ def _fetch(url: str, dest: Path) -> bytes:
     return r.content
 
 
-def load_nab(cache: str | None = None, limit: int | None = None, train_fraction: float = 0.15) -> Iterator[Case]:
+def load_nab(cache: str | None = None, limit: int | None = None, train_fraction: float = 0.15) -> Iterator[BenchmarkCase]:
     """NAB series. The first 15 % (NAB's 'probationary period') is used for fitting."""
     root = cache_dir(cache) / "nab"
     windows = json.loads(_fetch(f"{NAB_RAW}/labels/combined_windows.json", root / "combined_windows.json"))
@@ -104,11 +104,11 @@ def load_nab(cache: str | None = None, limit: int | None = None, train_fraction:
         for a, b in windows[name]:
             lab |= (df.index >= pd.Timestamp(a)) & (df.index <= pd.Timestamp(b))
         n = max(int(len(df) * train_fraction), 50)
-        yield Case("nab", name, df.iloc[:n][["value"]], df[["value"]], pd.Series(lab, index=df.index),
-                   {"n_train": n})
+        yield BenchmarkCase("nab", name, df.iloc[:n][["value"]], df[["value"]], pd.Series(lab, index=df.index),
+                            {"n_train": n})
 
 
-def load_skab(cache: str | None = None, limit: int | None = None, n_train: int = 400) -> Iterator[Case]:
+def load_skab(cache: str | None = None, limit: int | None = None, n_train: int = 400) -> Iterator[BenchmarkCase]:
     """SKAB experiments; the first ``n_train`` rows of each (anomaly-free by design) are used for fitting."""
     root = cache_dir(cache) / "skab"
     for name in SKAB_FILES[:limit]:
@@ -116,7 +116,7 @@ def load_skab(cache: str | None = None, limit: int | None = None, n_train: int =
         df = pd.read_csv(io.BytesIO(raw), sep=";", parse_dates=["datetime"]).set_index("datetime").sort_index()
         lab = df.pop("anomaly").astype(bool)
         df = df.drop(columns=["changepoint"])
-        yield Case("skab", name, df.iloc[:n_train], df, lab, {"n_train": n_train})
+        yield BenchmarkCase("skab", name, df.iloc[:n_train], df, lab, {"n_train": n_train})
 
 
 def _read_tep(raw: bytes) -> pd.DataFrame:
@@ -127,7 +127,7 @@ def _read_tep(raw: bytes) -> pd.DataFrame:
     return pd.DataFrame(arr, columns=cols)
 
 
-def load_tep(cache: str | None = None, limit: int | None = None, faults: list[int] | None = None) -> Iterator[Case]:
+def load_tep(cache: str | None = None, limit: int | None = None, faults: list[int] | None = None) -> Iterator[BenchmarkCase]:
     """TEP: fit on normal run d00, test each fault run dXX_te (fault from sample 160, 3-min sampling)."""
     root = cache_dir(cache) / "tep"
     train = _read_tep(_fetch(f"{TEP_RAW}/d00.dat", root / "d00.dat"))
@@ -138,10 +138,10 @@ def load_tep(cache: str | None = None, limit: int | None = None, faults: list[in
         test = _read_tep(_fetch(f"{TEP_RAW}/d{k:02d}_te.dat", root / f"d{k:02d}_te.dat"))
         test.index = pd.date_range("2000-02-01", periods=len(test), freq="3min")
         lab = pd.Series(np.arange(len(test)) >= 160, index=test.index)
-        yield Case("tep", f"fault_{k:02d}", train, test, lab, {"fault": k})
+        yield BenchmarkCase("tep", f"fault_{k:02d}", train, test, lab, {"fault": k})
 
 
-def load_synthetic(limit: int | None = None) -> Iterator[Case]:
+def load_synthetic(limit: int | None = None) -> Iterator[BenchmarkCase]:
     from ..synthetic import make_compressor
 
     for seed in range(limit or 3):
@@ -149,7 +149,7 @@ def load_synthetic(limit: int | None = None) -> Iterator[Case]:
         d = d[d["speed"] > 300]
         lab = lab.loc[d.index, "any"]
         n = len(d) // 2
-        yield Case("synthetic", f"compressor_seed{seed}", d.iloc[:n], d, lab, {"n_train": n})
+        yield BenchmarkCase("synthetic", f"compressor_seed{seed}", d.iloc[:n], d, lab, {"n_train": n})
 
 
 def _untimed_index(n: int) -> pd.DatetimeIndex:
@@ -207,7 +207,7 @@ def parse_tsbad_name(name: str) -> dict[str, Any]:
     return out
 
 
-def tsbad_case(name: str, raw: bytes, dataset: str) -> Case:
+def tsbad_case(name: str, raw: bytes, dataset: str) -> BenchmarkCase:
     df = pd.read_csv(io.BytesIO(raw))
     lab = df.pop("Label").astype(int).astype(bool)
     df = df.apply(pd.to_numeric, errors="coerce")
@@ -225,13 +225,13 @@ def tsbad_case(name: str, raw: bytes, dataset: str) -> Case:
     else:
         eval_start = 0 if contaminated else n_train
     df.index = lab.index = _untimed_index(len(df))
-    return Case(dataset, Path(name).stem, df.iloc[:n_train], df, lab,
-                {**meta, "n_train": eval_start, "n_fit": n_train, "contaminated_train": contaminated,
-                 "untimed": True})
+    return BenchmarkCase(dataset, Path(name).stem, df.iloc[:n_train], df, lab,
+                         {**meta, "n_train": eval_start, "n_fit": n_train, "contaminated_train": contaminated,
+                          "untimed": True})
 
 
 def load_tsbad(variant: str = "U", split: str = "Eva", cache: str | None = None, limit: int | None = None,
-               sources: list[str] | None = None) -> Iterator[Case]:
+               sources: list[str] | None = None) -> Iterator[BenchmarkCase]:
     """TSB-AD-U or TSB-AD-M, ``split`` "Eva" (report) or "Tuning" (choose defaults).
 
     Each file's train prefix (``_tr_N_``) is used for fitting and calibration;
@@ -255,17 +255,17 @@ def parse_ucr_name(name: str) -> dict[str, Any]:
     return {"n_train": tail[0], "anomaly_start": tail[1], "anomaly_end": tail[2], "series": "_".join(parts[3:-3])}
 
 
-def ucr_case(name: str, raw: bytes) -> Case:
+def ucr_case(name: str, raw: bytes) -> BenchmarkCase:
     vals = np.array(raw.decode().split(), dtype=float)
     meta = parse_ucr_name(name)
     idx = _untimed_index(len(vals))
     df = pd.DataFrame({"value": vals}, index=idx)
     lab = pd.Series(False, index=idx)
     lab.iloc[meta["anomaly_start"] - 1: meta["anomaly_end"]] = True  # 1-based, inclusive
-    return Case("ucr", Path(name).stem, df.iloc[: meta["n_train"]], df, lab, {**meta, "untimed": True})
+    return BenchmarkCase("ucr", Path(name).stem, df.iloc[: meta["n_train"]], df, lab, {**meta, "untimed": True})
 
 
-def load_ucr(cache: str | None = None, limit: int | None = None) -> Iterator[Case]:
+def load_ucr(cache: str | None = None, limit: int | None = None) -> Iterator[BenchmarkCase]:
     """UCR Anomaly Archive 2021 (250 series, one anomaly each, train prefix in the file name)."""
     import zipfile
 

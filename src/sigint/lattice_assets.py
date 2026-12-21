@@ -232,7 +232,8 @@ class LatticeAssets:
                 )
                 if v is not None
             )
-            idx = pd.date_range(end=pd.Timestamp.now(tz="UTC").tz_localize(None).floor("min"), periods=2, freq="min")
+            # fitted "long ago", so no reading the historian holds counts as late
+            idx = pd.date_range("2000-01-01", periods=2, freq="min")
             try:
                 mon = Monitor(m.monitor_id, Pipeline.from_config(cfg), store=self.store, reset=True)
                 mon.fit(pd.DataFrame({tags[role]: [inside, inside]}, index=idx))

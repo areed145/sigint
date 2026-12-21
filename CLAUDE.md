@@ -16,6 +16,10 @@ Sigint is one of the seven pieces of Ops OS: Lattice (identity), Relay (messages
 Helm (control), Seer (reasoning and lessons) and Conn (one screen). The pieces talk over HTTP, MCP and Relay, never by
 importing each other's code. Lattice ids are the only keys they share.
 
+The architecture, with the subjects each piece publishes and what is built or planned, is
+https://areed145.github.io/relay/ops-os/ (source: `docs/ops-os.md` in the relay repo).
+Keep it current when a link between pieces changes.
+
 Sigint's findings are what Dispatch turns into cases, Conn shows as alerts and Seer reasons over. They are meant to
 travel on Relay as `sigint.<site>.alert.*` (planned, not built yet; today they leave through sinks). Lattice is to
 hold the asset hierarchy Sigint reads (today PI AF or a CSV). Sigint never changes equipment: a setpoint change is a

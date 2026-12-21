@@ -77,6 +77,8 @@ question:
 The pieces talk over HTTP, MCP and Relay, never by importing each other's code. Lattice ids are the only keys they
 share.
 
+How they work together, with one alert followed end to end: [Ops OS architecture](https://areed145.github.io/relay/ops-os/).
+
 Sigint's findings are what Dispatch turns into cases, Conn shows as alerts and Seer reasons over. They are meant to
 travel on Relay as `sigint.<site>.alert.*` (planned, not built yet; today they leave through sinks). Lattice is to
 hold the asset hierarchy Sigint reads (today PI AF or a CSV). Sigint never changes equipment: a setpoint change is a

@@ -397,7 +397,7 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `GET` | `/ops/events/{event_id}/explain` | Why an event fired: what moved, score breakdown, similar events |
 | `GET` | `/ops/runs` | The run log, newest first |
 | `GET` | `/ops/health` | Runner health: scheduler, and per asset the last pull, lag, state and events |
-| `GET` | `/ops/scheduler` | The scheduler in this process (sigint serve --source) |
+| `GET` | `/ops/scheduler` | The scheduler in this process (`sigint serve --source`) |
 | `GET` | `/ops/sinks` | Where events are forwarded |
 | `POST` | `/ops/sinks/test` | Send a test alert through each sink and report delivery |
 | `GET` | `/ops/explore` | Load the data behind asset:ID or file:PATH |

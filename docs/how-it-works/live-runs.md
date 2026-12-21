@@ -176,8 +176,8 @@ need the usual `if __name__ == "__main__":` guard.
 
 State is saved in a versioned format of compressed JSON with numpy arrays, not pickle. Loading a pickle runs
 whatever code it names, so a shared store would be a way to run code on every worker, and pickles often break
-across library versions. Only sigint's own classes and scikit-learn estimators can be rebuilt from a saved state.
-Each save records the sigint, numpy, pandas and scikit-learn versions, and loading a state from another
+across library versions. Only Sigint's own classes and scikit-learn estimators can be rebuilt from a saved state.
+Each save records the Sigint, numpy, pandas and scikit-learn versions, and loading a state from another
 scikit-learn version warns so you can refit.
 
 State saved by older versions is refused until you convert it once, on a store you trust:

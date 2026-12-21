@@ -32,7 +32,7 @@ def table(results: pd.DataFrame, dataset: str, kind: str) -> str:
     lb = leaderboard(kind)
     ok = results[(results["dataset"] == dataset) & results["vus_pr_full"].notna()]
     ours = ok.pivot_table(index="case", columns="detector", values="vus_pr_full")
-    ours.columns = [f"**sigint {c}**" for c in ours.columns]
+    ours.columns = [f"**Sigint {c}**" for c in ours.columns]
     rows = []
     full = [c for c in ours if ours[c].notna().sum() == len(lb)]
     both = lb.join(ours[full], how="inner")

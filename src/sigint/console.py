@@ -1,8 +1,11 @@
-"""Terminal presentation for the console: banner, colours and tables.
+"""Terminal presentation for the console: banner, colors and tables.
 
-Built on `rich <https://github.com/Textualize/rich>`_ (tables, colour, markdown)
+Built on `rich <https://github.com/Textualize/rich>`_ (tables, color, markdown)
 and `pyfiglet <https://github.com/pwaller/pyfiglet>`_ (the title lettering).
-Colours follow the logo: a green phosphor radar scope with a red contact.
+The banner is the logo's radar scope: crosshairs, rings, the sweep, a green target
+lock and an amber lamp in a worn bezel, beside SIGINT in phosphor green. Brand
+colors appear only there. Everything else, here and in the console, uses the
+shared areed145 dark tokens below.
 
 The same tables render in the console's panes and, as HTML, in the diagnostics
 UI. Nothing here writes to stdout for ``sigint mcp`` (stdio is the MCP protocol
@@ -20,26 +23,58 @@ from rich.table import Table
 from rich.text import Text
 from rich.theme import Theme
 
-PHOSPHOR = ["#d9f99d", "#bef264", "#86efac", "#4ade80", "#22c55e", "#16a34a", "#15803d"]
-CONTACT = "#f87171"
-DIM = "#6b7280"
+# ---------------------------------------------------------------------------- colors
+
+# The shared areed145 dark tokens: every surface, line, text, accent and status color on screen.
+CANVAS, PANEL, LINE = "#111217", "#181b1f", "#2c2f35"
+INK, DIM = "#f3f1ee", "#9fa1ab"  # text and muted text
+ACCENT, ACCENT_SOFT = "#36e8ff", "#163237"  # the one accent, and the cursor row behind it
+GOOD, WARN, BAD = "#4ade80", "#fbbf24", "#f87171"
+# The shared chart order: series one to six.
+CHART = ["#36e8ff", "#f17aa6", "#4fc28e", "#fb923c", "#b392f0", "#fbbf24"]
+CONTACT = BAD  # an anomaly, wherever it is drawn
+
 THEME = Theme({
-    "sig.title": "bold #4ade80", "sig.accent": "#4ade80", "sig.dim": DIM, "sig.alert": f"bold {CONTACT}",
-    "sig.ok": "#4ade80", "sig.warn": "#fbbf24", "sig.bad": CONTACT, "sig.key": "bold #e5e7eb",
-    "repr.number": "#93c5fd",
+    "sig.title": f"bold {INK}", "sig.accent": ACCENT, "sig.dim": DIM, "sig.alert": f"bold {BAD}",
+    "sig.ok": GOOD, "sig.warn": WARN, "sig.bad": BAD, "sig.key": f"bold {INK}", "sig.line": LINE,
+    "repr.number": INK,
 })
 
 console = Console(theme=THEME, highlight=False)
 
-# A radar scope: rings, a sweep and one contact (the "!" is drawn in red).
-_SCOPE = [
-    "   .-'''''-.   ",
-    " .'    |    '. ",
-    "/   .  |  .   \\",
-    "|------+--\\---|",
-    "\\   '  |   \\! /",
-    " '.    |    .' ",
-    "   '-.....-'   ",
+# Brand colors: the banner only. The logo's phosphor greens (lettering, top to bottom) and its scope.
+PHOSPHOR = ["#f2ffc4", "#c8ff4d", "#a8ff3e", "#94e03a", "#76b82e", "#5f9e2a"]
+LAMP = "#ffa31a"
+MARK_COLORS = {
+    "b": "#8a8570",  # the worn bezel
+    "r": "#5f9e2a",  # the rings
+    "x": "#a8ff3e",  # the crosshairs
+    "s": "bold #f2ffc4",  # the sweep
+    "L": "bold #c8ff4d",  # the target lock
+    "C": "bold #f2ffc4",  # the locked contact
+    "A": f"bold {LAMP}",  # the amber lamp
+}
+
+# ---------------------------------------------------------------------------- the banner
+
+# The logo's radar scope, seven lines tall. Each character of MARK takes the color its letter in PAINT names.
+MARK = [
+    "◦─┄──╌───┄───╌─┄──◦",
+    "│     ⣠⠴⠒│⠒⠲⢤⡀    │",
+    "│    ⡼⠁⢠⠴│⠲[●]⡄   │",
+    "│    ⡇───┼━━━╸⡇   │",
+    "│    ⢧ ⠹⢤│⣠⠼⠁⢠⠇   │",
+    "│    ⠈⠳⢤⣀│⣀⣠⠴⠋  ● │",
+    "╰─╌──┄───╌───┄─╌──╯",
+]
+PAINT = [
+    "bbbbbbbbbbbbbbbbbbb",
+    "b     rrrxrrrr    b",
+    "b    rrrrxrLCLr   b",
+    "b    rxxxxssssr   b",
+    "b    r rrxrrrrr   b",
+    "b    rrrrxrrrr  A b",
+    "bbbbbbbbbbbbbbbbbbb",
 ]
 
 # A trace with one anomaly, drawn under the title.
@@ -57,17 +92,12 @@ def _title_lines() -> list[str]:
     return [ln.rstrip() for ln in art.splitlines() if ln.strip()]
 
 
-def _scope() -> Text:
+def mark() -> Text:
     out = Text()
-    for i, ln in enumerate(_SCOPE):
-        for ch in ln:
-            if ch == "!":
-                out.append("●", style=f"bold {CONTACT}")
-            elif ch in "\\" and i in (3, 4):
-                out.append(ch, style="bold #bef264")  # the sweep
-            else:
-                out.append(ch, style="#16a34a")
-        if i < len(_SCOPE) - 1:
+    for i, (line, paint) in enumerate(zip(MARK, PAINT, strict=True)):
+        for ch, key in zip(line, paint, strict=True):
+            out.append(ch, style=MARK_COLORS.get(key, ""))
+        if i < len(MARK) - 1:
             out.append("\n")
     return out
 
@@ -86,21 +116,21 @@ def _trace() -> Text:
     t = Text()
     for i, ch in enumerate(_TRACE):
         if i == _SPIKE_AT:
-            t.append("█", style=f"bold {CONTACT}")
+            t.append("█", style=f"bold {LAMP}")
         else:
-            t.append(ch, style="#22c55e")
-    t.append("  ◄ anomaly", style=f"{CONTACT}")
+            t.append(ch, style=PHOSPHOR[3])
+    t.append("  ◄ anomaly", style=LAMP)
     return t
 
 
 def banner(subtitle: bool = True) -> Group:
-    """The title block: radar scope, SIGINT lettering, a trace with an anomaly and a one-line description."""
+    """The title block: the radar scope, SIGINT lettering, a trace with an anomaly and a one-line description."""
     from . import __version__
 
     head = Table.grid(padding=(0, 2))
     head.add_column(vertical="middle")
     head.add_column(vertical="middle")
-    head.add_row(_scope(), _title())
+    head.add_row(mark(), _title())
     parts: list[Any] = [Padding(head, (1, 0, 0, 1))]
     if subtitle:
         sub = Text.assemble(("  ", ""), _trace(), "\n  ",

@@ -235,7 +235,7 @@ def _score_chart(score: pd.Series | None, res, o: ViewOptions, x_range, label: s
         cap = max((thr_v or 0) * 4, float(sv.quantile(0.9)) * 1.5)
         if top > cap > lo:
             y_range = (lo, cap)
-    return tp.line_chart(tp.Trace(score, label, color="#93c5fd", flags=flags),
+    return tp.line_chart(tp.Trace(score, label, color=tp.SERIES_COLORS[0], flags=flags),
                          tp.Chart(width=o.width, height=max(3, o.height // 2), x_range=x_range, gutter=GUTTER,
                                   hlines=[(thr_v, "")] if thr_v is not None else [], bands=bands, y_range=y_range,
                                   title=Text(f"  {label}" + ("  (peaks clipped)" if y_range else ""), "sig.dim")))

@@ -31,20 +31,21 @@ from textual.containers import VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Footer, Header, Static, TabbedContent, TabPane
 
+from .console import ACCENT, CANVAS, DIM, LINE, PANEL, WARN
 from .ops import DETECTORS, WINDOWS
-from .tui import ACCENT, BG, BORDER, DIM_C, PANEL, Panel
+from .tui import Panel
 
 TABS = ("chart", "profile", "discover", "tune")
 
 
 class ExploreScreen(Screen):
     DEFAULT_CSS = f"""
-    ExploreScreen {{ background: {BG}; }}
+    ExploreScreen {{ background: {CANVAS}; }}
     ExploreScreen TabbedContent {{ height: 1fr; }}
     ExploreScreen Tabs {{ background: {PANEL}; }}
-    ExploreScreen VerticalScroll {{ height: 1fr; border: round {BORDER}; padding: 0 1; }}
+    ExploreScreen VerticalScroll {{ height: 1fr; border: round {LINE}; padding: 0 1; }}
     ExploreScreen VerticalScroll:focus {{ border: round {ACCENT}; }}
-    #ex-status {{ height: 1; padding: 0 1; background: {PANEL}; color: {DIM_C}; }}
+    #ex-status {{ height: 1; padding: 0 1; background: {PANEL}; color: {DIM}; }}
     """
     BINDINGS = [
         Binding("escape", "back", "back"),
@@ -92,7 +93,7 @@ class ExploreScreen(Screen):
     def on_mount(self) -> None:
         self.sub_title = f"explore · {self.title_text}"
         for t in TABS:
-            self._panel(t).show(lambda w: Text("loading the data…", DIM_C))
+            self._panel(t).show(lambda w: Text("loading the data…", DIM))
         self.query_one("#ex-chart-scroll").focus()
         self._load()
 
@@ -102,12 +103,12 @@ class ExploreScreen(Screen):
     def _status(self, msg: str = "") -> None:
         t = Text(f"{self.title_text}", ACCENT)
         if self.data:
-            t.append(f"  ·  {len(self.data['tags'])} tags, {self.data['rows']:,} rows", DIM_C)
-        t.append(f"  ·  layout {self.mode}  ·  detector {DETECTORS[self.det_i]}", DIM_C)
+            t.append(f"  ·  {len(self.data['tags'])} tags, {self.data['rows']:,} rows", DIM)
+        t.append(f"  ·  layout {self.mode}  ·  detector {DETECTORS[self.det_i]}", DIM)
         if WINDOWS[self.win_i]:
-            t.append(f"  ·  last {WINDOWS[self.win_i]}", DIM_C)
+            t.append(f"  ·  last {WINDOWS[self.win_i]}", DIM)
         if msg:
-            t.append(f"  ·  {msg}", "#fbbf24")
+            t.append(f"  ·  {msg}", WARN)
         self.query_one("#ex-status", Static).update(t)
 
     @property
@@ -128,7 +129,7 @@ class ExploreScreen(Screen):
     def _failed(self, msg: str) -> None:
         self.error = msg
         for t in TABS:
-            self._panel(t).show(lambda w, m=msg: Text(f"can't explore this: {m}", "#fbbf24"))
+            self._panel(t).show(lambda w, m=msg: Text(f"can't explore this: {m}", WARN))
         self._status()
 
     def _loaded(self) -> None:
@@ -140,7 +141,7 @@ class ExploreScreen(Screen):
         if self.data is None:
             return
         if tab == "tune" and self.tune_i not in self._tune:
-            self._panel("tune").show(lambda w: Text("back-testing on history…", DIM_C))
+            self._panel("tune").show(lambda w: Text("back-testing on history…", DIM))
             self._backtest(self.tune_i)
             return
         wait = {"discover": "mapping the process from the data…", "profile": "profiling…"}.get(tab)
@@ -149,7 +150,7 @@ class ExploreScreen(Screen):
             p.update(mode=self.mode, scores=self.show_scores, detector=self.det_i, window=self.win_i)
         if tab == "tune":
             p["tune"] = self.tune_i
-        self._panel(tab).fetch(self.ops, "explore", wait=Text(wait, DIM_C) if wait else None,
+        self._panel(tab).fetch(self.ops, "explore", wait=Text(wait, DIM) if wait else None,
                                done=lambda t=tab: self.drawn.add(t), **p)
 
     @work(thread=True, exclusive=True, group="ex-tune")
@@ -166,7 +167,7 @@ class ExploreScreen(Screen):
             return
         bt = self._tune[i]
         if isinstance(bt, str):
-            self._panel("tune").show(lambda w: Text(bt, "#fbbf24"))
+            self._panel("tune").show(lambda w: Text(bt, WARN))
             return
         self._draw("tune")
 

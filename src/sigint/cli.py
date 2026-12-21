@@ -19,15 +19,17 @@ import sys
 
 
 def _formatter():
-    """rich-argparse help in the logo colours, or plain argparse if it is not installed."""
+    """rich-argparse help in the shared dark tokens, or plain argparse if it is not installed."""
     try:
         from rich_argparse import RichHelpFormatter
     except ImportError:  # pragma: no cover
         return argparse.HelpFormatter
+    from .console import ACCENT, DIM, INK
+
     RichHelpFormatter.styles.update({
-        "argparse.args": "#4ade80", "argparse.groups": "bold #bef264", "argparse.metavar": "#86efac",
-        "argparse.prog": "bold #4ade80", "argparse.help": "default", "argparse.text": "default",
-        "argparse.syntax": "bold #f87171", "argparse.default": "italic #6b7280",
+        "argparse.args": ACCENT, "argparse.groups": f"bold {INK}", "argparse.metavar": ACCENT,
+        "argparse.prog": f"bold {ACCENT}", "argparse.help": "default", "argparse.text": "default",
+        "argparse.syntax": f"bold {ACCENT}", "argparse.default": f"italic {DIM}",
     })
     RichHelpFormatter.group_name_formatter = str.title
     return RichHelpFormatter

@@ -25,6 +25,11 @@ releases) is https://areed145.github.io/relay/conventions/ (source: `docs/conven
 it in new code, fix a gap when you touch it, and change the page before changing a convention. Relay's
 `tools/check_conventions.py` reports what each repo is missing.
 
+Every domain word, with the piece that owns it, its class or schema name, its subjects and the words not to use, is
+in the glossary at https://areed145.github.io/relay/ops-os/glossary/ (source: `docs/ops-os/glossary.md` in the
+relay repo). Name classes, fields, subjects and screens from it, and add a row in the same pull request when you need
+a new word.
+
 Sigint's findings are what Dispatch turns into cases, Conn shows as alerts and Seer reasons over. They are meant to
 travel on Relay as `sigint.<site>.alert.*` (planned, not built yet; today they leave through sinks). Lattice is to
 hold the asset hierarchy Sigint reads (today PI AF or a CSV). Sigint never changes equipment: a setpoint change is a

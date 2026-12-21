@@ -20,6 +20,10 @@ The architecture, with the subjects each piece publishes and what is built or pl
 https://areed145.github.io/relay/ops-os/ (source: `docs/ops-os.md` in the relay repo).
 Keep it current when a link between pieces changes.
 
+How every piece is built (stack, UI, APIs, messages and operations) is https://areed145.github.io/relay/conventions/
+(source: `docs/conventions.md` in the relay repo). Follow it, list any difference in its "Where pieces differ today"
+table, and change the page before changing a convention.
+
 Sigint's findings are what Dispatch turns into cases, Conn shows as alerts and Seer reasons over. They are meant to
 travel on Relay as `sigint.<site>.alert.*` (planned, not built yet; today they leave through sinks). Lattice is to
 hold the asset hierarchy Sigint reads (today PI AF or a CSV). Sigint never changes equipment: a setpoint change is a

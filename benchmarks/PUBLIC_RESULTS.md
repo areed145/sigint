@@ -53,22 +53,22 @@ use those settings; the others are the library defaults. Per-series numbers are 
 
 |    | method                       |   vus_pr |   files |
 |---:|:-----------------------------|---------:|--------:|
-|  1 | **sigint sub_pca_tuned**     |    0.44  |     350 |
+|  1 | **Sigint sub_pca_tuned**     |    0.44  |     350 |
 |  2 | Sub-PCA                      |    0.423 |     350 |
 |  3 | KShapeAD                     |    0.401 |     350 |
-|  4 | **sigint sub_iforest_tuned** |    0.397 |     350 |
+|  4 | **Sigint sub_iforest_tuned** |    0.397 |     350 |
 |  5 | POLY                         |    0.39  |     350 |
 |  6 | Series2Graph                 |    0.388 |     350 |
 |  7 | MOMENT (FT)                  |    0.386 |     350 |
 |  8 | MOMENT (ZS)                  |    0.379 |     350 |
 |  9 | KMeansAD                     |    0.366 |     350 |
-| 10 | **sigint sub_pca**           |    0.362 |     350 |
+| 10 | **Sigint sub_pca**           |    0.362 |     350 |
 | 11 | USAD                         |    0.361 |     350 |
 | 12 | Sub-KNN                      |    0.35  |     350 |
 | 13 | MatrixProfile                |    0.35  |     350 |
 | 14 | SAND                         |    0.344 |     350 |
 | 15 | CNN                          |    0.343 |     350 |
-| 16 | **sigint sub_iforest**       |    0.328 |     350 |
+| 16 | **Sigint sub_iforest**       |    0.328 |     350 |
 | 17 | LSTMAD                       |    0.325 |     350 |
 | 18 | SR                           |    0.324 |     350 |
 | 19 | TimesFM                      |    0.3   |     350 |
@@ -76,34 +76,34 @@ use those settings; the others are the library defaults. Per-series numbers are 
 | 21 | OmniAnomaly                  |    0.291 |     350 |
 | 22 | Lag-Llama                    |    0.273 |     350 |
 | 23 | Chronos                      |    0.272 |     350 |
-| 24 | **sigint kalman**            |    0.272 |     350 |
+| 24 | **Sigint kalman**            |    0.272 |     350 |
 | 25 | TimesNet                     |    0.262 |     350 |
 | 26 | AutoEncoder                  |    0.261 |     350 |
 | 27 | TranAD                       |    0.257 |     350 |
-| 28 | **sigint rate_of_change**    |    0.256 |     350 |
+| 28 | **Sigint rate_of_change**    |    0.256 |     350 |
 | 29 | FITS                         |    0.255 |     350 |
 | 30 | Sub-LOF                      |    0.253 |     350 |
-| 31 | **sigint cusum**             |    0.248 |     350 |
+| 31 | **Sigint cusum**             |    0.248 |     350 |
 | 32 | OFA                          |    0.237 |     350 |
 | 33 | Sub-MCD                      |    0.237 |     350 |
 | 34 | Sub-HBOS                     |    0.228 |     350 |
 | 35 | Sub-OCSVM                    |    0.225 |     350 |
 | 36 | Sub-IForest                  |    0.223 |     350 |
 | 37 | Donut                        |    0.198 |     350 |
-| 38 | **sigint robust_z**          |    0.184 |     350 |
-| 39 | **sigint streaming_ewma**    |    0.181 |     350 |
-| 40 | **sigint ewma**              |    0.175 |     350 |
+| 38 | **Sigint robust_z**          |    0.184 |     350 |
+| 39 | **Sigint streaming_ewma**    |    0.181 |     350 |
+| 40 | **Sigint ewma**              |    0.175 |     350 |
 | 41 | LOF                          |    0.169 |     350 |
-| 42 | **sigint ewma_tuned**        |    0.169 |     350 |
-| 43 | **sigint bocpd**             |    0.156 |     350 |
+| 42 | **Sigint ewma_tuned**        |    0.169 |     350 |
+| 43 | **Sigint bocpd**             |    0.156 |     350 |
 | 44 | AnomalyTransformer           |    0.12  |     350 |
-| 45 | **sigint random**            |    0.084 |     350 |
+| 45 | **Sigint random**            |    0.084 |     350 |
 
 Run on a subset of files only (skipped on series longer than the quadratic-cost limit):
 
-- **sigint matrix_profile**: 0.312 on the 332 files it ran on; on those files the best published method is Sub-PCA (0.427), MatrixProfile 0.352.
-- **sigint matrix_profile_tuned**: 0.351 on the 332 files it ran on; on those files the best published method is Sub-PCA (0.427), MatrixProfile 0.352.
-- **sigint uni_ensemble**: 0.345 on the 332 files it ran on; on those files the best published method is Sub-PCA (0.427), MatrixProfile 0.352.
+- **Sigint matrix_profile**: 0.312 on the 332 files it ran on; on those files the best published method is Sub-PCA (0.427), MatrixProfile 0.352.
+- **Sigint matrix_profile_tuned**: 0.351 on the 332 files it ran on; on those files the best published method is Sub-PCA (0.427), MatrixProfile 0.352.
+- **Sigint uni_ensemble**: 0.345 on the 332 files it ran on; on those files the best published method is Sub-PCA (0.427), MatrixProfile 0.352.
 
 
 ## TSB-AD-M on the published leaderboard
@@ -114,24 +114,24 @@ Run on a subset of files only (skipped on series longer than the quadratic-cost 
 |  1 | CNN                              |    0.313 |     180 |
 |  2 | OmniAnomaly                      |    0.312 |     180 |
 |  3 | PCA                              |    0.31  |     180 |
-|  4 | **sigint mahalanobis**           |    0.307 |     180 |
+|  4 | **Sigint mahalanobis**           |    0.307 |     180 |
 |  5 | LSTMAD                           |    0.307 |     180 |
 |  6 | USAD                             |    0.304 |     180 |
-|  7 | **sigint isolation_forest_lag2** |    0.298 |     180 |
-|  8 | **sigint pca_t2_spe**            |    0.298 |     180 |
-|  9 | **sigint pca_t2_spe_tuned**      |    0.297 |     180 |
+|  7 | **Sigint isolation_forest_lag2** |    0.298 |     180 |
+|  8 | **Sigint pca_t2_spe**            |    0.298 |     180 |
+|  9 | **Sigint pca_t2_spe_tuned**      |    0.297 |     180 |
 | 10 | AutoEncoder                      |    0.295 |     180 |
 | 11 | KMeansAD                         |    0.295 |     180 |
-| 12 | **sigint isolation_forest**      |    0.293 |     180 |
-| 13 | **sigint pca_spe**               |    0.292 |     180 |
+| 12 | **Sigint isolation_forest**      |    0.293 |     180 |
+| 13 | **Sigint pca_spe**               |    0.292 |     180 |
 | 14 | CBLOF                            |    0.273 |     180 |
 | 15 | MCD                              |    0.271 |     180 |
-| 16 | **sigint sub_pca_max_tuned**     |    0.265 |     180 |
+| 16 | **Sigint sub_pca_max_tuned**     |    0.265 |     180 |
 | 17 | OCSVM                            |    0.265 |     180 |
 | 18 | Donut                            |    0.26  |     180 |
-| 19 | **sigint multi_ensemble**        |    0.257 |     180 |
-| 20 | **sigint sub_pca_max**           |    0.253 |     180 |
-| 21 | **sigint streaming_mahalanobis** |    0.246 |     180 |
+| 19 | **Sigint multi_ensemble**        |    0.257 |     180 |
+| 20 | **Sigint sub_pca_max**           |    0.253 |     180 |
+| 21 | **Sigint streaming_mahalanobis** |    0.246 |     180 |
 | 22 | RobustPCA                        |    0.239 |     180 |
 | 23 | FITS                             |    0.215 |     180 |
 | 24 | OFA                              |    0.211 |     180 |
@@ -139,14 +139,14 @@ Run on a subset of files only (skipped on series longer than the quadratic-cost 
 | 26 | COPOD                            |    0.203 |     180 |
 | 27 | IForest                          |    0.203 |     180 |
 | 28 | HBOS                             |    0.19  |     180 |
-| 29 | **sigint correlation_break**     |    0.189 |     180 |
+| 29 | **Sigint correlation_break**     |    0.189 |     180 |
 | 30 | TimesNet                         |    0.185 |     180 |
 | 31 | KNN                              |    0.184 |     180 |
 | 32 | TranAD                           |    0.176 |     180 |
-| 33 | **sigint robust_z_max**          |    0.166 |     180 |
+| 33 | **Sigint robust_z_max**          |    0.166 |     180 |
 | 34 | LOF                              |    0.139 |     180 |
 | 35 | AnomalyTransformer               |    0.118 |     180 |
-| 36 | **sigint random**                |    0.096 |     180 |
+| 36 | **Sigint random**                |    0.096 |     180 |
 
 
 ## Sigint detectors, all metrics

@@ -24,7 +24,7 @@ from sigint.relay_link import Outbox, RelaySink, alert_payload, apply_triage
 from sigint.state import make_store
 
 ALARMS = """
-targets: {low: 80, medium: 15, high: 5}
+targets: {low: 80, normal: 15, high: 5}
 records:
   - id: freezer-warm
     match: {monitor: "limits:temperature", asset: "*freezer*"}
@@ -50,18 +50,18 @@ def book(tmp_path) -> AlarmBook:
 
 # -- alarm records ---------------------------------------------------------------------------------------------
 def test_priority_matrix():
-    assert priority_of("minor", 600) == "medium"
-    assert priority_of("major", 2 * 3600) == "medium"
+    assert priority_of("minor", 600) == "normal"
+    assert priority_of("major", 2 * 3600) == "normal"
     assert priority_of("major", 1800) == "high"
     assert priority_of("severe", 600) == "urgent"
-    assert priority_of("severe", None) == "medium"
+    assert priority_of("severe", None) == "normal"
     with pytest.raises(ValueError):
         priority_of("bad", 1)
 
 
 def test_records_classify(book):
     hit = book.classify(asset="lake-chest-freezer", monitor="limits:temperature", name="Chest Freezer")
-    assert hit["record"] == "freezer-warm" and hit["class"] == "alarm" and hit["priority"] == "medium"
+    assert hit["record"] == "freezer-warm" and hit["class"] == "alarm" and hit["priority"] == "normal"
     assert hit["summary"] == "Chest Freezer is warm" and hit["respond_within_s"] == 7200
     assert book.classify(asset="x", monitor="limits:battery")["class"] == "alert"  # no response: not an alarm
     assert book.classify(asset="x", monitor="auto:robust_z")["class"] == "event"  # no record at all
@@ -78,7 +78,7 @@ def test_kpis_count_triage_labels(book):
     assert k["alarms"] == 3 and k["events_without_a_record"] == 1
     fw = next(r for r in k["records"] if r["record"] == "freezer-warm")
     assert (fw["true"], fw["false"], fw["consequential"], fw["false_alarm_rate"]) == (1, 1, 1, 0.333)
-    assert k["share_pct"]["medium"] == 100.0 and not k["against_targets"]["medium"]["ok"]
+    assert k["share_pct"]["normal"] == 100.0 and not k["against_targets"]["normal"]["ok"]
 
 
 # -- alerts on Relay -------------------------------------------------------------------------------------------
@@ -95,7 +95,7 @@ def _alert(transition: str = "open", **kw: Any) -> Alert:
 def test_alert_payload(book):
     kind, data, entities = alert_payload(_alert(), book)
     assert kind == "sigint.alert.opened" and entities == ["lt-538b57c98d"]
-    assert data["class"] == "alarm" and data["priority"] == "medium" and data["severity"] == "critical"
+    assert data["class"] == "alarm" and data["priority"] == "normal" and data["severity"] == "critical"
     assert data["summary"] == "Chest Freezer is warm" and data["record"] == "freezer-warm"
     assert data["response"] == "Check the door and the power" and data["respond_within_s"] == 7200
     kind, data, _ = alert_payload(_alert("close", end="2026-12-20 02:00:00"), book)
@@ -141,6 +141,19 @@ def test_sink_publishes_in_order_with_one_correlation(book, tmp_path):
     assert [m["kind"] for m in link.sent] == ["sigint.alert.opened", "sigint.alert.closed"]
     assert link.sent[0]["correlation"] is None and link.sent[1]["correlation"] == link.sent[0]["id"]
     assert not sink.outbox.pending()
+
+
+def test_each_transition_names_the_one_before_it(book, tmp_path):
+    pytest.importorskip("relay")
+    link = FakeLink()
+    sink = RelaySink(link, Outbox(make_store(f"sqlite:///{tmp_path}/s.db", namespace="relay_outbox")), book)  # type: ignore[arg-type]
+    sink.send(_alert("open"))
+    sink.send(_alert("escalate", severity="critical"))
+    sink.send(_alert("close", end="2026-12-20 02:00:00"))
+    sink.send(_alert("open", start="2026-12-20 03:00:00"))  # the same alert id again: a new episode, no cause
+    opened, updated, closed, again = link.sent
+    assert opened["causation"] is None and updated["causation"] == opened["id"] and closed["causation"] == updated["id"]
+    assert again["causation"] is None
 
 
 def test_sink_queues_while_relay_is_down(book, tmp_path):

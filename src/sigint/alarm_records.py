@@ -8,7 +8,7 @@ open cases downstream.
 Records are Sigint's configuration, kept in a YAML file (``SIGINT_ALARMS``), and match events by asset, monitor or
 Lattice entity, with shell-style wildcards::
 
-    targets: {low: 80, medium: 15, high: 5}        # % of alarms by priority (EEMUA 191); urgent counts as high
+    targets: {low: 80, normal: 15, high: 5}        # % of alarms by priority (EEMUA 191); urgent counts as high
     records:
       - id: freezer-warm
         match: {monitor: "limits:temperature", entity: "ent_*"}
@@ -24,9 +24,9 @@ Priority comes from the consequence and the time to respond, not from how far pa
 =================  =========  =========  =========  =========
 time to respond    <= 15 min  <= 1 h     <= 8 h     longer
 =================  =========  =========  =========  =========
-minor              medium     low        low        low
-major              high       high       medium     low
-severe             urgent     urgent     high       medium
+minor              normal     low        low        low
+major              high       high       normal     low
+severe             urgent     urgent     high       normal
 =================  =========  =========  =========  =========
 """
 
@@ -42,14 +42,14 @@ import pandas as pd
 
 CLASSES = ("alarm", "alert", "event")
 SEVERITIES = ("minor", "major", "severe")
-PRIORITIES = ("low", "medium", "high", "urgent")
+PRIORITIES = ("low", "normal", "high", "urgent")
 _LIMITS = (900.0, 3600.0, 28800.0, float("inf"))
 _MATRIX = {
-    "minor": ("medium", "low", "low", "low"),
-    "major": ("high", "high", "medium", "low"),
-    "severe": ("urgent", "urgent", "high", "medium"),
+    "minor": ("normal", "low", "low", "low"),
+    "major": ("high", "high", "normal", "low"),
+    "severe": ("urgent", "urgent", "high", "normal"),
 }
-DEFAULT_TARGETS = {"low": 80.0, "medium": 15.0, "high": 5.0}
+DEFAULT_TARGETS = {"low": 80.0, "normal": 15.0, "high": 5.0}
 
 
 def priority_of(severity: str, respond_within_s: float | None) -> str:
@@ -213,7 +213,7 @@ class AlarmBook:
                 by_priority[r.priority] += 1
         n = sum(by_priority.values())
         share = {p: round(100.0 * by_priority[p] / n, 1) if n else 0.0 for p in PRIORITIES}
-        compare = {"low": share["low"], "medium": share["medium"], "high": round(share["high"] + share["urgent"], 1)}
+        compare = {"low": share["low"], "normal": share["normal"], "high": round(share["high"] + share["urgent"], 1)}
         records = []
         for r in self.records:
             c = by_record.get(r.id, Counter())
@@ -243,7 +243,7 @@ class AlarmBook:
                     if p != "low"
                     else n == 0 or compare[p] >= self.targets.get(p, 0) - 1e-9,
                 }
-                for p in ("low", "medium", "high")
+                for p in ("low", "normal", "high")
             },
             "records": records,
             "events_without_a_record": unrecorded,

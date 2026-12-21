@@ -1,6 +1,6 @@
 """Sigint on Relay: alerts out as ``sigint.<site>.alert.*``, triage labels back in from Dispatch.
 
-Sigint's findings are what Dispatch turns into cases, Conn shows as alerts and Seer reasons over. The Relay sink
+Sigint's alerts are what Dispatch turns into cases, Conn shows and Seer reasons over. The Relay sink
 publishes each alert transition, with the asset's Lattice id in ``entities`` and the fields of its alarm record
 (:mod:`sigint.alarm_records`)::
 
@@ -11,7 +11,9 @@ publishes each alert transition, with the asset's Lattice id in ``entities`` and
 Every transition goes into an outbox in Sigint's state store first and is published from there in order, so an alert
 raised while NATS is down is sent when it comes back, and each is stored once (its envelope id is fixed when it is
 queued, and JetStream deduplicates on it). An alert's later transitions carry the correlation of the message that
-opened it, so the case, the page and any command it leads to share one chain.
+opened it, so the case, the page and any command it leads to share one chain. Each later transition also names the
+one before it as its causation (``updated`` and ``closed`` name the alert's previous message); ``opened`` comes from
+readings, not from a message, so it has none.
 
 Dispatch's triage comes back the other way: ``work.<site>.case.triaged`` names the alert it started from, and the
 decision's label (``true``, ``false``, ``consequential``) is put on the event, so the alarm's thresholds and KPIs learn
@@ -90,6 +92,15 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
     return kind, data, entities
 
 
+def _causation(causation: str | None) -> dict[str, str]:
+    """``causation`` as a keyword, when the installed relay-bus has the field (older ones forbid unknown fields)."""
+    if not causation:
+        return {}
+    from relay import Envelope
+
+    return {"causation": causation} if "causation" in Envelope.model_fields else {}
+
+
 class Outbox:
     """Transitions waiting to be published, in a state store namespace, oldest first."""
 
@@ -106,11 +117,21 @@ class Outbox:
             correlation = corr.decode() if corr else None
             if kind == KINDS["open"] and correlation is None:
                 self.store.put(f"corr/{alert_id}", env_id.encode())
-            key = f"msg/{time.time_ns():020d}-{env_id}"
-            self.store.put(
-                key,
-                json.dumps({"id": env_id, "kind": kind, "data": data, "entities": entities, "correlation": correlation}).encode(),
-            )
+            last = self.store.get(f"last/{alert_id}")
+            causation = last.decode() if last and kind != KINDS["open"] else None
+            if kind == KINDS["close"]:
+                self.store.delete(f"last/{alert_id}")
+            else:
+                self.store.put(f"last/{alert_id}", env_id.encode())
+            msg = {
+                "id": env_id,
+                "kind": kind,
+                "data": data,
+                "entities": entities,
+                "correlation": correlation,
+                "causation": causation,
+            }
+            self.store.put(f"msg/{time.time_ns():020d}-{env_id}", json.dumps(msg).encode())
         return env_id
 
     def pending(self) -> list[tuple[str, dict[str, Any]]]:
@@ -158,7 +179,9 @@ class RelayLink:
 
     async def publish(self, msg: dict[str, Any]) -> None:
         relay = await self.relay()
-        env = relay.envelope(msg["kind"], msg["data"], entities=msg["entities"], correlation=msg["correlation"])
+        env = relay.envelope(
+            msg["kind"], msg["data"], entities=msg["entities"], correlation=msg["correlation"], **_causation(msg.get("causation"))
+        )
         env.id = msg["id"]  # fixed when queued, so a re-send after a failure is stored once
         await relay.publish_envelope(env)
 

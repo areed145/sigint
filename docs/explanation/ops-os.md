@@ -44,7 +44,7 @@ database (`SIGINT_ALARMS`): its cause, its consequence, the response expected, h
 its priority.
 
 ```yaml
-targets: {low: 80, medium: 15, high: 5}
+targets: {low: 80, normal: 15, high: 5}
 records:
   - id: freezer-warm
     match: {monitor: "limits:temperature", asset: "*freezer*"}
@@ -75,7 +75,9 @@ sigint serve --source "influx+http://influxdb:8086?org=home&bucket=readings" \
 The user and password come from `SIGINT_NATS_USER` and `SIGINT_NATS_PASSWORD`. Every transition goes into an outbox in
 the state store first and is published from there in order, so an alarm raised while NATS is down is sent when it is
 back, and stored once. An alert's later transitions carry the correlation of the message that opened it, so the
-case, the page and anything that follows share one chain.
+case, the page and anything that follows share one chain. Each later transition also names the one before it as its
+causation (`updated` and `closed` name the alert's previous message); `opened` comes from readings, not from a
+message, so it has none.
 
 The kinds are in `sigint/kinds/sigint.yaml`, inside the package; register them with Relay once:
 `relay kinds --push http://hub:8090 $(python -c "import sigint.relay_link as r; print(r.kinds_path())")`.

@@ -9,10 +9,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - Alerts on Relay: a `relay+nats://` sink publishes `sigint.<site>.alert.opened`, `.updated` and `.closed` through an
   outbox in the state store, with one correlation per alert, and the kinds ship in the package (Ops OS #10, #12).
+- Causation on alert transitions: `updated` and `closed` name the alert's previous message, so a trace can walk back
+  to the `opened` that started it. Sent in the envelope once relay-bus has the field.
 - Triage labels from Dispatch: `work.<site>.case.triaged` labels the alert's event `true`, `false` or the new
   `consequential` (#84).
 - Alarm records (ISA-18.2): cause, consequence, response, time to respond and priority per alarm, alarm, alert and
-  event classes, and `sigint ops alarms` for the KPIs against the 80/15/5 targets (#47).
+  event classes, and `sigint ops alarms` for the KPIs against the 80/15/5 targets (#47). Priorities are Dispatch's
+  scale (`low`, `normal`, `high`, `urgent`), so an alert opens a case without mapping.
 - Assets from Lattice: `sigint ops lattice-sync` and `sigint serve --lattice-assets` read assets and their tags from
   Lattice and watch their limits; alerts carry the Lattice id (#78).
 - An InfluxDB 2 source, `influx+http://`, for the home historian Relay writes (#38).

@@ -28,7 +28,7 @@ kinds:
           summary: {type: string}
           started: {type: string}
           class: {enum: [alarm, alert, event], description: "alarm: someone must respond; alert: worth seeing; event: no record"}
-          priority: {enum: [low, medium, high, urgent], description: From the record's consequence and time to respond}
+          priority: {enum: [low, normal, high, urgent], description: From the record's consequence and time to respond}
           record: {type: string, description: The alarm record's id}
           cause: {type: string}
           consequence: {type: string}
@@ -50,7 +50,7 @@ kinds:
           threshold: {type: number}
           summary: {type: string}
           class: {enum: [alarm, alert, event]}
-          priority: {enum: [low, medium, high, urgent]}
+          priority: {enum: [low, normal, high, urgent]}
           record: {type: string}
   - kind: sigint.alert.closed
     description: An alert cleared or was closed

@@ -161,3 +161,11 @@
 .md-typeset .hero { text-align: center; margin: .5rem 0 1.5rem; }
 .md-typeset .hero img.hero-logo { width: 168px; height: auto; }
 .md-typeset .hero h1 { margin: .8rem 0 0; }
+.md-typeset .hero .hero-tag { margin: .4rem 0 0; font-size: .85rem; color: var(--cb-muted); }
+.md-typeset .hero .headerlink { display: none; }
+
+/* Home page: the guiding principle, under the hero */
+.md-typeset .principle { margin: 0 auto 1.6rem; max-width: 40rem; padding: .9rem 1.2rem; text-align: center;
+  background: var(--cb-card); border: 1px solid var(--cb-line); border-top: 3px solid var(--cb-accent); border-radius: 10px; }
+.md-typeset .principle p { margin: .3rem 0; font-size: .82rem; }
+.md-typeset .principle p:last-child { font-size: .72rem; }

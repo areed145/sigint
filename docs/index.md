@@ -4,6 +4,17 @@
 
 # Sigint
 
+<p class="hero-tag">What's normal, what changed, why, and what comes next.</p>
+
+</div>
+
+<div class="principle" markdown>
+
+**Sigint owns behavior over time: what's normal, what changed, why, and what comes next.** **It owns nothing about
+what things are or what anyone does about it.**
+
+[The guiding principle and the boundary](how-it-works/boundary.md)
+
 </div>
 
 Sigint watches process data from PI and ADX (Fusion Data Hub, Fabric Eventhouse) and tells operations what is

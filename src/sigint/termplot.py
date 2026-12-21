@@ -25,12 +25,15 @@ from rich.console import Group
 from rich.table import Table
 from rich.text import Text
 
-# Colours follow sigint.console: phosphor greens with the red contact for anomalies.
-SERIES_COLORS = ["#4ade80", "#36e8ff", "#fbbf24", "#a78bfa", "#93c5fd", "#e5e7eb", "#2dd4bf", "#d9f99d"]
-ANOMALY = "#f87171"
-THRESHOLD = "#fbbf24"
-AXIS = "#6b7280"
-BAND_BG = "#2b1719"
+from .console import ACCENT, BAD, CHART, DIM, WARN
+
+# Colors follow sigint.console's shared dark tokens: series in the shared chart order (cyan, pink, green, orange,
+# violet, amber), anomalies in bad red, thresholds in warn amber.
+SERIES_COLORS = CHART
+ANOMALY = BAD
+THRESHOLD = WARN
+AXIS = DIM
+BAND_BG = "#2b1719"  # an event's span behind a chart: bad red, nearly black
 SPARK = "▁▂▃▄▅▆▇█"
 
 _BRAILLE_BITS = np.array([[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]], dtype=np.uint8)
@@ -174,7 +177,7 @@ def time_ticks(t0: pd.Timestamp, t1: pd.Timestamp, width: int) -> tuple[list[pd.
 
 # ---------------------------------------------------------------------------- braille canvas
 class Canvas:
-    """A grid of braille cells, ``w`` × ``h`` characters (``2w`` × ``4h`` dots), each cell with one colour."""
+    """A grid of braille cells, ``w`` × ``h`` characters (``2w`` × ``4h`` dots), each cell with one color."""
 
     def __init__(self, w: int, h: int):
         self.w, self.h = w, h
@@ -431,7 +434,7 @@ def _x_axis(x0: float, x1: float, w: int, gutter: int, is_time: bool, index: pd.
 
 # ---------------------------------------------------------------------------- sparkline and overview
 def sparkline(series: pd.Series, width: int = 40, flags: pd.Series | None = None,
-              x_range: tuple[Any, Any] | None = None, color: str = "#22c55e") -> Text:
+              x_range: tuple[Any, Any] | None = None, color: str = ACCENT) -> Text:
     """One-line trend: bucket means as ▁..█, flagged buckets in red, empty buckets as spaces."""
     s = series.sort_index()
     x, is_time = _as_float_index(s.index)
@@ -509,7 +512,7 @@ def _scale(stops: Sequence[str], f: float) -> str:
     return _lerp(stops[i], stops[i + 1], f - i)
 
 
-HEAT = ["#0b1f14", "#14532d", "#16a34a", "#4ade80", "#d9f99d"]
+HEAT = ["#181b1f", "#163237", "#1d6f7c", "#36e8ff", "#c8f8ff"]  # panel to accent cyan
 HEAT_HOT = ["#2a0f12", "#7f1d1d", "#dc2626", "#f87171", "#fecaca"]
 
 
@@ -624,7 +627,7 @@ def histogram(series: pd.Series, flags: pd.Series | None = None, bins: int = 12,
         line = Text(labels[i].rjust(lw) + " ", style=AXIS)
         mark = "▸" if edges[i] <= med < edges[i + 1] or (i == bins - 1 and med == edges[-1]) else "│"
         line.append(mark, style="sig.key" if mark == "▸" else AXIS)
-        line.append(bar[:len(bar) - nbad], style="#22c55e")
+        line.append(bar[:len(bar) - nbad], style=ACCENT)
         line.append(bar[len(bar) - nbad:], style=f"bold {ANOMALY}")
         line.append(f" {n_all[i]:,}".ljust(cw + 1), style=AXIS)
         if n_bad[i]:

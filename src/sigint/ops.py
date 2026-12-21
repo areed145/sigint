@@ -350,7 +350,7 @@ class Ops:
         from .console import runs_table
 
         runs = self.runs(50)
-        return runs_table(runs) if runs else Text("no runs logged yet", "#6b7280")
+        return runs_table(runs) if runs else Text("no runs logged yet", "sig.dim")
 
     def _view_asset(self, w: int, id: str = "", data: bool = True) -> Any:
         from rich.console import Group
@@ -401,7 +401,7 @@ class Ops:
                 ex = explain_event(rec, self.registry, self.store, self.event_log, file=self.file, source=self.source)
             except Exception as e:
                 msg = e.args[0] if e.args else type(e).__name__
-                return Group(event_header(rec), Text(f"\n  can't chart it: {msg}", "#fbbf24"))
+                return Group(event_header(rec), Text(f"\n  can't chart it: {msg}", "sig.warn"))
             with self._lock:
                 self._explained[rec.id] = ex
                 while len(self._explained) > 64:
@@ -418,17 +418,17 @@ class Ops:
         try:
             sinks = self.sinks()
         except (ValueError, KeyError, OSError) as e:
-            return Text(f"can't read the sinks: {e}", "#f87171")
+            return Text(f"can't read the sinks: {e}", "sig.bad")
         if not sinks:
             return Text("No sinks configured. Events stay in Sigint's event log until one is: give --sink URL "
-                        "(repeatable) or --sinks FILE, or set SIGINT_SINKS.", "#6b7280")
+                        "(repeatable) or --sinks FILE, or set SIGINT_SINKS.", "sig.dim")
         t = Table(title=f"Sinks  ·  {len(sinks)} configured", title_style="sig.title", header_style="sig.key",
-                  border_style="#2c3036")
+                  border_style="sig.line")
         t.add_column("sink", style="sig.accent")
         t.add_column("type")
         for s in sinks:
             t.add_row(s["name"], s["type"])
-        parts: list = [t, Text("\n  T sends a test alert (kind=test, severity=low) through each one.\n", "#6b7280")]
+        parts: list = [t, Text("\n  T sends a test alert (kind=test, severity=low) through each one.\n", "sig.dim")]
         if self.sink_results is not None:
             parts.append(sinks_view(self.sink_results))
         return Group(*parts)
@@ -495,9 +495,9 @@ class Ops:
             try:
                 bt = self.tune(target, int(tune))
             except LookupError as e:
-                return Text(str(e.args[0]), "#fbbf24")
+                return Text(str(e.args[0]), "sig.warn")
             hint = Text("  n next monitor  ·  a save the suggested threshold" if target.startswith("asset:") else
-                        "  n next detector", "#6b7280")
+                        "  n next detector", "sig.dim")
             return Group(tune_view(bt, width=w - 2), hint)
         raise KeyError(f"no explore tab {tab!r}: chart, profile, discover or tune")
 

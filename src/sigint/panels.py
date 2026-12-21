@@ -19,11 +19,11 @@ from rich.table import Table
 from rich.text import Text
 
 from . import termplot as tp
-from .console import CONTACT, DIM, _duration
+from .console import ACCENT, CHART, CONTACT, DIM, INK, LINE, PANEL, WARN, _duration
 
-SEV_STYLE = {"high": f"bold {CONTACT}", "medium": "#fbbf24", "low": "#86efac"}
+SEV_STYLE = {"high": f"bold {CONTACT}", "medium": WARN, "low": ACCENT}
 SEV_MARK = {"high": "●", "medium": "●", "low": "●"}
-LABEL_STYLE = {"true": f"bold {CONTACT}", "false": "#93c5fd", "known": DIM}
+LABEL_STYLE = {"true": f"bold {CONTACT}", "false": INK, "known": DIM}
 STATE_STYLE = {"ok": "sig.ok", "stale": "sig.warn", "read failing": "sig.bad", "monitor errors": "sig.bad",
                "paused": "sig.dim", "waiting for data": "sig.dim"}
 GUTTER = 8
@@ -51,7 +51,7 @@ def _ago(td: pd.Timedelta | None) -> str:
     return _duration(td) + " ago" if td >= pd.Timedelta("1min") else "just now"
 
 
-def bar(frac: float, width: int = 20, style: str = "sig.accent", back: str = "#1f2937") -> Text:
+def bar(frac: float, width: int = 20, style: str = "sig.accent", back: str = LINE) -> Text:
     """A horizontal bar ``frac`` (0..1) of ``width`` cells, with eighth-cell resolution."""
     frac = float(min(max(frac if np.isfinite(frac) else 0.0, 0.0), 1.0))
     eighths = int(round(frac * width * 8))
@@ -77,7 +77,7 @@ def label_text(label: str | None) -> Text:
 
 # ---------------------------------------------------------------------------- alerts
 def timeline(recs: list, width: int = 80, max_rows: int = 10, t0: Any = None, t1: Any = None) -> Table:
-    """One row per asset over the shared range: each event a block, coloured by severity (open ones bright)."""
+    """One row per asset over the shared range: each event a block, colored by severity (open ones bright)."""
     starts = [_ts(r.start) for r in recs]
     ends = [_ts(r.end) for r in recs]
     t0 = _ts(t0) or min(starts)
@@ -106,7 +106,7 @@ def timeline(recs: list, width: int = 80, max_rows: int = 10, t0: Any = None, t1
                     cells[i] = ("█" if r.open else "▆", SEV_STYLE.get(r.severity, ""))
         line = Text()
         for i, (ch, st) in enumerate(cells):
-            line.append(ch if ch != " " else ("┊" if i % 10 == 0 else "·"), st or "#374151")
+            line.append(ch if ch != " " else ("┊" if i % 10 == 0 else "·"), st or LINE)
         t.add_row(a, line, str(len(by[a])))
     axis = Text(" " * 0)
     mid = t0 + (t1 - t0) / 2
@@ -223,7 +223,7 @@ def event_chart(rec, data: pd.DataFrame, score: pd.Series | None = None, thresho
             cap = max(thr * 4, float(sv.quantile(0.9)) * 1.5)
             if top > cap:
                 y_range = (float(min(sv.min(), 0.0)), cap)
-        parts.append(tp.line_chart(tp.Trace(sv, "score", color="#93c5fd", flags=sv >= thr if thr else None),
+        parts.append(tp.line_chart(tp.Trace(sv, "score", color=ACCENT, flags=sv >= thr if thr else None),
                                    tp.Chart(width=width, height=max(3, height // 2 + 1), bands=band, x_range=x_range,
                                             gutter=GUTTER, hlines=[(thr, "")] if thr else [], y_range=y_range,
                                             legend=False, stats=False,
@@ -260,7 +260,7 @@ def explain_view(ex, width: int = 110, chart: bool = True, height: int = 6) -> G
         zmax = float(dev["_peak"].max()) or 1.0
         for r in dev.head(8).itertuples():
             z = float(r.z_peak)
-            st = f"bold {CONTACT}" if abs(z) >= 4 else ("#fbbf24" if abs(z) >= 3 else "sig.dim")
+            st = f"bold {CONTACT}" if abs(z) >= 4 else (WARN if abs(z) >= 3 else "sig.dim")
             zb = bar(abs(z) / zmax, bw, st)
             zb.append(f" {z:+.1f}σ", st)
             fd = _ts(r.first_deviation) if not pd.isna(r.first_deviation) else None
@@ -289,7 +289,7 @@ def explain_view(ex, width: int = 110, chart: bool = True, height: int = 6) -> G
             t.add_column("input", style="sig.accent", overflow="fold", max_width=30)
             t.add_column("share of the score", no_wrap=True)
             for k, v in sorted(c.items(), key=lambda kv: -kv[1]):
-                b = bar(v, bw + 10, "#93c5fd")
+                b = bar(v, bw + 10, ACCENT)
                 b.append(f" {v:.0%}", "sig.key")
                 t.add_row(k, b)
             parts.append(t)
@@ -355,7 +355,7 @@ def health_view(h: dict, width: int = 120) -> Group:
         evs = pd.Series(list(reversed(s["events"])), dtype=float)
         sw = max(10, min(60, width - 40))
         if len(secs) > 1:
-            g.add_row("run time", Text.assemble(tp.sparkline(secs.set_axis(range(len(secs))), sw, color="#93c5fd"),
+            g.add_row("run time", Text.assemble(tp.sparkline(secs.set_axis(range(len(secs))), sw, color=ACCENT),
                                                 (f"  {secs.min():.1f}–{secs.max():.1f}s over {len(secs)} runs",
                                                  "sig.dim")))
             g.add_row("events/run", Text.assemble(tp.sparkline(evs.set_axis(range(len(evs))), sw, color=CONTACT),
@@ -528,7 +528,7 @@ def tune_view(bt, width: int = 110) -> Group:
         cap = max([*(v for v, _ in hl), float(s.quantile(0.99))]) * 1.6
         y_range = (float(min(s.min(), 0.0)), cap) if top > cap else None
         flags = s >= (bt.recommended if bt.recommended is not None else (bt.current or np.inf))
-        parts.append(tp.line_chart(tp.Trace(s, "score", color="#93c5fd", flags=flags),
+        parts.append(tp.line_chart(tp.Trace(s, "score", color=ACCENT, flags=flags),
                                    tp.Chart(width=width, height=7, hlines=hl, y_range=y_range, gutter=GUTTER,
                                             legend=False, stats=False,
                                             title=Text("  score over the history, dotted: suggested and current "
@@ -565,12 +565,12 @@ def compare_view(bts: list, width: int = 24) -> Table:
 
 # ---------------------------------------------------------------------------- discovery
 def _div(v: float) -> str:
-    """Diverging colour for a correlation: blue negative, dark zero, green positive."""
+    """Diverging color for a correlation: pink negative, the panel at zero, cyan positive (chart colors one and two)."""
     if not np.isfinite(v):
-        return "#111827"
+        return PANEL
     if v >= 0:
-        return tp._scale(["#111827", "#14532d", "#22c55e", "#bef264"], v)
-    return tp._scale(["#111827", "#1e3a8a", "#3b82f6", "#bfdbfe"], -v)
+        return tp._scale([PANEL, "#163237", "#1f8fa0", CHART[0]], v)
+    return tp._scale([PANEL, "#3a1f2b", "#b05a7c", CHART[1]], -v)
 
 
 def corr_matrix(df: pd.DataFrame, units: dict[str, list[str]], max_tags: int = 40) -> Group:
@@ -617,7 +617,7 @@ def leadlag_view(edges: pd.DataFrame, freq: str | None, n: int = 15, width: int 
     step = pd.Timedelta(freq) if freq else None
     for r in e.itertuples():
         lag = int(r.lag)
-        st = "sig.accent" if r.corr > 0 else "#93c5fd"
+        st = "sig.accent" if r.corr > 0 else CHART[1]
         b = bar(abs(lag) / lmax, width // 2, st)
         when = (_duration(step * abs(lag)) if step is not None else f"{abs(lag)} samples") if lag else "together"
         b.append(f" {when}", "sig.dim" if not lag else "")
@@ -668,12 +668,12 @@ def loops_view(pm, df: pd.DataFrame, width: int = 110, max_loops: int = 3, heigh
         if lp.get("pv") in df:
             traces.append(tp.Trace(df[lp["pv"]], f"pv {lp['pv']}", color=tp.SERIES_COLORS[0]))
         if lp.get("sp") in df:
-            traces.append(tp.Trace(df[lp["sp"]], f"sp {lp['sp']}", color="#fbbf24"))
+            traces.append(tp.Trace(df[lp["sp"]], f"sp {lp['sp']}", color=CHART[1]))
         if traces:
             parts.append(tp.line_chart(traces, tp.Chart(width=width, height=height, gutter=GUTTER, stats=False,
                                                         title=Text(f"  {name}: pv against sp", "sig.key"))))
         if lp.get("op") in df:
-            parts.append(tp.line_chart(tp.Trace(df[lp["op"]], f"op {lp['op']}", color="#93c5fd"),
+            parts.append(tp.line_chart(tp.Trace(df[lp["op"]], f"op {lp['op']}", color=CHART[2]),
                                        tp.Chart(width=width, height=max(3, height - 2), gutter=GUTTER, stats=False,
                                                 legend=False, title=Text(f"  {name}: output", "sig.dim"))))
     return Group(*parts)

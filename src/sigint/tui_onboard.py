@@ -32,9 +32,8 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, ContentSwitcher, DataTable, Footer, Header, Input, Label, Static
 
-from .tui import ACCENT, BG, BORDER, DIM_C, PANEL, Panel
-
-WARN, BAD = "#fbbf24", "#f87171"
+from .console import ACCENT, BAD, CANVAS, DIM, INK, LINE, PANEL, WARN
+from .tui import Panel
 
 INTRO = Text.assemble(
     ("Onboard assets\n\n", f"bold {ACCENT}"),
@@ -42,10 +41,10 @@ INTRO = Text.assemble(
     "runs discovery on each one and proposes monitors: an asset template where the attributes fit one, otherwise "
     "the monitors discovery suggests. You review the plan before anything is fitted or saved.\n\n",
     ("Source  ", "bold"), ("pi+https://server/piwebapi?auth=kerberos · adx://cluster/db?auth=managed_identity · "
-                          "a CSV/Parquet file or a folder of them\n", DIM_C),
+                          "a CSV/Parquet file or a folder of them\n", DIM),
     ("AF  ", "bold"), ("for PI Web API, the AF database or element to onboard (\\\\server\\database[\\element]); "
                       "or a CSV with element, attribute, tag[, template]; optional for an ADX AF table or a file "
-                      "whose tags are named ASSET.attribute\n", DIM_C),
+                      "whose tags are named ASSET.attribute\n", DIM),
 )
 
 
@@ -55,16 +54,16 @@ def _short(n: int, what: str) -> str:
 
 class OnboardScreen(Screen):
     DEFAULT_CSS = f"""
-    OnboardScreen {{ background: {BG}; }}
+    OnboardScreen {{ background: {CANVAS}; }}
     #ob-switch {{ height: 1fr; }}
     #step-source {{ padding: 1 2; }}
     #step-source Input {{ width: 100; margin-bottom: 1; }}
-    #step-source Label {{ color: #e5e7eb; text-style: bold; }}
+    #step-source Label {{ color: {INK}; text-style: bold; }}
     #ob-intro {{ width: 110; margin-bottom: 1; }}
     #ob-msg {{ height: auto; margin-top: 1; }}
-    #plan-table {{ height: auto; max-height: 45%; border: round {BORDER}; }}
+    #plan-table {{ height: auto; max-height: 45%; border: round {LINE}; }}
     #plan-table:focus {{ border: round {ACCENT}; }}
-    #plan-scroll, #fit-scroll {{ height: 1fr; border: round {BORDER}; padding: 0 1; }}
+    #plan-scroll, #fit-scroll {{ height: 1fr; border: round {LINE}; padding: 0 1; }}
     .ob-buttons {{ height: auto; padding: 0 1; }}
     .ob-buttons Button {{ margin-right: 2; }}
     #ob-step {{ height: 1; padding: 0 1; background: {PANEL}; color: {ACCENT}; }}
@@ -133,9 +132,9 @@ class OnboardScreen(Screen):
     # ------------------------------------------------------------------ helpers
     def _step(self, title: str, hint: str = "") -> None:
         self.query_one("#ob-step", Static).update(Text.assemble((f"Onboard  ·  step {title}", f"bold {ACCENT}"),
-                                                                ("   " + hint if hint else "", DIM_C)))
+                                                                ("   " + hint if hint else "", DIM)))
 
-    def _msg(self, text: str, style: str = DIM_C) -> None:
+    def _msg(self, text: str, style: str = DIM) -> None:
         self.query_one("#ob-msg", Static).update(Text(text, style))
 
     def _show(self, step: str) -> None:
@@ -193,18 +192,18 @@ class OnboardScreen(Screen):
             disc = Text("failed", WARN)
         else:
             kinds = d.get("kinds") or {}
-            disc = Text(", ".join(f"{v} {k}" for k, v in list(kinds.items())[:3]) or "–", DIM_C)
+            disc = Text(", ".join(f"{v} {k}" for k, v in list(kinds.items())[:3]) or "–", DIM)
             if d.get("loops"):
-                disc.append(f" · {_short(len(d['loops']), 'loop')}", DIM_C)
+                disc.append(f" · {_short(len(d['loops']), 'loop')}", DIM)
         q = a.qc or {}
         hi = int((q.get("by_severity") or {}).get("high", 0))
-        qc = Text(str(q.get("n_issues", 0)), BAD if hi else (WARN if q.get("n_issues") else DIM_C))
+        qc = Text(str(q.get("n_issues", 0)), BAD if hi else (WARN if q.get("n_issues") else DIM))
         note = "registered: skipped" if registered else "; ".join(a.reasons)
         tmpl = Text(a.template or "discovered", ACCENT if a.template else WARN)
         if a.id in self.override:
-            tmpl.append(" (set)", DIM_C)
-        return [Text("[x]" if use else "[ ]", ACCENT if use else DIM_C), Text(a.id, ACCENT if use else DIM_C), tmpl,
-                str(len(a.tags)), str(len(a.monitors)), disc, qc, Text(note, WARN if a.reasons else DIM_C)]
+            tmpl.append(" (set)", DIM)
+        return [Text("[x]" if use else "[ ]", ACCENT if use else DIM), Text(a.id, ACCENT if use else DIM), tmpl,
+                str(len(a.tags)), str(len(a.monitors)), disc, qc, Text(note, WARN if a.reasons else DIM)]
 
     def _fill_plan(self) -> None:
         t = self.query_one("#plan-table", DataTable)
@@ -230,8 +229,8 @@ class OnboardScreen(Screen):
         from .console import asset_view
 
         opts = fitting_templates(list(a.tags))
-        line = Text.assemble(("templates that fit: ", DIM_C), (", ".join(opts) or "none", "bold"),
-                             ("   ·   t cycles: matched → other templates that fit → discovered (none)", DIM_C))
+        line = Text.assemble(("templates that fit: ", DIM), (", ".join(opts) or "none", "bold"),
+                             ("   ·   t cycles: matched → other templates that fit → discovered (none)", DIM))
         self.query_one("#plan-detail", Panel).show(lambda w: Group(asset_view(a), Text(""), line))
 
     @on(DataTable.RowHighlighted, "#plan-table")
@@ -306,7 +305,7 @@ class OnboardScreen(Screen):
         self.busy = True
         self._show("step-fit")
         self._step("3 / 3  fit", f"fitting {_short(len(only), 'asset')}…")
-        self.query_one("#fit-panel", Panel).show(lambda w: Text("starting…", DIM_C))
+        self.query_one("#fit-panel", Panel).show(lambda w: Text("starting…", DIM))
         self._fit_worker(only)
 
     @work(thread=True, exclusive=True, group="onboard")
@@ -318,7 +317,7 @@ class OnboardScreen(Screen):
             done.append(msg)
             self.app.call_from_thread(self.query_one("#fit-panel", Panel).show, lambda w: Text.assemble(
                 (f"{msg}\n\n", f"bold {ACCENT}"),
-                (f"{len(done) - 1} step{'s' if len(done) != 2 else ''} done" if len(done) > 1 else "", DIM_C)))
+                (f"{len(done) - 1} step{'s' if len(done) != 2 else ''} done" if len(done) > 1 else "", DIM)))
 
         try:
             rows = app.ops.onboard_fit(self.plan_id, only, {k: v for k, v in self.override.items() if k in only},
@@ -382,7 +381,7 @@ class ScheduleScreen(ModalScreen):
     """Source and cadence for the in-console scheduler."""
 
     DEFAULT_CSS = f"""
-    ScheduleScreen {{ align: center middle; background: {BG} 60%; }}
+    ScheduleScreen {{ align: center middle; background: {CANVAS} 60%; }}
     #sched-box {{ width: 90; height: auto; padding: 1 3; background: {PANEL}; border: round {ACCENT}; }}
     #sched-box Input {{ margin-bottom: 1; }}
     #sched-box Label {{ text-style: bold; }}
@@ -401,7 +400,7 @@ class ScheduleScreen(ModalScreen):
             yield Static(Text.assemble(("Start scheduling\n\n", f"bold {ACCENT}"),
                                        ("Every active asset is read from the source on this cadence, from its own "
                                         "cursor, and its monitors run on the new data. The scheduler runs inside "
-                                        "this console and stops when it quits.\n", DIM_C)))
+                                        "this console and stops when it quits.\n", DIM)))
             yield Label("Source")
             yield Input(value=self.source, placeholder="historian URL, file or folder", id="sched-source")
             yield Label("Every")

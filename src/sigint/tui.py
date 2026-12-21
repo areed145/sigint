@@ -43,15 +43,23 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
+from textual.theme import Theme as TextualTheme
 from textual.widgets import DataTable, Footer, Header, Static, TabbedContent, TabPane
 
-from .console import THEME
+from .console import ACCENT, ACCENT_SOFT, BAD, CANVAS, DIM, GOOD, INK, LINE, PANEL, THEME, WARN
 
-BG, PANEL, BORDER, ACCENT, DIM_C = "#181b1f", "#111217", "#2c3036", "#4ade80", "#6b7280"
-SEV_HEX = {"high": "bold #f87171", "medium": "#fbbf24", "low": "#86efac"}
-LABEL_HEX = {"true": "bold #f87171", "false": "#93c5fd", "known": DIM_C}
-STATE_HEX = {"ok": ACCENT, "stale": "#fbbf24", "read failing": "#f87171", "monitor errors": "#f87171",
-             "paused": DIM_C, "waiting for data": DIM_C}
+# The shared areed145 dark tokens as a Textual theme, so Textual's own parts (the footer's keys, the tab underline,
+# inputs, buttons and scrollbars) match the rest of the screen.
+TEXTUAL_THEME = TextualTheme(
+    name="areed145-dark", dark=True, primary=ACCENT, secondary=ACCENT, accent=ACCENT, foreground=INK,
+    background=CANVAS, surface=PANEL, panel=PANEL, success=GOOD, warning=WARN, error=BAD,
+    variables={"block-cursor-background": ACCENT_SOFT, "block-cursor-foreground": INK,
+               "footer-key-foreground": ACCENT, "border": LINE, "border-blurred": LINE},
+)
+SEV_HEX = {"high": f"bold {BAD}", "medium": WARN, "low": ACCENT}
+LABEL_HEX = {"true": f"bold {BAD}", "false": INK, "known": DIM}
+STATE_HEX = {"ok": GOOD, "stale": WARN, "read failing": BAD, "monitor errors": BAD,
+             "paused": DIM, "waiting for data": DIM}
 
 
 def paint(renderable: Any, width: int) -> Text:
@@ -106,7 +114,7 @@ class Panel(Static):
         try:
             out = paint(ops.view(name, w, **params), w)
         except Exception as e:
-            out = Text(f"could not draw this: {e.args[0] if e.args else type(e).__name__}", "#f87171")
+            out = Text(f"could not draw this: {e.args[0] if e.args else type(e).__name__}", BAD)
         self.app.call_from_thread(self._fetched, gen, out)
 
     def _fetched(self, gen: int, out: Text) -> None:
@@ -124,7 +132,7 @@ class Panel(Static):
         try:
             self.update(paint(self._make(w), w))
         except Exception as e:  # keep the console up whatever one panel does
-            self.update(Text(f"could not draw this: {type(e).__name__}: {e}", "#f87171"))
+            self.update(Text(f"could not draw this: {type(e).__name__}: {e}", BAD))
 
     def on_resize(self) -> None:
         if self._req is not None:
@@ -136,7 +144,7 @@ class Panel(Static):
 FOCUS = {"home": "#home-scroll", "alerts": "#alerts-table", "assets": "#assets-table", "health": "#health-scroll",
          "runs": "#runs-scroll", "sinks": "#sinks-scroll", "detectors": "#detectors-scroll"}
 
-HELP = """[b #4ade80]Keys[/]
+HELP = f"""[b {ACCENT}]Keys[/]
 
   [b]1 2 3 4 5 6 7[/] Home, Alerts, Health, Assets, Runs, Sinks, Detectors
   [b]↑ ↓ PgUp PgDn[/] move in the list
@@ -147,16 +155,16 @@ HELP = """[b #4ade80]Keys[/]
   [b]x[/]            explore the highlighted asset (or --file): chart,
                profile, discover, tune
 
-  [b #4ade80]Alerts[/]
+  [b {ACCENT}]Alerts[/]
   [b]t[/] real   [b]f[/] false alarm   [b]k[/] expected   [b]u[/] clear label
   [b]o[/]          only open events
   [b]s[/]          minimum severity: any, medium, high
   [b]e[/]          jump to the explanation below the list
 
-  [b #4ade80]Assets[/]
+  [b {ACCENT}]Assets[/]
   [b]a[/] approve   [b]z[/] pause   [b]delete[/] remove (asks first)
 
-  [b #4ade80]Sinks[/]
+  [b {ACCENT}]Sinks[/]
   [b]T[/]          send a test alert through every sink
 
   [b]?[/] this help    [b]q[/] quit
@@ -169,7 +177,7 @@ Acknowledging and routing alerts happen downstream, not here.
 
 class HelpScreen(ModalScreen):
     DEFAULT_CSS = f"""
-    HelpScreen {{ align: center middle; background: {BG} 60%; }}
+    HelpScreen {{ align: center middle; background: {CANVAS} 60%; }}
     HelpScreen > Static {{ width: 72; padding: 1 3; background: {PANEL}; border: round {ACCENT}; }}
     """
 
@@ -184,8 +192,8 @@ class ConfirmScreen(ModalScreen):
     """A yes/no question: ``y`` answers yes, any other key no."""
 
     DEFAULT_CSS = f"""
-    ConfirmScreen {{ align: center middle; background: {BG} 60%; }}
-    ConfirmScreen > Static {{ width: 64; padding: 1 3; background: {PANEL}; border: round #f87171; }}
+    ConfirmScreen {{ align: center middle; background: {CANVAS} 60%; }}
+    ConfirmScreen > Static {{ width: 64; padding: 1 3; background: {PANEL}; border: round {BAD}; }}
     """
 
     def __init__(self, question: str):
@@ -204,8 +212,8 @@ class SplashScreen(ModalScreen):
     """The ``sigint`` banner at launch; any key or ``seconds`` later it goes."""
 
     DEFAULT_CSS = f"""
-    SplashScreen {{ align: center middle; background: {BG}; }}
-    SplashScreen > Static {{ width: auto; height: auto; padding: 1 4; background: {BG}; }}
+    SplashScreen {{ align: center middle; background: {CANVAS}; }}
+    SplashScreen > Static {{ width: auto; height: auto; padding: 1 4; background: {CANVAS}; }}
     """
 
     def __init__(self, seconds: float = 2.0):
@@ -232,22 +240,22 @@ class SplashScreen(ModalScreen):
 class SigintTUI(App):
     TITLE = "sigint"
     CSS = f"""
-    Screen {{ background: {BG}; }}
+    Screen {{ background: {CANVAS}; }}
     Header {{ background: {PANEL}; color: {ACCENT}; }}
     Footer {{ background: {PANEL}; }}
     TabbedContent {{ height: 1fr; }}
     Tabs {{ background: {PANEL}; }}
     TabPane {{ padding: 0; }}
-    DataTable {{ height: auto; max-height: 45%; background: {BG}; border: round {BORDER}; }}
+    DataTable {{ height: auto; max-height: 45%; background: {CANVAS}; border: round {LINE}; }}
     DataTable:focus {{ border: round {ACCENT}; }}
-    DataTable > .datatable--header {{ background: {PANEL}; color: #e5e7eb; text-style: bold; }}
-    DataTable > .datatable--cursor {{ background: #1f3a2a; }}
-    .detail {{ height: 1fr; border: round {BORDER}; background: {BG}; padding: 0 1; }}
+    DataTable > .datatable--header {{ background: {PANEL}; color: {INK}; text-style: bold; }}
+    DataTable > .datatable--cursor {{ background: {ACCENT_SOFT}; }}
+    .detail {{ height: 1fr; border: round {LINE}; background: {CANVAS}; padding: 0 1; }}
     .detail:focus-within {{ border: round {ACCENT}; }}
     #home-scroll, #health-scroll, #runs-scroll, #sinks-scroll, #detectors-scroll {{
-        height: 1fr; border: round {BORDER}; padding: 0 1;
+        height: 1fr; border: round {LINE}; padding: 0 1;
     }}
-    #status {{ height: 1; padding: 0 1; background: {PANEL}; color: {DIM_C}; }}
+    #status {{ height: 1; padding: 0 1; background: {PANEL}; color: {DIM}; }}
     """
     BINDINGS = [
         Binding("q", "quit", "quit"),
@@ -280,6 +288,8 @@ class SigintTUI(App):
                  refresh: float = 30.0, now: Any = None, splash: bool = True, sinks: list[str] | None = None,
                  sinks_file: str | None = None, ops: Any = None):
         super().__init__()
+        self.register_theme(TEXTUAL_THEME)
+        self.theme = TEXTUAL_THEME.name
         from .ops import Ops
 
         # everything the console reads, writes and draws goes through one operations layer: this process's state,
@@ -365,11 +375,11 @@ class SigintTUI(App):
             f.append(f"{self.min_sev}+")
         filt = f"  ·  filter: {', '.join(f)}" if f else ""
         line = self._sched_text()
-        line.append("  ·  ", DIM_C)
+        line.append("  ·  ", DIM)
         line.append(f"{len(self.events)} events{filt}", ACCENT)
         if msg:
-            line.append("  ·  ", DIM_C)
-            line.append(msg, DIM_C)
+            line.append("  ·  ", DIM)
+            line.append(msg, DIM)
         self.query_one("#status", Static).update(line)
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
@@ -405,19 +415,19 @@ class SigintTUI(App):
         for r in self.events:
             peak = Text(fmt_num(r.peak_score), SEV_HEX.get(r.severity, ""))
             if r.threshold:
-                peak.append(f" / {fmt_num(r.threshold)}", DIM_C)
+                peak.append(f" / {fmt_num(r.threshold)}", DIM)
             label = Text({"true": "real", "false": "false alarm", "known": "expected"}.get(r.label or "", "–"),
-                         LABEL_HEX.get(r.label or "", DIM_C))
+                         LABEL_HEX.get(r.label or "", DIM))
             t.add_row(Text(r.id[:7], ACCENT), r.asset, r.monitor, Text(f"● {r.severity}", SEV_HEX.get(r.severity, "")),
                       _when(r.start), _duration(r.duration), peak,
-                      Text("open", "bold #f87171") if r.open else Text("closed", DIM_C), label, key=r.id)
+                      Text("open", f"bold {BAD}") if r.open else Text("closed", DIM), label, key=r.id)
         if self.events:
             t.move_cursor(row=min(keep, len(self.events) - 1))
             self._show_event(self.events[t.cursor_row])
         else:
             self.query_one("#alert-detail", Panel).show(
                 lambda w: Text("Nothing in the event log yet. Events appear here once the scheduler has run: press p "
-                               "here, or run `sigint serve --source ...` headless.", DIM_C))
+                               "here, or run `sigint serve --source ...` headless.", DIM))
 
     def _load_assets(self) -> None:
         from .panels import _when
@@ -429,9 +439,9 @@ class SigintTUI(App):
         for a in assets:
             fitted = sum(m.status == "fitted" for m in a.monitors)
             ev = (a.last_run or {}).get("events", 0)
-            t.add_row(Text(a.id, ACCENT), Text(a.status, {"active": ACCENT, "review": "#fbbf24"}.get(a.status, DIM_C)),
+            t.add_row(Text(a.id, ACCENT), Text(a.status, {"active": ACCENT, "review": WARN}.get(a.status, DIM)),
                       a.template or "generic", str(len(a.tags)), f"{fitted}/{len(a.monitors)}",
-                      _when((a.last_run or {}).get("at")), Text(str(ev), "bold #f87171" if ev else DIM_C), key=a.id)
+                      _when((a.last_run or {}).get("at")), Text(str(ev), f"bold {BAD}" if ev else DIM), key=a.id)
         if assets:
             t.move_cursor(row=min(keep, len(assets) - 1))
             self._show_asset(assets[t.cursor_row].id)
@@ -520,23 +530,23 @@ class SigintTUI(App):
             s = self.server_sched or {}
             if s.get("scheduler") == "running":
                 t = Text(f"● server scheduling every {s.get('every')}", ACCENT)
-                t.append(f"  ·  {s.get('runs', 0)} runs", DIM_C)
+                t.append(f"  ·  {s.get('runs', 0)} runs", DIM)
                 return t
             if s.get("scheduler") == "failed":
-                return Text(f"■ server scheduler failed: {s.get('error')}", "#f87171")
-            return Text("○ server not scheduling (sigint serve --source)", DIM_C)
+                return Text(f"■ server scheduler failed: {s.get('error')}", BAD)
+            return Text("○ server not scheduling (sigint serve --source)", DIM)
         s = self.sched
         if s is None or not s["thread"].is_alive() or s["stop"].is_set():
             if s is not None and s.get("error"):
-                return Text("■ scheduler failed  ·  p restart", "#f87171")
-            return Text("○ scheduler off  ·  p start", DIM_C)
+                return Text("■ scheduler failed  ·  p restart", BAD)
+            return Text("○ scheduler off  ·  p start", DIM)
         t = Text(f"● scheduling every {s['every']}", ACCENT)
         last = s.get("last") or {}
-        t.append(f"  ·  {s['runs']} run{'s' if s['runs'] != 1 else ''}", DIM_C)
+        t.append(f"  ·  {s['runs']} run{'s' if s['runs'] != 1 else ''}", DIM)
         if last.get("events"):
-            t.append(f"  ·  {last['events']} event{'s' if last['events'] != 1 else ''} last run", "#fbbf24")
+            t.append(f"  ·  {last['events']} event{'s' if last['events'] != 1 else ''} last run", WARN)
         if last.get("failed"):
-            t.append(f"  ·  {len(last['failed'])} failing", "#f87171")
+            t.append(f"  ·  {len(last['failed'])} failing", BAD)
         return t
 
     def on_unmount(self) -> None:
@@ -647,7 +657,7 @@ class SigintTUI(App):
 
         self.query_one("#alert-detail", Panel).fetch(
             self.ops, "event", id=rec.id, height=5,
-            wait=Group(event_header(rec), Text("\n  loading the data around this event…", DIM_C)))
+            wait=Group(event_header(rec), Text("\n  loading the data around this event…", DIM)))
 
     def action_label(self, label: str) -> None:
         rec = self._current()

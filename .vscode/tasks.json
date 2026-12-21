@@ -1,0 +1,47 @@
+// The Makefile targets as VS Code tasks (Terminal > Run Task). Written by relay/tools/sync_devkit.py; change it there.
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "sigint: install", "type": "shell", "command": "make install", "problemMatcher": [] },
+    {
+      "label": "sigint: lint",
+      "type": "shell",
+      "command": "make lint",
+      "problemMatcher": {
+        "owner": "ruff",
+        "fileLocation": ["relative", "${workspaceFolder}"],
+        "pattern": { "regexp": "^(.+?):(\\d+):(\\d+): (\\w+\\d*) (.*)$", "file": 1, "line": 2, "column": 3, "code": 4, "message": 5 }
+      }
+    },
+    { "label": "sigint: fix", "type": "shell", "command": "make fix", "problemMatcher": [] },
+    {
+      "label": "sigint: types",
+      "type": "shell",
+      "command": "make types",
+      "problemMatcher": {
+        "owner": "mypy",
+        "fileLocation": ["relative", "${workspaceFolder}"],
+        "pattern": { "regexp": "^(.+?):(\\d+): (error|warning|note): (.*)$", "file": 1, "line": 2, "severity": 3, "message": 4 }
+      }
+    },
+    { "label": "sigint: test", "type": "shell", "command": "make test", "group": { "kind": "test", "isDefault": true }, "problemMatcher": [] },
+    { "label": "sigint: docs", "type": "shell", "command": "make docs", "problemMatcher": [] },
+    { "label": "sigint: serve docs", "type": "shell", "command": "make serve-docs", "isBackground": true, "problemMatcher": [] },
+    {
+      "label": "sigint: check",
+      "type": "shell",
+      "command": "make check",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    { "label": "sigint: demo", "type": "shell", "command": "make demo", "problemMatcher": [] },
+    { "label": "sigint: conventions", "type": "shell", "command": "make conventions", "problemMatcher": [] },
+    {
+      "label": "nats: local JetStream server",
+      "type": "shell",
+      "command": "nats-server -js -sd ${workspaceFolder}/.nats -m 8222",
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}

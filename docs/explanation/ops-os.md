@@ -1,0 +1,96 @@
+# Sigint in Ops OS
+
+Sigint is the behavior piece of Ops OS. In Release 1 (the thin loop at home) three links are built:
+
+```mermaid
+flowchart LR
+  L[Lattice<br/>what the freezer is] -- assets and tags --> S[Sigint]
+  H[(InfluxDB<br/>readings Relay wrote)] -- influx+http source --> S
+  S -- sigint.site.alert.* --> R[Relay]
+  R --> D[Dispatch<br/>triage case]
+  D -- work.site.case.triaged --> R
+  R -- label true, false or consequential --> S
+```
+
+## Assets from Lattice
+
+Lattice owns what things are; Sigint owns how they behave. A YAML file names the Lattice entities Sigint watches and
+their limits (`SIGINT_LATTICE_ASSETS`, or `sigint serve --lattice-assets`):
+
+```yaml
+lattice: {url: http://lattice:8095, namespace: home, token_env: LATTICE_TOKEN}
+tag_scheme: ha_entity              # the identifier that names a series in the historian
+refresh: 1h
+assets:
+  - entity: ha_device=lake/d0f1e2a3b4c5d6e7f8091a2b3c4d5e6f
+    id: lake-chest-freezer
+    limits:
+      temperature: {high: -10, on_delay: 10min}
+```
+
+For each one Sigint looks the reference up, reads the entities that are `part_of` it and takes each one's
+`tag_scheme` identifier as a tag, named by its device class. Each limit becomes a `limits:<role>` range monitor that
+needs no history: it opens an event once the value has been outside for `on_delay`, and closes it when the value is
+back. The asset keeps its Lattice id, and every alert it raises carries it in `entities`.
+
+The sync is idempotent. A change in Lattice or in the limits refits that asset's monitors; an entity that is gone is
+paused, never deleted. `sigint ops lattice-sync` runs it once and prints what changed; `sigint serve` runs it at start
+and every `refresh`, and `/health/scheduler` shows the last result.
+
+## Alarm records
+
+Not every event deserves a page. Following ISA-18.2, each alarm Sigint can raise has a record in the master alarm
+database (`SIGINT_ALARMS`): its cause, its consequence, the response expected, how long someone has to respond, and so
+its priority.
+
+```yaml
+targets: {low: 80, normal: 15, high: 5}
+records:
+  - id: freezer-warm
+    match: {monitor: "limits:temperature", asset: "*freezer*"}
+    summary: "{name} is warm"
+    cause: The door was left open, the freezer lost power, or the compressor is failing
+    consequence: The food in it spoils
+    severity: major
+    response: Check the door is shut and the freezer has power
+    respond_within: 2h
+```
+
+A record with a response is an `alarm`; one without is an `alert` (worth seeing, nobody needs to act); an event with
+no record is an `event`. Priority comes from the matrix of severity against time to respond, not from how far past a
+limit the value went. Only alarms open cases in Dispatch. `sigint ops alarms` reports the KPIs: the share of alarms by
+priority against the targets, and how triage labelled each record, with its false-alarm rate.
+
+## Alerts on Relay
+
+A `relay+nats://` sink publishes every transition as `sigint.<site>.alert.opened`, `.updated` or `.closed`, with the
+fields of its alarm record:
+
+```bash
+sigint serve --source "influx+http://influxdb:8086?org=home&bucket=readings" \
+  --sink "relay+nats://hub:4222?site=lake&alarms=/etc/sigint/alarms.yaml" \
+  --lattice-assets /etc/sigint/assets.yaml
+```
+
+The user and password come from `SIGINT_NATS_USER` and `SIGINT_NATS_PASSWORD`. Every transition goes into an outbox in
+the state store first and is published from there in order, so an alarm raised while NATS is down is sent when it is
+back, and stored once. An alert's later transitions carry the correlation of the message that opened it, so the
+case, the page and anything that follows share one chain. Each later transition also names the one before it as its
+causation (`updated` and `closed` name the alert's previous message); `opened` comes from readings, not from a
+message, so it has none.
+
+The kinds are in `sigint/kinds/sigint.yaml`, inside the package; register them with Relay once:
+`relay kinds --push http://hub:8090 $(python -c "import sigint.relay_link as r; print(r.kinds_path())")`.
+
+## Triage labels back
+
+When the person on call accepts, declines or merges the case, Dispatch publishes `work.<site>.case.triaged`. The Relay
+sink listens (unless `labels=off`) and labels the Sigint event it came from: accepted is `true`, declined is `false`
+(a false alarm), merged is `consequential` (real, but caused by another alarm). The monitor's threshold tuning counts
+`consequential` as real. Sigint only reads the label; it never asks Dispatch anything.
+
+## The home historian
+
+Relay's `influxdb` bridge writes every Home Assistant reading to InfluxDB with the tags `site` and `ref`. The source
+`influx+http://host:8086?org=home&bucket=readings` (token from `SIGINT_INFLUX_TOKEN`) reads them back, a tag naming a
+series as `<site>/<ref>`, the way Lattice's `ha_entity` identifier spells it.

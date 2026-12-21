@@ -131,6 +131,8 @@ class Asset:
     tz: str | None = None  # time zone of the onboarding data's index (None: naive timestamps, taken as UTC)
     cursor: str | None = None  # newest timestamp read from a historian source (see sigint.runner)
     last_data: str | None = None  # when the source last returned data for this asset
+    entity: str | None = None  # the Lattice id this asset is, when it came from Lattice
+    name: str | None = None  # a display name (Lattice's), for alerts
 
     @property
     def tag_map(self) -> dict[str, str]:
@@ -613,7 +615,8 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
             if events is not None and len(res.scores):
                 cols = m.columns or list(a.tags.values())
                 events.record(a.id, m, ev, res.threshold, tags=[c for c in cols if c in raw.columns] or present,
-                              through=res.scores.index.max(), notify=not res.details.get("provisional"))
+                              through=res.scores.index.max(), notify=not res.details.get("provisional"),
+                              entity=a.entity, asset_name=a.name)
         except Exception as e:  # one failing monitor must not stop the asset
             errors += 1
             per[m.name] = {"error": f"{type(e).__name__}: {e}"[:300]}

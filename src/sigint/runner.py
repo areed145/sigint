@@ -141,6 +141,8 @@ def source_from_url(url: str) -> Source:
       hierarchy to onboard from)
     * ``adx://cluster.region.kusto.windows.net/database?auth=managed_identity&interval=1m`` (also
       ``table``, ``time``, ``tag``, ``value`` columns of the time-series table)
+    * ``influx+http://influxdb:8086?org=home&bucket=readings`` (the home historian; token from
+      ``SIGINT_INFLUX_TOKEN``; tags are ``<site>/<ref>``, see :mod:`sigint.connectors.influx`)
     * ``file:///path/to/export.csv`` or a plain path to a file or directory
     """
     import os
@@ -155,6 +157,12 @@ def source_from_url(url: str) -> Source:
         if os.environ.get("SIGINT_PI_USER"):
             kw.update(username=os.environ["SIGINT_PI_USER"], password=os.environ.get("SIGINT_PI_PASSWORD"))
         return PISource(base_url=base, **kw)
+    if u.scheme.startswith("influx+"):
+        from .connectors.influx import InfluxSource
+
+        return InfluxSource(f"{u.scheme[7:]}://{u.netloc}{u.path}", org=q.get("org", "home"),
+                            bucket=q.get("bucket", "readings"), token=os.environ.get("SIGINT_INFLUX_TOKEN"),
+                            field=q.get("field", "value"))
     if u.scheme in ("adx", "kusto"):
         from .connectors.kusto import KustoSchema
 
@@ -167,7 +175,8 @@ def source_from_url(url: str) -> Source:
         return FileSource(u.path)
     if u.scheme in ("", None) or len(u.scheme) == 1:  # a path (or a Windows drive letter)
         return FileSource(url)
-    raise ValueError(f"unknown source {url!r}: use pi+https://..., adx://cluster/database or a file path")
+    raise ValueError(f"unknown source {url!r}: use pi+https://..., adx://cluster/database, influx+http://... "
+                     "or a file path")
 
 
 @dataclass

@@ -40,6 +40,7 @@ Severity comes from the peak score relative to the threshold: under 2× is low, 
 | `KafkaSink`, `MQTTSink` | Message buses |
 | `PIWriteSink` | Scores and alert state written back to PI tags, so PI Vision shows them |
 | `CallbackSink` | Any Python function, for example to start an agent |
+| `RelaySink` (`relay+nats://hub:4222?site=lake`) | Ops OS: alerts on Relay as `sigint.<site>.alert.*`, through an outbox, with triage labels coming back. See [Sigint in Ops OS](ops-os.md) |
 
 Outside Python, sinks are URLs (`teams+https://…`, `jsonl:alerts.jsonl`, `mqtt://host/topic`…): pass them to
 `sigint serve --sink` (or the console's `--sink`) to forward every event the scheduled monitors open, escalate or

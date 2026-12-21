@@ -168,6 +168,7 @@ nav:
       - Assets and onboarding: explanation/assets.md
       - Live runs and state: explanation/live-runs.md
       - Alerts and hand-off: explanation/alerts.md
+      - Sigint in Ops OS: explanation/ops-os.md
   - Project:
       - project/index.md
       - Plan: project/plan.md

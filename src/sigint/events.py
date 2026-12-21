@@ -30,7 +30,10 @@ import pandas as pd
 from .alerts import Alert, severity_of
 from .state import StateStore, make_store
 
-LABELS = ("true", "false", "known")
+LABELS = ("true", "false", "known", "consequential")
+# What a monitor's own feedback (threshold tuning) makes of each label: a consequential alarm was real, but caused by
+# another one, so it is not a false alarm.
+_MONITOR_LABEL = {"true": "true", "false": "false", "known": "known", "consequential": "true"}
 _RANK = {"low": 0, "medium": 1, "high": 2}
 
 
@@ -56,6 +59,8 @@ class EventRecord:
     label: str | None = None
     label_note: str = ""
     labelled_at: float | None = None
+    entity: str | None = None  # the asset's Lattice id, when it has one
+    name: str | None = None  # the asset's display name
 
     @property
     def duration(self) -> pd.Timedelta:
@@ -81,7 +86,9 @@ class EventRecord:
         return Alert(id=self.id, source=what, kind="anomaly", transition=transition, severity=self.severity,
                      start=self.start, end=None if self.open else self.end, peak_score=float(self.peak_score),
                      threshold=self.threshold, message=msg,
-                     details={"asset": self.asset, "monitor": self.monitor, "tags": self.tags, "label": self.label})
+                     details={"asset": self.asset, "monitor": self.monitor, "tags": self.tags, "label": self.label,
+                              "entities": [self.entity] if self.entity else [], "name": self.name or self.asset,
+                              "peak_time": self.peak_time})
 
 
 def _key(asset: str, monitor: str, start: Any) -> str:
@@ -169,8 +176,8 @@ class EventLog:
         self.store.put(rec.id, json.dumps(rec.to_dict(), default=str).encode())
 
     def record(self, asset: str, monitor: Any, events: pd.DataFrame | None, threshold: Any = None,
-               tags: list[str] | None = None, through: Any = None, notify: bool = True
-               ) -> list[tuple[str, EventRecord]]:
+               tags: list[str] | None = None, through: Any = None, notify: bool = True,
+               entity: str | None = None, asset_name: str | None = None) -> list[tuple[str, EventRecord]]:
         """Add one monitor's events from one run. ``through`` is the last timestamp scored: an event that reaches
         it is left open. Returns the transitions, ``("open" | "escalate" | "close", record)``, already sent to
         the sinks (unless ``notify`` is False: a provisional monitor's events are kept but not sent)."""
@@ -211,7 +218,8 @@ class EventLog:
                                       peak_time=str(e.get("peak_time")), threshold=thr,
                                       severity=severity_of(peak, thr), detector=getattr(monitor, "detector", None),
                                       kind=getattr(monitor, "kind", None), tags=list(tags or []),
-                                      points=int(e.get("n_points", 0) or 0), open=still)
+                                      points=int(e.get("n_points", 0) or 0), open=still, entity=entity,
+                                      name=asset_name)
                     out.append(("open", rec))
                     if not still:
                         out.append(("close", rec))
@@ -228,8 +236,8 @@ class EventLog:
 
     def set_label(self, event_id: str, label: str | None, note: str = "", monitor_store: StateStore | None = None
                   ) -> EventRecord:
-        """Label an event ``true``, ``false`` or ``known`` (``None`` clears it). With ``monitor_store`` the label is
-        also given to the monitor, for threshold tuning."""
+        """Label an event ``true``, ``false``, ``known`` or ``consequential`` (``None`` clears it). With
+        ``monitor_store`` the label is also given to the monitor, for threshold tuning."""
         if label is not None and label not in LABELS:
             raise ValueError(f"label must be one of {LABELS}")
         rec = self.get(event_id)
@@ -240,7 +248,8 @@ class EventLog:
         if label and monitor_store is not None and monitor_store.get(rec.monitor_id) is not None:
             from .state import Monitor
 
-            Monitor(rec.monitor_id, store=monitor_store).label(rec.start, rec.end, label, note, peak=rec.peak_score)
+            Monitor(rec.monitor_id, store=monitor_store).label(rec.start, rec.end, _MONITOR_LABEL[label], note,
+                                                               peak=rec.peak_score)
         return rec
 
     def similar(self, rec: EventRecord, n: int = 5, signatures: dict[str, dict[str, float]] | None = None

@@ -4,9 +4,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     SIGINT_STATE_URL=sqlite:////data/sigint_state.db
 
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install --no-cache-dir ".[service,mcp,pi,kusto,redis,llm]" \
+RUN pip install --no-cache-dir ".[service,mcp,pi,kusto,redis,llm,relay]" \
  && useradd --create-home --uid 1000 sigint && mkdir -p /data && chown sigint /data
 
 USER sigint

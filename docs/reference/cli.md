@@ -76,6 +76,7 @@ sigint serve --source "pi+https://pi.example.com/piwebapi?auth=kerberos" --every
 | `--stale-after 6h` | Report an asset stale after this long without data |
 | `--workers 4` | Assets read in parallel |
 | `--include-review` | Also run assets still waiting for review |
+| `--lattice-assets FILE` | Read the assets named in this file from Lattice at start and every `refresh` (else `SIGINT_LATTICE_ASSETS`; see [Sigint in Ops OS](../explanation/ops-os.md)) |
 | `--once` | Make one pass, print the run report as JSON and exit: 0, or 2 if an asset failed. Needs `--source` |
 
 `SIGINT_API_KEY`, when set, protects the API (send `X-API-Key`) and the UI (open `/ui?key=…` once). The Docker image
@@ -109,11 +110,13 @@ sigint ops view health --width 120                      # any console panel, as 
 | `info` | State, version and scheduler |
 | `assets [ID]`, `status ID active\|paused\|review`, `remove ID --yes` | List or show assets, approve, pause or send back to review, remove |
 | `events [--open] [--severity] [--asset] [--label] [--since] [--limit]`, `event ID`, `explain ID` | Events, one event, and why it fired |
-| `label ID true\|false\|known\|clear [--note]` | Tell Sigint what was real |
+| `label ID true\|false\|known\|consequential\|clear [--note]` | Tell Sigint what was real (`consequential`: real, but caused by another alarm) |
 | `health [--check]`, `runs [-n]` | Runner health and the run log |
 | `sinks [test]` | List the sinks, or send a test alert through each |
 | `tune TARGET [-i N]`, `threshold ID MONITOR VALUE` | Back-test a monitor (or a detector on `file:PATH`), save a threshold |
 | `onboard SOURCE [--hierarchy] [--since] [--only] [--dry-run]` | Find, plan and fit assets |
+| `lattice-sync [FILE]` | Bring the assets named in FILE (else `SIGINT_LATTICE_ASSETS`) in from Lattice and print what changed; exit 1 if one wasn't found. Local only |
+| `alarms [--alarms FILE]` | Alarm KPIs from the alarm records (else `SIGINT_ALARMS`): share by priority against targets, and false alarms per record. Local only |
 | `view NAME [-p KEY=VALUE]` | A console panel as text: `home`, `health`, `runs`, `asset`, `event`, `sinks`, `detectors`, `explore` |
 
 Options such as `--state`, `--connect`, `--sink` and `--file` go before the action. The exit code says what happened:

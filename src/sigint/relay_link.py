@@ -1,0 +1,301 @@
+"""Sigint on Relay: alerts out as ``sigint.<site>.alert.*``, triage labels back in from Dispatch.
+
+Sigint's alerts are what Dispatch turns into cases, Conn shows and Seer reasons over. The Relay sink
+publishes each alert transition, with the asset's Lattice id in ``entities`` and the fields of its alarm record
+(:mod:`sigint.alarm_records`)::
+
+    open      -> sigint.<site>.alert.opened
+    escalate  -> sigint.<site>.alert.updated
+    close     -> sigint.<site>.alert.closed
+
+Every transition goes into an outbox in Sigint's state store first and is published from there in order, so an alert
+raised while NATS is down is sent when it comes back, and each is stored once (its envelope id is fixed when it is
+queued, and JetStream deduplicates on it). An alert's later transitions carry the correlation of the message that
+opened it, so the case, the page and any command it leads to share one chain. Each later transition also names the
+one before it as its causation (``updated`` and ``closed`` name the alert's previous message); ``opened`` comes from
+readings, not from a message, so it has none.
+
+Dispatch's triage comes back the other way: ``work.<site>.case.triaged`` names the alert it started from, and the
+decision's label (``true``, ``false``, ``consequential``) is put on the event, so the alarm's thresholds and KPIs learn
+from every triage. Sigint reads the label; it never asks Dispatch anything.
+
+As a sink URL (``--sink`` or ``SIGINT_SINKS``)::
+
+    relay+nats://hub:4222?site=lake                   # user and password from SIGINT_NATS_USER / SIGINT_NATS_PASSWORD
+    relay+nats://hub:4222?site=lake&labels=off        # publish only; don't listen for triage labels
+
+Needs the ``relay`` extra (``pip install sigint-ops[relay]``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import threading
+import time
+from collections.abc import Callable
+from importlib.resources import files
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from .alarm_records import AlarmBook
+from .alerts import Alert
+
+log = logging.getLogger("sigint.relay")
+
+KINDS = {"open": "sigint.alert.opened", "escalate": "sigint.alert.updated", "close": "sigint.alert.closed"}
+SEVERITY = {"low": "info", "medium": "warning", "high": "critical"}
+TRIAGED = "work.*.case.triaged"
+
+
+def kinds_path() -> str:
+    """The kind files Sigint publishes (``sigint.alert.*``), to register with Relay: ``relay kinds --push``."""
+    return str(files("sigint").joinpath("kinds"))
+
+
+def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[str]]:
+    """``(kind, data, entities)`` for one alert transition."""
+    d = a.details or {}
+    entities = [e for e in d.get("entities") or [] if e]
+    asset, monitor = d.get("asset") or a.source, d.get("monitor") or a.kind
+    fields = {
+        "asset": asset,
+        "monitor": monitor,
+        "entity": entities[0] if entities else None,
+        "kind": a.kind,
+        "name": d.get("name") or asset,
+    }
+    rec = book.classify(**fields)
+    kind = KINDS[a.transition] if a.transition in KINDS else "sigint.alert.updated"
+    data: dict[str, Any] = {
+        "alert_id": a.id,
+        "monitor": monitor,
+        "asset": asset,
+        "severity": SEVERITY.get(a.severity, "warning"),
+        "score": float(a.peak_score),
+        "summary": rec["summary"] or a.message,
+        "class": rec["class"],
+        "priority": rec["priority"],
+        "started": a.start,
+    }
+    if a.threshold is not None:
+        data["threshold"] = float(a.threshold)
+    for k in ("record", "cause", "consequence", "response", "respond_within_s"):
+        if rec.get(k) not in (None, ""):
+            data[k] = rec[k]
+    if d.get("time_to_threshold_s") is not None:
+        data["time_to_threshold_s"] = float(d["time_to_threshold_s"])
+    if a.transition == "close":
+        data = {"alert_id": a.id, "monitor": monitor, "asset": asset, "reason": "cleared", "ended": a.end, "class": rec["class"]}
+    return kind, data, entities
+
+
+def _causation(causation: str | None) -> dict[str, str]:
+    """``causation`` as a keyword, when the installed relay-bus has the field (older ones forbid unknown fields)."""
+    if not causation:
+        return {}
+    from relay import Envelope
+
+    return {"causation": causation} if "causation" in Envelope.model_fields else {}
+
+
+class Outbox:
+    """Transitions waiting to be published, in a state store namespace, oldest first."""
+
+    def __init__(self, store: Any) -> None:
+        self.store = store
+        self._lock = threading.Lock()
+
+    def add(self, kind: str, data: dict[str, Any], entities: list[str], alert_id: str) -> str:
+        from relay import new_id
+
+        env_id = new_id()
+        with self._lock:
+            corr = self.store.get(f"corr/{alert_id}")
+            correlation = corr.decode() if corr else None
+            if kind == KINDS["open"] and correlation is None:
+                self.store.put(f"corr/{alert_id}", env_id.encode())
+            last = self.store.get(f"last/{alert_id}")
+            causation = last.decode() if last and kind != KINDS["open"] else None
+            if kind == KINDS["close"]:
+                self.store.delete(f"last/{alert_id}")
+            else:
+                self.store.put(f"last/{alert_id}", env_id.encode())
+            msg = {
+                "id": env_id,
+                "kind": kind,
+                "data": data,
+                "entities": entities,
+                "correlation": correlation,
+                "causation": causation,
+            }
+            self.store.put(f"msg/{time.time_ns():020d}-{env_id}", json.dumps(msg).encode())
+        return env_id
+
+    def pending(self) -> list[tuple[str, dict[str, Any]]]:
+        with self._lock:
+            keys = sorted(k for k in self.store.keys() if k.startswith("msg/"))
+            return [(k, json.loads(v)) for k in keys if (v := self.store.get(k)) is not None]
+
+    def done(self, key: str) -> None:
+        with self._lock:
+            self.store.delete(key)
+
+
+class RelayLink:
+    """A Relay connection on its own thread and event loop, so Sigint's synchronous runners can publish."""
+
+    def __init__(
+        self,
+        servers: list[str],
+        site: str,
+        *,
+        user: str | None = None,
+        password: str | None = None,
+        service: str = "sigint",
+        relay: Any = None,
+    ) -> None:
+        self.servers, self.site, self.service = servers, site, service
+        self._relay = relay
+        self._opts = {k: v for k, v in {"user": user, "password": password}.items() if v}
+        self.loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self.loop.run_forever, name="sigint-relay", daemon=True)
+        self._thread.start()
+
+    def run(self, coro: Any, timeout: float = 15.0) -> Any:
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
+
+    async def relay(self) -> Any:
+        if self._relay is None:
+            from relay import Registry, Relay
+
+            registry = Registry.from_paths([kinds_path()])
+            self._relay = Relay(self.service, self.site, servers=self.servers, registry=registry, connect_options=self._opts)
+        if not getattr(self._relay, "connected", True):
+            await self._relay.connect(wait=5)
+        return self._relay
+
+    async def publish(self, msg: dict[str, Any]) -> None:
+        relay = await self.relay()
+        env = relay.envelope(
+            msg["kind"], msg["data"], entities=msg["entities"], correlation=msg["correlation"], **_causation(msg.get("causation"))
+        )
+        env.id = msg["id"]  # fixed when queued, so a re-send after a failure is stored once
+        await relay.publish_envelope(env)
+
+    async def consume(self, pattern: str, durable: str, handler: Callable[[Any], Any]) -> None:
+        relay = await self.relay()
+        await relay.consume(pattern, durable, handler, deliver="all")
+
+    def close(self) -> None:
+        if self._relay is not None:
+            try:
+                self.run(self._relay.close(), timeout=5)
+            except Exception:  # closing must never raise on shutdown
+                pass
+        self.loop.call_soon_threadsafe(self.loop.stop)
+
+
+class RelaySink:
+    """An alert sink that publishes on Relay through an outbox. See the module docstring."""
+
+    def __init__(
+        self, link: RelayLink, outbox: Outbox, book: AlarmBook | None = None, labels: bool = True, retry_every: float = 10.0
+    ) -> None:
+        self.link, self.outbox = link, outbox
+        self.book = book if book is not None else AlarmBook.load()
+        self.labels = labels
+        self._flush_lock = threading.Lock()
+        self._retry: threading.Thread | None = None
+        self._stop = threading.Event()
+        self.retry_every = retry_every
+
+    @classmethod
+    def from_url(cls, url: str) -> RelaySink:
+        u = urlparse(url)
+        q = {k: v[-1] for k, v in parse_qs(u.query).items()}
+        site = q.get("site") or os.environ.get("SIGINT_SITE")
+        if not site:
+            raise ValueError("relay sink: give the site, as ?site=lake or SIGINT_SITE")
+        scheme = u.scheme.split("+", 1)[1] if "+" in u.scheme else "nats"
+        link = RelayLink(
+            [f"{scheme}://{u.hostname}:{u.port or 4222}"],
+            site,
+            user=u.username or os.environ.get("SIGINT_NATS_USER"),
+            password=u.password or os.environ.get("SIGINT_NATS_PASSWORD"),
+        )
+        from .state import make_store
+
+        store = make_store(os.environ.get("SIGINT_STATE_URL", "sqlite:///sigint_state.db"), namespace="relay_outbox")
+        return cls(link, Outbox(store), AlarmBook.load(q.get("alarms")), labels=q.get("labels", "on") != "off")
+
+    # -- alerts out ------------------------------------------------------------------------------------------
+    def send(self, a: Alert) -> None:
+        kind, data, entities = alert_payload(a, self.book)
+        self.outbox.add(kind, data, entities, a.id)
+        sent = self.flush()
+        if self.outbox.pending():
+            self._start_retry()
+            if not sent:
+                raise ConnectionError("Relay unreachable; the alert is queued and will be sent when it is back")
+
+    def flush(self) -> int:
+        """Publish what is queued, in order; stop at the first failure. Returns how many were sent."""
+        n = 0
+        with self._flush_lock:
+            for key, msg in self.outbox.pending():
+                try:
+                    self.link.run(self.link.publish(msg))
+                except Exception as e:
+                    log.warning("relay publish failed (%d queued): %s", len(self.outbox.pending()), e)
+                    break
+                self.outbox.done(key)
+                n += 1
+        return n
+
+    def _start_retry(self) -> None:
+        if self._retry is not None and self._retry.is_alive():
+            return
+
+        def body() -> None:
+            while not self._stop.wait(self.retry_every) and self.outbox.pending():
+                self.flush()
+
+        self._retry = threading.Thread(target=body, name="sigint-relay-retry", daemon=True)
+        self._retry.start()
+
+    # -- labels in -------------------------------------------------------------------------------------------
+    def listen(self, label: Callable[[str, str, str], Any]) -> None:
+        """Consume Dispatch's triage decisions and call ``label(event_id, label, note)`` for each Sigint alert."""
+
+        async def on(env: Any) -> None:
+            apply_triage(env.data if isinstance(env.data, dict) else {}, label)
+
+        self.link.run(self.link.consume(TRIAGED, f"sigint-labels-{self.link.site}", on))
+
+    def close(self) -> None:
+        self._stop.set()
+        self.link.close()
+
+
+def apply_triage(data: dict[str, Any], label: Callable[[str, str, str], Any]) -> bool:
+    """Put a triage decision's label on the Sigint event it came from. False when it wasn't Sigint's, or unknown."""
+    source = data.get("source") or {}
+    if not str(source.get("kind", "")).startswith("sigint.alert.") or not source.get("ref"):
+        return False
+    lab = data.get("label")
+    if lab not in ("true", "false", "consequential"):
+        return False
+    note = f"triage: {data.get('decision')} by {data.get('by')} in case {data.get('case_id')}"
+    if data.get("into"):
+        note += f", into {data['into']}"
+    if data.get("reason"):
+        note += f": {data['reason']}"
+    try:
+        label(str(source["ref"]), lab, note)
+    except KeyError:
+        log.info("triage label for an event Sigint no longer has: %s", source["ref"])
+        return False
+    return True

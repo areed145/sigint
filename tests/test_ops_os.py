@@ -1,0 +1,361 @@
+"""Sigint in Ops OS: alarm records, alerts on Relay, triage labels back, the Influx historian and assets from Lattice."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import socket
+import subprocess
+import time
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from sigint.alarm_records import AlarmBook, AlarmRecord, priority_of
+from sigint.alerts import Alert
+from sigint.assets import AssetRegistry, run_asset
+from sigint.connectors.influx import flux, parse_csv, split_tag
+from sigint.events import EventLog
+from sigint.lattice_assets import LatticeAssetConfig, LatticeAssets
+from sigint.relay_link import Outbox, RelaySink, alert_payload, apply_triage
+from sigint.state import make_store
+
+ALARMS = """
+targets: {low: 80, normal: 15, high: 5}
+records:
+  - id: freezer-warm
+    match: {monitor: "limits:temperature", asset: "*freezer*"}
+    summary: "{name} is warm"
+    cause: The door was left open or the freezer lost power
+    consequence: The food spoils
+    severity: major
+    response: Check the door and the power
+    respond_within: 2h
+  - id: battery-low
+    match: {monitor: "limits:battery"}
+    summary: "{name} battery is low"
+    severity: minor
+"""
+
+
+@pytest.fixture
+def book(tmp_path) -> AlarmBook:
+    p = tmp_path / "alarms.yaml"
+    p.write_text(ALARMS)
+    return AlarmBook.load(str(p))
+
+
+# -- alarm records ---------------------------------------------------------------------------------------------
+def test_priority_matrix():
+    assert priority_of("minor", 600) == "normal"
+    assert priority_of("major", 2 * 3600) == "normal"
+    assert priority_of("major", 1800) == "high"
+    assert priority_of("severe", 600) == "urgent"
+    assert priority_of("severe", None) == "normal"
+    with pytest.raises(ValueError):
+        priority_of("bad", 1)
+
+
+def test_records_classify(book):
+    hit = book.classify(asset="lake-chest-freezer", monitor="limits:temperature", name="Chest Freezer")
+    assert hit["record"] == "freezer-warm" and hit["class"] == "alarm" and hit["priority"] == "normal"
+    assert hit["summary"] == "Chest Freezer is warm" and hit["respond_within_s"] == 7200
+    assert book.classify(asset="x", monitor="limits:battery")["class"] == "alert"  # no response: not an alarm
+    assert book.classify(asset="x", monitor="auto:robust_z")["class"] == "event"  # no record at all
+    with pytest.raises(ValueError):
+        AlarmRecord(id="r", klass="alarm")  # an alarm needs a response
+
+
+def test_kpis_count_triage_labels(book):
+    ev = [{"asset": "lake-chest-freezer", "monitor": "limits:temperature", "label": "true"},
+          {"asset": "lake-chest-freezer", "monitor": "limits:temperature", "label": "false"},
+          {"asset": "lake-chest-freezer", "monitor": "limits:temperature", "label": "consequential"},
+          {"asset": "pump", "monitor": "auto:x", "label": None}]
+    k = book.kpis(ev)
+    assert k["alarms"] == 3 and k["events_without_a_record"] == 1
+    fw = next(r for r in k["records"] if r["record"] == "freezer-warm")
+    assert (fw["true"], fw["false"], fw["consequential"], fw["false_alarm_rate"]) == (1, 1, 1, 0.333)
+    assert k["share_pct"]["normal"] == 100.0 and not k["against_targets"]["normal"]["ok"]
+
+
+# -- alerts on Relay -------------------------------------------------------------------------------------------
+def _alert(transition: str = "open", **kw: Any) -> Alert:
+    base: dict[str, Any] = dict(id="ev-1", source="lake-chest-freezer / limits:temperature", kind="anomaly",
+                                transition=transition, severity="high", start="2026-12-20 01:00:00", end=None,
+                                peak_score=1.5, threshold=0.5, message="anomaly",
+                                details={"asset": "lake-chest-freezer", "monitor": "limits:temperature",
+                                         "entities": ["lt-538b57c98d"], "name": "Chest Freezer"})
+    base.update(kw)
+    return Alert(**base)
+
+
+def test_alert_payload(book):
+    kind, data, entities = alert_payload(_alert(), book)
+    assert kind == "sigint.alert.opened" and entities == ["lt-538b57c98d"]
+    assert data["class"] == "alarm" and data["priority"] == "normal" and data["severity"] == "critical"
+    assert data["summary"] == "Chest Freezer is warm" and data["record"] == "freezer-warm"
+    assert data["response"] == "Check the door and the power" and data["respond_within_s"] == 7200
+    kind, data, _ = alert_payload(_alert("close", end="2026-12-20 02:00:00"), book)
+    assert kind == "sigint.alert.closed"
+    assert data == {"alert_id": "ev-1", "monitor": "limits:temperature", "asset": "lake-chest-freezer",
+                    "reason": "cleared", "ended": "2026-12-20 02:00:00", "class": "alarm"}
+
+
+def test_payloads_match_the_registered_kinds(book):
+    relay = pytest.importorskip("relay")
+    from sigint.relay_link import kinds_path
+
+    r = relay.Relay("sigint", "lake", registry=relay.Registry.from_paths([kinds_path()]))
+    for tr in ("open", "escalate", "close"):
+        kind, data, entities = alert_payload(_alert(tr, end="2026-12-20 02:00:00" if tr == "close" else None), book)
+        r.check(r.envelope(kind, data, entities=entities))  # raises when the payload breaks its schema
+
+
+class FakeLink:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.down = False
+        self.site = "lake"
+
+    def run(self, coro: Any, timeout: float = 15.0) -> Any:
+        return asyncio.run(coro)
+
+    async def publish(self, msg: dict[str, Any]) -> None:
+        if self.down:
+            raise ConnectionError("down")
+        self.sent.append(msg)
+
+    def close(self) -> None:
+        pass
+
+
+def test_sink_publishes_in_order_with_one_correlation(book, tmp_path):
+    pytest.importorskip("relay")
+    link = FakeLink()
+    sink = RelaySink(link, Outbox(make_store(f"sqlite:///{tmp_path}/s.db", namespace="relay_outbox")), book)  # type: ignore[arg-type]
+    sink.send(_alert("open"))
+    sink.send(_alert("close", end="2026-12-20 02:00:00"))
+    assert [m["kind"] for m in link.sent] == ["sigint.alert.opened", "sigint.alert.closed"]
+    assert link.sent[0]["correlation"] is None and link.sent[1]["correlation"] == link.sent[0]["id"]
+    assert not sink.outbox.pending()
+
+
+def test_each_transition_names_the_one_before_it(book, tmp_path):
+    pytest.importorskip("relay")
+    link = FakeLink()
+    sink = RelaySink(link, Outbox(make_store(f"sqlite:///{tmp_path}/s.db", namespace="relay_outbox")), book)  # type: ignore[arg-type]
+    sink.send(_alert("open"))
+    sink.send(_alert("escalate", severity="critical"))
+    sink.send(_alert("close", end="2026-12-20 02:00:00"))
+    sink.send(_alert("open", start="2026-12-20 03:00:00"))  # the same alert id again: a new episode, no cause
+    opened, updated, closed, again = link.sent
+    assert opened["causation"] is None and updated["causation"] == opened["id"] and closed["causation"] == updated["id"]
+    assert again["causation"] is None
+
+
+def test_sink_queues_while_relay_is_down(book, tmp_path):
+    pytest.importorskip("relay")
+    link = FakeLink()
+    link.down = True
+    sink = RelaySink(link, Outbox(make_store(f"sqlite:///{tmp_path}/s.db", namespace="relay_outbox")), book,  # type: ignore[arg-type]
+                     retry_every=3600)
+    with pytest.raises(ConnectionError):
+        sink.send(_alert("open"))
+    assert len(sink.outbox.pending()) == 1
+    link.down = False
+    assert sink.flush() == 1 and link.sent[0]["kind"] == "sigint.alert.opened"
+    sink.close()
+
+
+def test_apply_triage_labels_the_event():
+    got: list[tuple[str, str, str]] = []
+
+    def label(eid: str, lab: str, note: str) -> None:
+        got.append((eid, lab, note))
+
+    data = {"case_id": "c-1", "decision": "declined", "by": "adam", "label": "false", "reason": "door was open",
+            "source": {"kind": "sigint.alert.opened", "ref": "ev-1", "service": "sigint", "site": "lake"}}
+    assert apply_triage(data, label)
+    assert got == [("ev-1", "false", "triage: declined by adam in case c-1: door was open")]
+    assert not apply_triage({**data, "source": {"kind": "ha.state.changed", "ref": "x"}}, label)
+    assert not apply_triage({**data, "label": "maybe"}, label)
+
+
+def test_declined_case_labels_the_event_false(tmp_path):
+    url = f"sqlite:///{tmp_path}/s.db"
+    log = EventLog.from_url(url)
+    idx = pd.date_range("2026-12-20", periods=3, freq="h")
+    ev = pd.DataFrame({"start": [idx[0]], "end": [idx[1]], "peak_score": [1.5], "peak_time": [idx[0]], "n_points": [2]})
+    (_, rec), *_ = log.record("a", "limits:temperature", ev, 0.5, through=idx[2])
+    data = {"case_id": "c-1", "decision": "declined", "by": "adam", "label": "false",
+            "source": {"kind": "sigint.alert.opened", "ref": rec.id}}
+    assert apply_triage(data, lambda i, lab, n: log.set_label(i, lab, n))
+    assert log.get(rec.id).label == "false"
+
+
+# -- the Influx historian --------------------------------------------------------------------------------------
+def test_influx_query_and_parse():
+    assert split_tag("lake/sensor.x") == ("lake", "sensor.x") and split_tag("sensor.x") == (None, "sensor.x")
+    q = flux("readings", ["lake/sensor.x"], pd.Timestamp("2026-12-20", tz="UTC"), pd.Timestamp("2026-12-21", tz="UTC"))
+    assert 'r.ref == "sensor.x" and r.site == "lake"' in q and 'from(bucket: "readings")' in q
+    csv = (",result,table,_time,_value,site,ref\n"
+           ",_result,0,2026-12-20T00:00:00Z,-18.5,lake,sensor.x\n"
+           ",_result,0,2026-12-20T00:01:00Z,-18.0,lake,sensor.x\n\n"
+           ",result,table,_time,_value,site,ref\n"
+           ",_result,1,2026-12-20T00:00:00Z,3.0,hewie,sensor.x\n")
+    df = parse_csv(csv, ["lake/sensor.x"])
+    assert list(df.columns) == ["lake/sensor.x"] and df["lake/sensor.x"].tolist() == [-18.5, -18.0]
+
+
+# -- assets from Lattice ---------------------------------------------------------------------------------------
+DEV, TEMP, BATT = "lt-dev", "lt-temp", "lt-batt"
+
+
+class FakeLattice:
+    """Answers the four reads Sigint makes, as Lattice shapes them."""
+
+    def __init__(self) -> None:
+        self.children = {TEMP: ("temperature", "lake/sensor.chest_freezer_temperature"),
+                         BATT: ("battery", "lake/sensor.chest_freezer_battery")}
+        self.calls: list[str] = []
+
+    def __call__(self, url: str) -> Any:
+        self.calls.append(url)
+        path = url.split("/api/ns/home", 1)[1]
+        if path.startswith("/lookup"):
+            return {"entities": [DEV] if "d0f1" in path else []}
+        if path.startswith(f"/entities/{DEV}/neighbors"):
+            return {"root": DEV, "entities": [{"id": DEV, "kind": "device"}] + [
+                {"id": i, "kind": "entity", "attributes": {"device_class": dc}} for i, (dc, _) in self.children.items()]}
+        if path == f"/entities/{DEV}":
+            return {"id": DEV, "name": "lake/Chest Freezer", "members": []}
+        eid = path.rsplit("/", 1)[1]
+        return {"id": eid, "members": [{"identifiers": [["ha_entity", self.children[eid][1]]]}]}
+
+
+def _lattice(tmp_path, fake: FakeLattice, limits: dict | None = None) -> LatticeAssets:
+    url = f"sqlite:///{tmp_path}/s.db"
+    cfg = LatticeAssetConfig(url="http://lattice:8095", assets=[
+        {"entity": "ha_device=lake/d0f1", "id": "lake-chest-freezer",
+         "limits": limits or {"temperature": {"high": -10, "on_delay": "10min"}}},
+        {"entity": "ha_device=lake/gone"}])
+    return LatticeAssets(cfg, AssetRegistry.from_url(url), make_store(url), fetch=fake)
+
+
+def test_lattice_sync_registers_assets_with_their_entity(tmp_path):
+    la = _lattice(tmp_path, FakeLattice())
+    rows = la.sync()
+    assert rows[0] == {"asset": "lake-chest-freezer", "entity": DEV, "result": "added", "tags": 2, "monitors": 1,
+                       "status": "active"}
+    assert rows[1]["result"] == "not found"
+    a = la.registry.get("lake-chest-freezer")
+    assert a.entity == DEV and a.name == "Chest Freezer"
+    assert a.tags == {"temperature": "lake/sensor.chest_freezer_temperature",
+                      "battery": "lake/sensor.chest_freezer_battery"}
+    assert [(m.name, m.status) for m in a.monitors] == [("limits:temperature", "fitted")]
+    assert la.sync()[0]["result"] == "unchanged"
+
+
+def test_lattice_sync_updates_and_pauses(tmp_path):
+    fake = FakeLattice()
+    la = _lattice(tmp_path, fake)
+    la.sync()
+    la.cfg.assets[0]["limits"] = {"temperature": {"high": -12}, "humidity": {"high": 90}}
+    row = la.sync()[0]
+    assert row["result"] == "updated" and row["status"] == "review" and "humidity" in row["note"]
+    la.cfg.assets = la.cfg.assets[1:]
+    assert any(r.get("result") == "paused" for r in la.sync())
+    assert la.registry.get("lake-chest-freezer").status == "paused"
+
+
+def test_warm_freezer_opens_and_clears_an_alert_naming_the_entity(tmp_path, book):
+    la = _lattice(tmp_path, FakeLattice())
+    la.sync()
+    a = la.registry.get("lake-chest-freezer")
+    tag = a.tags["temperature"]
+    got: list[Alert] = []
+
+    class Sink:
+        def send(self, al: Alert) -> None:
+            got.append(al)
+
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[Sink()])
+    idx = pd.date_range(pd.Timestamp.now().floor("min"), periods=120, freq="1min")
+    v = np.r_[np.full(40, -18.0), np.full(40, -5.0), np.full(40, -18.0)]
+    for sl in (slice(0, 60), slice(60, 120)):
+        run_asset(a, pd.DataFrame({tag: v[sl]}, index=idx[sl]), la.store, la.registry, events=log)
+    assert [al.transition for al in got] == ["open", "close"]
+    assert got[0].details["entities"] == [DEV] and got[0].details["name"] == "Chest Freezer"
+    kind, data, entities = alert_payload(got[0], book)
+    assert (kind, data["class"], data["summary"], entities) == ("sigint.alert.opened", "alarm",
+                                                               "Chest Freezer is warm", [DEV])
+
+
+def test_a_short_excursion_raises_nothing(tmp_path):
+    la = _lattice(tmp_path, FakeLattice())
+    la.sync()
+    a = la.registry.get("lake-chest-freezer")
+    got: list[Alert] = []
+
+    class Sink:
+        def send(self, al: Alert) -> None:
+            got.append(al)
+
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[Sink()])
+    idx = pd.date_range(pd.Timestamp.now().floor("min"), periods=60, freq="1min")
+    v = np.r_[np.full(20, -18.0), np.full(5, -5.0), np.full(35, -18.0)]  # the door open for five minutes
+    run_asset(a, pd.DataFrame({a.tags["temperature"]: v}, index=idx), la.store, la.registry, events=log)
+    assert got == []
+
+
+# -- on a real Relay -------------------------------------------------------------------------------------------
+NATS = os.environ.get("NATS_SERVER") or shutil.which("nats-server")
+
+
+def _port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+@pytest.mark.skipif(NATS is None, reason="nats-server not on PATH (set NATS_SERVER)")
+def test_relay_sink_on_nats(tmp_path, book, monkeypatch):
+    pytest.importorskip("relay")
+    port = _port()
+    proc = subprocess.Popen([str(NATS), "-js", "-p", str(port), "-sd", str(tmp_path / "js")],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(0.5)
+        monkeypatch.setenv("SIGINT_STATE_URL", f"sqlite:///{tmp_path}/s.db")
+
+        async def setup() -> None:  # the stream Relay's service would make
+            import nats
+
+            nc = await nats.connect(f"nats://127.0.0.1:{port}")
+            await nc.jetstream().add_stream(name="SIGINT", subjects=["sigint.>"])
+            await nc.close()
+
+        asyncio.run(setup())
+        sink = RelaySink.from_url(f"relay+nats://127.0.0.1:{port}?site=lake&labels=off")
+        sink.book = book
+        sink.send(_alert("open"))
+
+        async def read() -> list[Any]:
+            import nats
+
+            nc = await nats.connect(f"nats://127.0.0.1:{port}")
+            js = nc.jetstream()
+            sub = await js.subscribe("sigint.lake.alert.>", deliver_policy=nats.js.api.DeliverPolicy.ALL)
+            msg = await sub.next_msg(timeout=5)
+            await nc.close()
+            return [msg.subject, msg.data]
+
+        subject, body = asyncio.run(read())
+        assert subject == "sigint.lake.alert.opened" and b"lt-538b57c98d" in body
+        sink.close()
+    finally:
+        proc.terminate()
+        proc.wait(5)

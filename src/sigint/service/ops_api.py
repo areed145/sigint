@@ -26,7 +26,7 @@ class ThresholdBody(BaseModel):
 
 
 class LabelBody(BaseModel):
-    label: str | None = Field(None, examples=["false"], description="true, false, known, or null to clear")
+    label: str | None = Field(None, examples=["false"], description="true, false, known, consequential, or null to clear")
     note: str = Field("", examples=["compressor wash"])
 
 

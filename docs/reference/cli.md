@@ -93,7 +93,7 @@ console can also run its own scheduler (`p`), which stops when it quits; use tha
 makes, not a second interface.
 
 ```bash
-sigint ops events --open --severity high | jq '.[] | {id, asset, monitor, peak_score}'
+sigint ops events --open --severity critical | jq '.[] | {id, asset, monitor, peak_score}'
 sigint ops label 3f9c2a1 false --note "compressor wash"
 sigint ops status ESP-04 active
 sigint ops tune ESP-04 | jq '{monitor, current, recommended, why}'
@@ -139,7 +139,7 @@ shell:
 
 ```bash
 H="X-API-Key: $SIGINT_API_KEY"; S=http://sigint:8000/ops
-curl -s -H "$H" "$S/events?open=true&severity=high" | jq '.[] | {id, asset, monitor, peak_score}'
+curl -s -H "$H" "$S/events?open=true&severity=critical" | jq '.[] | {id, asset, monitor, peak_score}'
 curl -s -H "$H" "$S/health" | jq '.assets[] | select(.state != "ok")'
 curl -s -H "$H" -X POST "$S/events/3f9c2a1/label" -H 'Content-Type: application/json' \
      -d '{"label": "false", "note": "compressor wash"}'

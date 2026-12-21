@@ -1,6 +1,6 @@
 """Scheduled runs of registered assets against a historian: PI Web API, ADX / Fabric Eventhouse or files.
 
-:class:`Runner` reads each asset's tags from a :class:`Source` since that asset's own cursor (the newest
+:class:`Runner` reads each asset's tags from a :class:`DataSource` since that asset's own cursor (the newest
 timestamp it has read), feeds them to the asset's monitors and moves the cursor on. Every run is logged.
 
 * **Overlap.** Each read starts ``overlap`` before the cursor, so values a historian delivers late (PI
@@ -36,12 +36,17 @@ from .assets import Asset, AssetRegistry, run_asset, runnable
 from .state import MemoryStore, StateStore, make_store
 
 
-class Source(Protocol):
+class DataSource(Protocol):
     """Anything that returns a wide frame (UTC timestamps, one column per tag) for tags and a time range."""
 
     name: str
 
     def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame: ...
+
+
+# The old name, kept for code written against it. "Source" alone is who published a message on Relay (see the Ops OS
+# glossary); a historian, file or frame that Sigint reads tags from is a data source.
+Source = DataSource
 
 
 class FrameSource:
@@ -133,7 +138,7 @@ class KustoTimeSeries:
         return self.source.hierarchy(root)
 
 
-def source_from_url(url: str) -> Source:
+def source_from_url(url: str) -> DataSource:
     """Build a source from a URL.
 
     * ``pi+https://server/piwebapi?auth=kerberos`` (``auth`` = kerberos, ntlm or basic; ``verify=false``;
@@ -239,7 +244,7 @@ class Runner:
                    ``shadow`` entry and the monitor's shadow report say when a candidate looks better.
     """
 
-    def __init__(self, registry: AssetRegistry, monitor_store: StateStore, source: Source, overlap: str = "1h",
+    def __init__(self, registry: AssetRegistry, monitor_store: StateStore, source: DataSource, overlap: str = "1h",
                  first_lookback: str = "1D", max_window: str = "1D", max_lookback: str = "7D",
                  stale_after: str = "6h", retries: int = 2, backoff: float = 2.0, workers: int = 4,
                  include_review: bool = False, keep_runs: int = 500, run_log: StateStore | None = None,
@@ -258,7 +263,7 @@ class Runner:
         self.auto_shadow, self.shadow_history = auto_shadow, pd.Timedelta(shadow_history)
 
     @classmethod
-    def from_url(cls, state_url: str | None, source: str | Source, sinks: list | None = None, **kw) -> Runner:
+    def from_url(cls, state_url: str | None, source: str | DataSource, sinks: list | None = None, **kw) -> Runner:
         from .events import EventLog
 
         src = source_from_url(source) if isinstance(source, str) else source
@@ -429,7 +434,7 @@ class Runner:
         return n
 
 
-def read_history(source: Source, tags: list[str], since: str = "30D", until: Any = None,
+def read_history(source: DataSource, tags: list[str], since: str = "30D", until: Any = None,
                  window: str = "1D") -> pd.DataFrame:
     """Read ``since`` of history for ``tags`` in windows of ``window`` (for onboarding from a historian)."""
     end = _aware(until) if until is not None else pd.Timestamp.now(tz="UTC")

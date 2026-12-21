@@ -41,12 +41,11 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from .alarm_records import AlarmBook
-from .alerts import Alert
+from .alerts import Alert, normalize_severity
 
 log = logging.getLogger("sigint.relay")
 
 KINDS = {"open": "sigint.alert.opened", "escalate": "sigint.alert.updated", "close": "sigint.alert.closed"}
-SEVERITY = {"low": "info", "medium": "warning", "high": "critical"}
 TRIAGED = "work.*.case.triaged"
 
 
@@ -73,7 +72,7 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
         "alert_id": a.id,
         "monitor": monitor,
         "asset": asset,
-        "severity": SEVERITY.get(a.severity, "warning"),
+        "severity": normalize_severity(a.severity),
         "score": float(a.peak_score),
         "summary": rec["summary"] or a.message,
         "class": rec["class"],

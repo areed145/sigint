@@ -145,10 +145,26 @@ def test_health_score_and_rollup():
     assert clean.score == 100 and clean.grade == "good"
     bad = health_score("U2", indices={"eff": {"value": 0.06, "good": 0.01, "bad": 0.06}},
                        forecasts={"eff limit": {"status": "degrading", "rul_days": 3.0}},
-                       alerts=[{"severity": "high", "transition": "open", "message": "efficiency"}],
+                       alerts=[{"severity": "critical", "transition": "open", "message": "efficiency"}],
                        availability={"trips": 1, "uptime": 0.97}, data_quality={"bad": 1, "total": 10})
     assert bad.score < 40 and bad.grade == "critical" and len(bad.factors) >= 4
-    assert "open high alert" in " ".join(f.detail for f in bad.factors)
+    assert "open critical alert" in " ".join(f.detail for f in bad.factors)
     st = rollup_health({"U1": clean, "U2": bad}, "Station")
     assert st.score <= bad.score + 25 + 1e-9 and "U2" in st.top_reason
     assert health_score("X").confidence < 0.5  # nothing known is not "healthy with confidence"
+
+
+def test_severity_scale_reads_the_old_names():
+    from sigint.alerts import AlertManager, normalize_severity, severity_of
+    from sigint.events import EventRecord
+    from sigint.health import health_score
+
+    assert [severity_of(s, 1.0) for s in (1.5, 3.0, 5.0)] == ["info", "warning", "critical"]
+    assert [normalize_severity(s) for s in ("low", "medium", "high", "critical", None)] == [
+        "info", "warning", "critical", "critical", "warning"]
+    old = EventRecord.from_dict({"id": "e1", "asset": "A", "monitor": "m", "monitor_id": "m1", "start": "2026-01-01",
+                                 "end": "2026-01-01", "peak_score": 5.0, "severity": "high"})
+    assert old.severity == "critical"
+    assert AlertManager(min_severity="medium").min_severity == "warning"
+    alerts = [{"severity": "high", "transition": "open", "message": "x"}]
+    assert health_score("U", alerts=alerts, weights={"alert_high": 1.0}).score > health_score("U", alerts=alerts).score

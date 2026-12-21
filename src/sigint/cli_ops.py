@@ -70,7 +70,8 @@ def add_parser(sub: Any, fmt: Any, state_help: str, src_help: str, sink_help: st
 
     p = a.add_parser("events", help="events, newest first")
     p.add_argument("--open", action="store_true", help="only open events")
-    p.add_argument("--severity", choices=["low", "medium", "high"], help="at least this severe")
+    p.add_argument("--severity", choices=["info", "warning", "critical", "low", "medium", "high"],
+                   help="at least this severe (low, medium and high are the old names)")
     p.add_argument("--asset", action="append", help="only these assets (repeatable)")
     p.add_argument("--label", choices=["true", "false", "known", "consequential", "none"])
     p.add_argument("--since", help="ISO time or a span such as 7D")

@@ -428,7 +428,7 @@ class Ops:
         t.add_column("type")
         for s in sinks:
             t.add_row(s["name"], s["type"])
-        parts: list = [t, Text("\n  T sends a test alert (kind=test, severity=low) through each one.\n", "sig.dim")]
+        parts: list = [t, Text("\n  T sends a test alert (kind=test, severity=info) through each one.\n", "sig.dim")]
         if self.sink_results is not None:
             parts.append(sinks_view(self.sink_results))
         return Group(*parts)

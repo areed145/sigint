@@ -38,7 +38,7 @@ class Alert:
     source: str
     kind: str  # anomaly | forecast | drift | data_quality | limit
     transition: str  # open | escalate | close
-    severity: str  # low | medium | high
+    severity: str  # info | warning | critical (see SEVERITIES)
     start: str
     end: str | None
     peak_score: float
@@ -50,14 +50,29 @@ class Alert:
         return asdict(self)
 
 
+# One severity scale, the one sigint.alert.* carries on Relay (Ops OS glossary). Events stored, configured or filtered
+# with the old names (low, medium, high) still read: normalize_severity maps them.
+SEVERITIES = ("info", "warning", "critical")
+_LEGACY = {"low": "info", "medium": "warning", "high": "critical"}
+_RANK = {s: i for i, s in enumerate(SEVERITIES)}
+
+
+def normalize_severity(value: Any, default: str = "warning") -> str:
+    """``"high"`` -> ``"critical"``; a value on the current scale is kept, anything else becomes ``default``."""
+    s = str(value).lower() if value is not None else ""
+    s = _LEGACY.get(s, s)
+    return s if s in _RANK else default
+
+
+def severity_rank(value: Any) -> int:
+    return _RANK[normalize_severity(value)]
+
+
 def severity_of(score: float, threshold: float | None) -> str:
     if threshold is None or not np.isfinite(threshold) or threshold <= 0:
-        return "medium"
+        return "warning"
     r = score / threshold
-    return "high" if r >= 4 else ("medium" if r >= 2 else "low")
-
-
-_RANK = {"low": 0, "medium": 1, "high": 2}
+    return "critical" if r >= 4 else ("warning" if r >= 2 else "info")
 
 
 class AlertManager:
@@ -70,9 +85,9 @@ class AlertManager:
     min_severity: don't emit alerts below this severity.
     """
 
-    def __init__(self, clear_after: Any = "15min", min_severity: str = "low", sinks: list | None = None):
+    def __init__(self, clear_after: Any = "15min", min_severity: str = "info", sinks: list | None = None):
         self.clear_after = clear_after
-        self.min_severity = min_severity
+        self.min_severity = normalize_severity(min_severity, "info")
         self.sinks = sinks or []
         self.open: dict[str, dict[str, Any]] = {}
 
@@ -115,7 +130,7 @@ class AlertManager:
                     if sc > st["peak"]:
                         st["peak"] = sc
                         sev = severity_of(sc, thr)
-                        if _RANK[sev] > _RANK[st["severity"]]:
+                        if severity_rank(sev) > severity_rank(st["severity"]):
                             st["severity"] = sev
                             out.append(self._alert(source, kind, "escalate", st, thr, None, message, details))
                 since = 0
@@ -131,7 +146,7 @@ class AlertManager:
             self.open.pop(source, None)
         else:
             self.open[source] = st
-        out = [a for a in out if _RANK[a.severity] >= _RANK[self.min_severity] or a.transition == "close"]
+        out = [a for a in out if severity_rank(a.severity) >= severity_rank(self.min_severity) or a.transition == "close"]
         self.emit(out)
         return out
 
@@ -333,7 +348,7 @@ def _short_error(e: Exception, url: str) -> str:
 
 def sample_alert(source: str = "sigint/sink-test") -> Alert:
     now = pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")
-    return Alert(id=f"test-{uuid.uuid4().hex[:8]}", source=source, kind="test", transition="open", severity="low",
+    return Alert(id=f"test-{uuid.uuid4().hex[:8]}", source=source, kind="test", transition="open", severity="info",
                  start=now, end=None, peak_score=0.0, threshold=None,
                  message="Test alert from the Sigint console (Sinks tab). No action needed.", details={"test": True})
 

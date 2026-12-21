@@ -27,14 +27,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .alerts import Alert, severity_of
+from .alerts import Alert, normalize_severity, severity_of, severity_rank
 from .state import StateStore, make_store
 
 LABELS = ("true", "false", "known", "consequential")
 # What a monitor's own feedback (threshold tuning) makes of each label: a consequential alarm was real, but caused by
 # another one, so it is not a false alarm.
 _MONITOR_LABEL = {"true": "true", "false": "false", "known": "known", "consequential": "true"}
-_RANK = {"low": 0, "medium": 1, "high": 2}
 
 
 @dataclass
@@ -48,7 +47,7 @@ class EventRecord:
     peak_score: float
     peak_time: str | None = None
     threshold: float | None = None
-    severity: str = "medium"
+    severity: str = "warning"
     detector: str | None = None
     kind: str | None = None
     tags: list[str] = field(default_factory=list)
@@ -77,7 +76,9 @@ class EventRecord:
         from dataclasses import fields
 
         known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in d.items() if k in known})
+        rec = cls(**{k: v for k, v in d.items() if k in known})
+        rec.severity = normalize_severity(rec.severity)  # records kept before the scale changed say low, medium, high
+        return rec
 
     def to_alert(self, transition: str) -> Alert:
         what = f"{self.asset} / {self.monitor}"
@@ -158,7 +159,7 @@ class EventLog:
                 cut = _ts(since)
             recs = [r for r in recs if (_ts(r.end) or _ts(r.start)) >= cut]
         if severity:
-            recs = [r for r in recs if _RANK.get(r.severity, 0) >= _RANK[severity]]
+            recs = [r for r in recs if severity_rank(r.severity) >= severity_rank(severity)]
         if label:
             recs = [r for r in recs if (r.label or "none") == label]
         if open_only:
@@ -204,7 +205,7 @@ class EventLog:
                     rec.severity = severity_of(rec.peak_score, thr if thr is not None else rec.threshold)
                     rec.threshold = thr if thr is not None else rec.threshold
                     was_open, rec.open = rec.open, still
-                    if _RANK[rec.severity] > _RANK[before]:
+                    if severity_rank(rec.severity) > severity_rank(before):
                         out.append(("escalate", rec))
                     if was_open and not still:
                         out.append(("close", rec))

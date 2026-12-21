@@ -162,7 +162,7 @@ def mount_ui(app: FastAPI, ops: Any = None, prefix: str = "/ui") -> None:
             for r in recs[:limit])
         links = (f'<table class="list"><tr><th>event</th><th>asset</th><th>monitor</th><th>severity</th><th>state</th>'
                  f"<th>label</th></tr>{rows}</table>") if recs else ""
-        filt = ('<p class="note">Filter with <code>?open=true</code>, <code>?severity=medium</code>, '
+        filt = ('<p class="note">Filter with <code>?open=true</code>, <code>?severity=warning</code>, '
                 '<code>?asset=ID</code>. Open an event for its chart and why it fired.</p>')
         total = len(ops.events())
         body = filt + render_html(alerts_view(recs, width=w, max_rows=limit, total=total), w) + links

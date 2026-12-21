@@ -56,7 +56,7 @@ TEXTUAL_THEME = TextualTheme(
     variables={"block-cursor-background": ACCENT_SOFT, "block-cursor-foreground": INK,
                "footer-key-foreground": ACCENT, "border": LINE, "border-blurred": LINE},
 )
-SEV_HEX = {"high": f"bold {BAD}", "medium": WARN, "low": ACCENT}
+SEV_HEX = {"critical": f"bold {BAD}", "warning": WARN, "info": ACCENT}
 LABEL_HEX = {"true": f"bold {BAD}", "false": INK, "known": DIM}
 STATE_HEX = {"ok": GOOD, "stale": WARN, "read failing": BAD, "monitor errors": BAD,
              "paused": DIM, "waiting for data": DIM}
@@ -678,7 +678,7 @@ class SigintTUI(App):
         self._status()
 
     def action_cycle_severity(self) -> None:
-        self.min_sev = {None: "medium", "medium": "high", "high": None}[self.min_sev]
+        self.min_sev = {None: "warning", "warning": "critical", "critical": None}[self.min_sev]
         self._load_alerts()
         self._status()
 

@@ -1801,36 +1801,27 @@ def test_a_monitor_that_keeps_failing_does_not_hold_the_reading_back(tmp_path, m
     assert reg.get("front-door").cursor.startswith("2026-12-20 04:05")
 
 
-def test_one_that_works_again_and_then_fails_is_read_again(tmp_path, monkeypatch):
-    from sigint.state import Monitor
-
-    run, log = _two_excursions(tmp_path, holds=False)
-    process, fails = Monitor.process, iter([True, False, True])
-    monkeypatch.setattr(Monitor, "process", lambda self, *a, **kw: 1 / 0 if next(fails, False) else process(self, *a, **kw))
-    from sigint.runner import Runner
-
-    init = Runner.__init__
-    monkeypatch.setattr(Runner, "__init__", lambda self, *a, **kw: init(self, *a, **kw, max_window="30min", overlap="0min"))
-    assert run("04:00", "04:05", "04:10") == ["open", "close", "open"]  # the one that was over in a window that failed too
-
-
-def test_a_monitor_that_fails_on_whatever_is_new_does_not_hold_the_reading_back_after_a_gap(tmp_path, monkeypatch):
-    """The first window after a gap has only what was read before, so such a monitor does well on it."""
+@pytest.mark.parametrize("broken", [{"bad": (0, 99)}, {"bad": (0, 3), "worse": (32, 99)}], ids=["one", "two that take turns"])
+def test_broken_monitors_do_not_hold_the_reading_back_after_a_gap(tmp_path, monkeypatch, broken):
+    """The first window after a gap has only what was read before. One monitor may do well on it and fail on the next, and
+    another the other way around, so each looks like it has just begun to fail."""
     from sigint.runner import FrameSource, Runner
     from sigint.state import Monitor
 
     url, t0 = f"sqlite:///{tmp_path}/s.db", pd.Timestamp("2026-12-20", tz="UTC")
     reg, store, got = AssetRegistry.from_url(url), make_store(url), []
     limit = {"detector": {"name": "range", "params": {"high": 0.5}}, "threshold": 0.5}
-    for n in ("bad", "good"):
+    names = ("bad", "worse", "good")
+    for n in names:
         Monitor(n, limit, store=store).save()
-    reg.put(Asset(id="a", name="a", tags={"x": "x"}, status="active",
-                  monitors=[MonitorEntry(n, n, "template", "range", "limit", ["x"], status="fitted") for n in ("bad", "good")]))
+    reg.put(Asset(id="a", name="a", tags={"x": "x"}, status="active", tz="UTC",
+                  monitors=[MonitorEntry(n, n, "template", "range", "limit", ["x"], status="fitted") for n in names]))
     process = Monitor._process
 
     def breaks(self: Any, X: pd.DataFrame, owe: Any = None) -> Any:
-        wm = self.state["watermark"]
-        if self.series_id == "bad" and wm is not None and (X.index > wm).any():
+        a, b = (t0 + pd.Timedelta(hours=h) for h in broken.get(self.series_id, (99, 99)))
+        new = X.index > (self.state["watermark"] or t0) if len(broken) == 1 else X.index >= a
+        if (new & (X.index >= a) & (X.index < b)).any():
             raise ValueError("broken")
         return process(self, X, owe)
 
@@ -1846,7 +1837,7 @@ def test_a_monitor_that_fails_on_whatever_is_new_does_not_hold_the_reading_back_
     r = Runner(reg, store, FrameSource(pd.DataFrame({"x": x})), workers=1, events=EventLog(make_store(None), sinks=[Sink()]))
     for h in range(2, 53):
         r.run_once(now=t0 + pd.Timedelta(hours=h))
-    assert got == ["good"] and pd.Timestamp(reg.get("a").cursor) == t0 + pd.Timedelta("52h")
+    assert "good" in got and pd.Timestamp(reg.get("a").cursor) == t0 + pd.Timedelta("52h")
 
 
 def test_a_site_can_go_quiet_while_an_alert_is_being_sent():

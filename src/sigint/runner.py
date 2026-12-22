@@ -336,7 +336,7 @@ class Runner:
                "note": ""}
         watched = pd.Timestamp(a.watched_since, unit="s", tz="UTC") if a.watched_since else None
         cursor, windows, held = a.cursor, self._windows(a, now), list(dict.fromkeys(a.tags[r] for r in a.holds()))
-        failing = _failing(a)
+        failing, waited = _failing(a), (a.last_run or {}).pop("read_again", False)
         heard: list[pd.DataFrame] = []  # what the tags that hold said, judged once when all of it is read
         for start, end in windows:
             try:
@@ -357,15 +357,14 @@ class Runner:
             row["rows_read"] += len(data)
             newest = str(max(data.index.max(), _aware(a.cursor)) if a.cursor else data.index.max())
             a.last_data = newest
-            if r["errors"] and _failing(a) - failing:
+            if r["errors"] and not waited and _failing(a) - failing and a.last_run is not None:
                 # one that has just begun to fail may have saved nothing of this data, so read it once more, and nothing
-                # after it, which would make this too late to score. One that keeps failing doesn't hold the others up.
+                # after it, which would make this too late to score. Never two runs in a row, whichever monitor it is:
+                # the asset's other monitors are waiting.
+                a.last_run["read_again"] = True
                 row["note"] = "a monitor failed; will read this again next run"
                 row["unread"] = end < windows[-1][1]
                 break
-            # one that works again and then fails has just begun to, but only if it scored something: a window that ends
-            # where the last run did has nothing new, and a monitor that fails on whatever is new does well on it
-            failing -= {n for n, m in ((a.last_run or {}).get("monitors") or {}).items() if m.get("points")}
             a.cursor = newest
         if self.events is not None and not row["rows_read"]:
             if owed := settle_owed(a, self.store, self.events):

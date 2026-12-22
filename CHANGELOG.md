@@ -31,6 +31,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Docker image builds on Linux: it now has the compiler and Kerberos headers the `pi` extra needs, and CI builds it
+  (#45).
 - An event that starts within `merge_gap` (1 h) of one that had closed is sent as `open` again. It was set open without
   telling the sinks, so a second cold spell within the hour opened no case and paged nobody (#41).
 - VS Code picks this folder's own `.venv`: the dev kit no longer sets `python.defaultInterpreterPath` to `${workspaceFolder}/...`, which reported an invalid interpreter in the multi-root workspace, and the dev container writes `/workspaces/ops-os.code-workspace` (areed145/relay#133).

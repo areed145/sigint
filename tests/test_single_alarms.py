@@ -1,0 +1,232 @@
+"""One alarm added, changed and removed on its own, beside a site's setup (areed145/relay#199)."""
+
+from __future__ import annotations
+
+import urllib.error
+from typing import Any
+
+import pandas as pd
+import pytest
+from test_ops_os import _house
+from test_setups import COLD, GUEST, ROOM, _down, _setups
+
+from sigint.alarm_records import AlarmBook
+from sigint.events import EventLog
+from sigint.runner import Runner
+from sigint.setups import Stale, alarm_book
+
+DAMP = {"place": "ha_area=lake/bedroom", "role": "temperature", "limit": {"high": 80, "on_delay": "10min"},
+        "summary": "The bedroom is hot", "response": "Open a window", "respond_within": "2h"}  # fmt: skip
+
+
+@pytest.fixture
+def state(tmp_path, monkeypatch) -> str:
+    monkeypatch.setenv("LATTICE_URL", "http://lattice")
+    monkeypatch.delenv("SIGINT_ALARMS", raising=False)
+    return f"sqlite:///{tmp_path}/s.db"
+
+
+class _Historian:
+    name = "fake"
+
+    def __init__(self, value: float) -> None:
+        self.value = value
+
+    def read(self, tags: list[str], start: Any, end: Any) -> pd.DataFrame:
+        idx = pd.date_range(start, end, freq="1min")
+        return pd.DataFrame(dict.fromkeys(tags, self.value), index=idx)
+
+
+def test_an_alarm_is_added_changed_and_removed_without_touching_the_site(state):
+    s = _setups(state)
+    s.put("lake", {"assets": [ROOM], "records": [COLD]})
+    site, bedroom = s.get("lake"), s.registry.get("bedroom").to_dict()
+    got = s.put_alarm("bedroom-hot", DAMP)
+    assert (got["changed"], got["version"], got["status"], got["class"], got["entity"]) == (True, 1, "active", "alarm", "room")
+    assert got["alarm"] == DAMP and got["warnings"] == []
+    got = s.put_alarm("bedroom-hot", DAMP | {"limit": {"high": 85}}, version=1)
+    assert got["version"] == 2 and s.registry.get("alarm-bedroom-hot").setpoints == {"temperature": {"high": 85}}
+    assert [a["id"] for a in _setups(state).alarms()] == ["bedroom-hot"]  # after a restart too
+    s.remove_alarm("bedroom-hot", 2)
+    assert s.alarms() == [] and s.registry.get("alarm-bedroom-hot").dropped
+    assert s.get("lake") == site and s.registry.get("bedroom").to_dict() == bedroom
+
+
+def test_sending_the_site_again_leaves_the_alarm(state):
+    s = _setups(state)
+    s.put("lake", {"assets": [ROOM], "records": [COLD]})
+    s.put_alarm("bedroom-hot", DAMP)
+    s.put("lake", {"assets": [ROOM], "records": [COLD]})
+    s.put("lake", {"assets": [GUEST]})
+    s.sync()
+    assert [x.site for x in s.all()] == ["lake"]  # it is no site's setup
+    s.remove("lake")
+    assert s.alarm("bedroom-hot")["status"] == "active"
+
+
+def test_a_stale_change_is_refused_and_the_same_one_again_is_not(state):
+    s = _setups(state)
+    s.put_alarm("bedroom-hot", DAMP)
+    with pytest.raises(Stale, match="already there.*at 1"):
+        s.put_alarm("bedroom-hot", DAMP | {"summary": "Hot"})
+    s.put_alarm("bedroom-hot", DAMP | {"summary": "Hot"}, version=1)
+    for dry in (True, False):
+        with pytest.raises(Stale, match="at version 2, not 1"):
+            s.put_alarm("bedroom-hot", DAMP | {"summary": "Too hot"}, version=1, dry_run=dry)
+    with pytest.raises(Stale, match="at version 2"):
+        s.remove_alarm("bedroom-hot", 1)
+    again = s.put_alarm("bedroom-hot", DAMP | {"summary": "Hot"}, version=1)  # its answer was lost, so it was sent twice
+    assert not again["changed"] and again["version"] == 2
+    s.remove_alarm("bedroom-hot", 2)
+    with pytest.raises(Stale, match="isn't there"):
+        s.put_alarm("bedroom-hot", DAMP, version=2)
+    with pytest.raises(KeyError):
+        s.remove_alarm("bedroom-hot", 2)
+
+
+def test_a_check_changes_nothing(state):
+    s = _setups(state)
+    assert s.put_alarm("bedroom-hot", DAMP, dry_run=True)["changed"]
+    assert s.alarms() == [] and s.registry.all() == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"place": None},
+        {"entity": "ha_device=lake/x"},
+        {"role": None},
+        {"role": "humidity"},  # the room has no such sensor
+        {"place": "ha_area=lake/nowhere"},
+        {"limit": None},
+        {"limit": {}},
+        {"limit": {"on_delay": "10min"}},
+        {"limit": {"low": 80, "high": 60}},
+        {"limit": {"high": "80"}},
+        {"limit": {"high": 80, "on_delay": 10}},
+        {"limit": {"high": 80, "silent_after": "6h"}},
+        {"limit": 80},
+        {"silent_after": "6h"},  # with the limit it has: two things wrong and one record
+        {"limit": None, "silent_after": "soon"},
+        {"limit": None, "forecast": {"high": 80}},
+        {"summary": ""},
+        {"summary": None},
+        {"summary": "{asset"},
+        {"severity": "bad"},
+        {"respond_within": "soon"},
+        {"response": "", "class": "alarm"},
+        {"colour": "red"},
+        {"where": "zha"},
+        {"namespace": 5},
+    ],
+)
+def test_an_alarm_that_cant_work_is_refused(state, change):
+    s = _setups(state)
+    for dry in (True, False):
+        with pytest.raises(ValueError):
+            s.put_alarm("bedroom-hot", DAMP | change, dry_run=dry)
+    assert s.alarms() == [] and s.registry.all() == []
+
+
+def test_an_id_is_one_word_and_is_nobody_elses(state, tmp_path):
+    s = _setups(state)
+    for bad in ("Hot Room", "a:b", ""):
+        with pytest.raises(ValueError):
+            s.put_alarm(bad, DAMP)
+    s.put("lake", {"assets": [ROOM], "records": [COLD]})
+    with pytest.raises(LookupError, match="already in lake's setup"):
+        s.put_alarm("room-cold", DAMP)
+    s.put_alarm("bedroom-hot", DAMP)
+    with pytest.raises(LookupError, match="already in the alarm 'bedroom-hot'"):
+        s.put("lake", {"records": [COLD | {"id": "bedroom-hot"}]})
+    with pytest.raises(LookupError, match="already in the alarm 'bedroom-hot'"):
+        s.put("lake", {"assets": [ROOM | {"id": "alarm-bedroom-hot"}]})
+
+
+def test_nothing_is_saved_while_lattice_cant_be_read(state):
+    s = _setups(state, _down)
+    with pytest.raises(ConnectionError, match="Lattice can't be read"):
+        s.put_alarm("bedroom-hot", DAMP)
+
+    def gone(url: str) -> Any:
+        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)  # type: ignore[arg-type]
+
+    s = _setups(state, gone)
+    with pytest.raises(ValueError, match="Lattice has no lt-gone"):
+        s.put_alarm("bedroom-hot", DAMP | {"place": None, "entity": "lt-gone"})
+    assert s.alarms() == []
+
+
+def test_its_own_record_speaks_for_it_whatever_the_file_says(state, tmp_path):
+    f = tmp_path / "alarms.yaml"
+    f.write_text("records: [{id: any-temperature, match: {monitor: 'limits:temperature'}}]")
+    s = _setups(state)
+    book = AlarmBook.load(str(f))
+    s.books = lambda: [book]
+    s.put("lake", {"assets": [ROOM]})
+    s.put_alarm("bedroom-hot", DAMP)
+    for b in (book, alarm_book(state, str(f))):  # the one in use, and one opened after
+        assert b.classify(asset="alarm-bedroom-hot", monitor="limits:temperature")["record"] == "bedroom-hot"
+        assert b.classify(asset="bedroom", monitor="limits:temperature")["record"] == "any-temperature"
+    s.remove_alarm("bedroom-hot", 1)
+    assert {r.id for r in book.records} == {"any-temperature"}
+
+
+@pytest.mark.parametrize(
+    ("wrong", "monitor"),
+    [
+        ({"limit": {"high": 80, "on_delay": "10min"}}, "limits:temperature"),
+        ({"limit": None, "silent_after": "1h"}, "silent:temperature"),
+        ({"limit": None, "forecast": {"high": 80, "horizon": "6h"}}, "forecast:temperature"),
+    ],
+)
+def test_each_kind_is_watched_and_judged_by_its_record(state, wrong, monitor):
+    s = _setups(state)
+    s.put_alarm("bedroom-hot", DAMP | wrong)
+    a = s.registry.get("alarm-bedroom-hot")
+    assert monitor in a.watching() and a.status == "active"
+    assert alarm_book(state).classify(asset=a.id, monitor=monitor)["record"] == "bedroom-hot"
+
+
+def test_it_goes_off_and_taking_it_away_closes_what_is_open(state):
+    s = _setups(state)
+    s.put_alarm("bedroom-hot", DAMP)
+    events = EventLog.from_url(state)
+    r = Runner(s.registry, s.monitors, _Historian(90.0), events=events)
+    now = pd.Timestamp.now(tz="UTC").floor("min")
+    r.run_once(now=now)
+    [e] = events.query(open_only=True)
+    assert (e.asset, e.monitor, e.entity) == ("alarm-bedroom-hot", "limits:temperature", "room")
+    s.remove_alarm("bedroom-hot", 1)
+    r.run_once(now=now + pd.Timedelta("5min"))
+    assert events.query(open_only=True) == []
+
+
+def test_the_routes(state, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from sigint.headless import build
+
+    monkeypatch.setenv("SIGINT_API_KEY", "k3y")
+    h = build(state)
+    h.ops.setups.fetch = _house()
+    c = TestClient(h.app)
+    assert c.put("/ops/alarms/bedroom-hot", json=DAMP).status_code == 401
+    c.headers["X-API-Key"] = "k3y"
+    assert c.put("/ops/alarms/bedroom-hot?dry_run=true", json=DAMP).json()["priority"] == "normal"
+    assert c.get("/ops/alarms").json() == []
+    assert c.put("/ops/alarms/bedroom-hot", json=DAMP).json()["version"] == 1
+    assert c.get("/ops/alarms/bedroom-hot").json()["alarm"] == DAMP
+    assert [a["id"] for a in c.get("/ops/alarms").json()] == ["bedroom-hot"] and c.get("/ops/setups").json() == []
+    assert c.get("/health/scheduler").json()["setups"] == {"sites": 0, "alarms": 1, "errors": 0}
+    warm = DAMP | {"limit": {"high": 85}, "class": "alert"}
+    assert c.put("/ops/alarms/bedroom-hot", json=warm).status_code == 409
+    assert c.put("/ops/alarms/bedroom-hot?version=1", json=warm).json()["class"] == "alert"
+    assert c.put("/ops/alarms/bedroom-hot?version=2", json=DAMP | {"limit": {"hi": 1}}).status_code == 422
+    h.ops.setups.fetch = _down
+    h.ops.setups._readers.clear()
+    assert c.put("/ops/alarms/bedroom-hot?version=2", json=DAMP).status_code == 502
+    assert c.delete("/ops/alarms/bedroom-hot").status_code == 422  # it has to say which version
+    assert c.delete("/ops/alarms/bedroom-hot?version=1").status_code == 409
+    assert c.delete("/ops/alarms/bedroom-hot?version=2").status_code == 200
+    assert c.get("/ops/alarms/bedroom-hot").status_code == 404

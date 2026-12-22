@@ -47,9 +47,11 @@ class Headless:
     lattice: Any = None  # a LatticeAssets, when assets come from Lattice (Ops OS)
 
     def sync_assets(self, due_only: bool = False) -> list[dict] | None:
-        """Bring the Lattice assets in, the file's and each setup's (no-op without them). Never raises: the scheduler
-        keeps the last good set."""
+        """Bring the Lattice assets in, the file's, each setup's and each alarm's (no-op without them). Never
+        raises: the scheduler keeps the last good set."""
         if self.ops is not None:
+            from .single_alarms import whose
+
             try:
                 got = self.ops.setups.sync(due_only=due_only)
             except Exception as e:  # the state store is busy or away: try again next time
@@ -58,7 +60,7 @@ class Headless:
             for site, rows in got.items():
                 for r in rows:
                     if r["result"] == "error":
-                        logging.getLogger("sigint.lattice").warning("%s's setup: %s: %s", site, r["entity"], r["note"])
+                        logging.getLogger("sigint.lattice").warning("%s: %s: %s", whose(site), r["entity"], r["note"])
         if self.lattice is None or (due_only and not self.lattice.due()):
             return None
         try:

@@ -15,6 +15,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..ops import Ops, ansi, jsonable
+from .callers import Actor, ActorKind, Installer, May, Worker, asking
 
 
 class StatusBody(BaseModel):
@@ -120,13 +121,23 @@ class AlarmBody(BaseModel):
                                     description="When a trial is over, in the next 31 days. It never turns itself on")
 
 
-def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
+By = Annotated[str | None, Query(description="Who is asking, when the token doesn't say")]
+
+
+def ops_router(ops: Ops) -> APIRouter:
     """The ``/ops`` API over ``ops``: JSON for scripts and CI, and the console's calls for ``sigint --connect``."""
-    r = APIRouter(prefix="/ops", tags=["Operations"], dependencies=[Depends(auth)] if auth else [])
+    r = APIRouter(prefix="/ops", tags=["Operations"], dependencies=[Depends(asking)])
+
+    def not_an_agent(who: Actor) -> None:
+        """What an alarm's limit is and whether it runs isn't an agent's to change by way of its asset either."""
+        if who.name and ActorKind.of(who.name) is ActorKind.AGENT:
+            raise HTTPException(403, f"{who.name} is an agent, and what is watched is a person's to change")
 
     def guard(fn, *a, **kw):
         try:
             return fn(*a, **kw)
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         except KeyError as e:
             raise HTTPException(404, str(e.args[0] if e.args else e)) from e
         except LookupError as e:
@@ -152,18 +163,21 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
         return a.to_dict()
 
     @r.post("/assets/{asset_id}/status", summary="Approve (active), pause or send an asset back to review")
-    def status(asset_id: str, body: StatusBody):
+    def status(who: Worker, asset_id: str, body: StatusBody):
+        not_an_agent(who)
         if asset_id not in ops.registry:
             raise HTTPException(404, f"no asset {asset_id!r}")
         return guard(ops.set_status, asset_id, body.status).to_dict()
 
     @r.delete("/assets/{asset_id}", summary="Remove an asset and its monitors' state (its events stay)")
-    def remove(asset_id: str):
+    def remove(who: Worker, asset_id: str):
+        not_an_agent(who)
         guard(ops.remove, asset_id)
         return {"removed": asset_id}
 
     @r.post("/assets/{asset_id}/monitors/{monitor}/threshold", summary="Save a monitor's threshold")
-    def threshold(asset_id: str, monitor: str, body: ThresholdBody):
+    def threshold(who: Worker, asset_id: str, monitor: str, body: ThresholdBody):
+        not_an_agent(who)
         return guard(ops.apply_threshold, asset_id, monitor, body.value)
 
     @r.get("/events", summary="Events, newest first, filtered")
@@ -183,7 +197,7 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
 
     @r.post("/events/{event_id}/label", summary="Mark an event real (true), a false alarm (false), expected (known) "
                                                 "or clear the label")
-    def label(event_id: str, body: LabelBody):
+    def label(who: Worker, event_id: str, body: LabelBody):
         if ops.event(event_id) is None:
             raise HTTPException(404, f"no event {event_id!r}")
         return guard(ops.label, event_id, body.label, body.note).to_dict()
@@ -202,12 +216,12 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
 
     @r.put("/setups/{site}", summary="Set a site up: replace its assets and alarm records, and read the assets from "
                                      "Lattice (dry_run only checks)")
-    def set_up(site: str, body: SetupBody, dry_run: bool = False):
-        return guard(ops.setups.put, site, body.model_dump(), dry_run=dry_run)
+    def set_up(who: Installer, site: str, body: SetupBody, dry_run: bool = False, by: By = None):
+        return guard(lambda: ops.setups.put(site, body.model_dump(), dry_run=dry_run, by=who.named(by)))
 
     @r.delete("/setups/{site}", summary="Take a site's setup away; its assets are paused and keep their history")
-    def take_down(site: str):
-        return guard(ops.setups.remove, site).to_dict()
+    def take_down(who: Installer, site: str, by: By = None):
+        return guard(lambda: ops.setups.remove(site, by=who.named(by))).to_dict()
 
     @r.get("/readings", summary="What a thing in Lattice has for an alarm to watch: each reading's role, unit, value now "
                                 "and range in the last day")
@@ -230,13 +244,16 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
 
     @r.put("/alarms/{alarm_id}", summary="Add an alarm, or change the version of it you name (dry_run only checks). "
                                          "409 when someone changed it since")
-    def put_alarm(alarm_id: str, body: AlarmBody, version: int | None = None, dry_run: bool = False):
+    def put_alarm(who: Worker, alarm_id: str, body: AlarmBody, version: int | None = None, dry_run: bool = False,
+                  by: By = None):
         sent = body.model_dump(by_alias=True, exclude_unset=True)
-        return guard(ops.setups.put_alarm, alarm_id, sent, version=version, dry_run=dry_run)
+        return guard(lambda: ops.setups.put_alarm(alarm_id, sent, version=version, dry_run=dry_run, by=who.named(by),
+                                                  only_drafts=May.SETUP not in who.may))
 
     @r.delete("/alarms/{alarm_id}", summary="Take the version of an alarm you name away; its history is kept")
-    def remove_alarm(alarm_id: str, version: int):
-        return guard(ops.setups.remove_alarm, alarm_id, version)
+    def remove_alarm(who: Worker, alarm_id: str, version: int, by: By = None):
+        return guard(lambda: ops.setups.remove_alarm(alarm_id, version, by=who.named(by),
+                                                     only_drafts=May.SETUP not in who.may))
 
     @r.get("/runs", summary="The run log, newest first")
     def runs(n: Annotated[int, Query(ge=1, le=1000)] = 50):
@@ -256,7 +273,7 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
         return guard(ops.sinks)
 
     @r.post("/sinks/test", summary="Send a test alert through each sink and report delivery")
-    def sinks_test():
+    def sinks_test(who: Worker):
         return jsonable(guard(ops.test_sinks))
 
     @r.get("/explore", summary="Load the data behind asset:ID or file:PATH")
@@ -274,14 +291,14 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
         return {"count": guard(ops.tune_count, target)}
 
     @r.post("/onboard", summary="Onboard from a source in one go (plan, then fit), as a background job")
-    def onboard(body: OnboardBody):
+    def onboard(who: Worker, body: OnboardBody):
         jid = ops.start_job("onboard", lambda progress: jsonable(ops.onboard(
             body.source, hierarchy=body.hierarchy, since=body.since or "30D", only=body.only, templates=body.templates,
             dry_run=body.dry_run, progress=progress)))
         return {"job": jid}
 
     @r.post("/onboard/plan", summary="Find the assets and plan their monitors, without fitting (a job)")
-    def onboard_plan(body: PlanBody):
+    def onboard_plan(who: Worker, body: PlanBody):
         def run(progress):
             pid, plan = ops.onboard_plan(body.source, body.hierarchy, body.since or "30D", progress)
             return {"plan_id": pid, "plan": [{"asset": a.to_dict(), "registered": reg} for a, reg in plan]}
@@ -289,11 +306,11 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
         return {"job": ops.start_job("plan", run)}
 
     @r.post("/onboard/{plan_id}/replan", summary="Plan one asset of a plan again with another template")
-    def onboard_replan(plan_id: str, body: ReplanBody):
+    def onboard_replan(who: Worker, plan_id: str, body: ReplanBody):
         return guard(ops.onboard_replan, plan_id, body.asset, body.template).to_dict()
 
     @r.post("/onboard/{plan_id}/fit", summary="Fit and register the assets of a plan (a job)")
-    def onboard_fit(plan_id: str, body: FitBody | None = None):
+    def onboard_fit(who: Worker, plan_id: str, body: FitBody | None = None):
         body = body or FitBody()
         guard(ops._plan, plan_id)
         jid = ops.start_job("fit", lambda progress: jsonable(ops.onboard_fit(plan_id, body.only, body.templates,

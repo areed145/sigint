@@ -32,6 +32,7 @@ area, and each one says which `sigint` function it wraps.
 |---|---|---|
 | `SIGINT_STATE_URL` | `sqlite:///sigint_state.db` | Where monitor state lives: `sqlite:///`, `file:///`, `redis://`, `memory://` |
 | `SIGINT_API_KEY` | not set | When set, every request must send it in the `X-API-Key` header |
+| `SIGINT_ACCESS` | not set | A file with [who else may call](../how-to/sign-in.md), each with a token of their own, and how people sign in |
 
 ## Try an endpoint
 

@@ -9,6 +9,8 @@ Environment:
                      ``Authorization: Bearer <key>``. WebSocket clients send the same headers, or the
                      subprotocol ``sigint-key.<key>`` from a browser; ``?api_key=`` in the URL still works
                      but is deprecated, because URLs end up in proxy and server logs.
+  SIGINT_ACCESS     a file with the agents and services that have a token of their own, and the provider people
+                     sign in with (see :mod:`sigint.service.callers`)
 
 Without a key anyone who can reach the port can read monitors and change thresholds:
 :func:`exposure_warning` says so for a host that isn't loopback, and the service logs it at startup.
@@ -18,13 +20,12 @@ OpenAPI docs are served at ``/docs``.
 
 from __future__ import annotations
 
-import hmac
 import logging
 import os
 from importlib import resources
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -32,25 +33,10 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from . import core
 from .api_docs import API_DESCRIPTION, TAGS, route
+from .callers import Access, Door, May, NoKeys, SignInError, asking, bearer, working
 
 log = logging.getLogger("sigint.service")
 _LOOPBACK = {"127.0.0.1", "localhost", "::1", ""}
-
-
-def _same(given: str | None, key: str) -> bool:
-    return given is not None and hmac.compare_digest(given.encode(), key.encode())
-
-
-def _bearer(authorization: str | None) -> str | None:
-    if authorization and authorization[:7].lower() == "bearer ":
-        return authorization[7:].strip()
-    return None
-
-
-def _auth(x_api_key: str | None = Header(default=None), authorization: str | None = Header(default=None)) -> None:
-    key = os.environ.get("SIGINT_API_KEY")
-    if key and not (_same(x_api_key, key) or _same(_bearer(authorization), key)):
-        raise HTTPException(status_code=401, detail="invalid or missing X-API-Key")
 
 
 def exposure_warning(host: str | None, open_console: bool = False) -> str | None:
@@ -58,7 +44,7 @@ def exposure_warning(host: str | None, open_console: bool = False) -> str | None
     (``open_console``), else None."""
     if (host or "").strip("[]") in _LOOPBACK:
         return None
-    if os.environ.get("SIGINT_API_KEY"):
+    if os.environ.get("SIGINT_API_KEY") or os.environ.get("SIGINT_ACCESS"):
         return (f"sigint is listening on {host} and its console asks for no sign-in: anyone who can reach this port can "
                 "label events, tune monitors and remove assets in it. The API still asks for the key."
                 if open_console else None)
@@ -67,17 +53,24 @@ def exposure_warning(host: str | None, open_console: bool = False) -> str | None
 
 
 def ws_key_ok(ws: WebSocket) -> tuple[bool, str | None]:
-    """Check a WebSocket's key. Returns (ok, subprotocol to accept with)."""
-    key = os.environ.get("SIGINT_API_KEY")
-    if not key:
-        return True, None
-    if _same(ws.headers.get("x-api-key"), key) or _same(_bearer(ws.headers.get("authorization")), key):
+    """Check a WebSocket's key or token, whose caller has to be one who may change a monitor. Returns (ok, subprotocol to
+    accept with)."""
+    door: Door = ws.app.state.door
+
+    def good(*given: str | None) -> bool:
+        try:
+            who = door.who(*given)
+        except (SignInError, NoKeys):
+            return False
+        return who is not None and May.WORK in who.may
+
+    if good(ws.headers.get("x-api-key"), bearer(ws.headers.get("authorization"))):
         return True, None
     for proto in (ws.headers.get("sec-websocket-protocol") or "").split(","):
         proto = proto.strip()
-        if proto.startswith("sigint-key.") and _same(proto[len("sigint-key."):], key):
+        if proto.startswith("sigint-key.") and good(proto[len("sigint-key."):]):
             return True, proto
-    if _same(ws.query_params.get("api_key"), key):
+    if good(ws.query_params.get("api_key")):
         log.warning("WebSocket key sent in the URL (?api_key=); URLs end up in logs. Send the X-API-Key header "
                     "or the sigint-key.<key> subprotocol instead.")
         return True, None
@@ -255,7 +248,7 @@ def _docs_page(openapi_url: str, title: str) -> HTMLResponse:
     return HTMLResponse(page.replace("</head>", head, 1).replace("<body>", header, 1))
 
 
-def create_app(service: core.MonitorService | None = None) -> FastAPI:
+def create_app(service: core.MonitorService | None = None, access: Access | None = None) -> FastAPI:
     app = FastAPI(title="Sigint", version=__version__, docs_url=None, description=API_DESCRIPTION,
                   openapi_tags=TAGS)
 
@@ -272,7 +265,8 @@ def create_app(service: core.MonitorService | None = None) -> FastAPI:
 
     svc = service or core.MonitorService()
     app.state.monitors = svc
-    deps = [Depends(_auth)]
+    app.state.door = Door(access if access is not None else Access.load())
+    deps, work = [Depends(asking)], [Depends(working)]
 
     def guard(fn, *a, **kw):
         try:
@@ -383,7 +377,7 @@ def create_app(service: core.MonitorService | None = None) -> FastAPI:
     def list_monitors():
         return svc.list()
 
-    @app.post("/monitors", dependencies=deps, status_code=201, **route("POST /monitors"))
+    @app.post("/monitors", dependencies=work, status_code=201, **route("POST /monitors"))
     def create_monitor(req: MonitorCreate):
         return guard(svc.create, req.series_id, req.pipeline, req.fit_data, req.lookback, req.replace)
 
@@ -391,11 +385,11 @@ def create_app(service: core.MonitorService | None = None) -> FastAPI:
     def monitor_info(series_id: str):
         return guard(svc.info, series_id)
 
-    @app.post("/monitors/{series_id:path}/fit", dependencies=deps, **route("POST /monitors/{series_id}/fit"))
+    @app.post("/monitors/{series_id:path}/fit", dependencies=work, **route("POST /monitors/{series_id}/fit"))
     def monitor_fit(series_id: str, req: ProcessRequest):
         return guard(svc.fit, series_id, req.data)
 
-    @app.post("/monitors/{series_id:path}/process", dependencies=deps, **route("POST /monitors/{series_id}/process"))
+    @app.post("/monitors/{series_id:path}/process", dependencies=work, **route("POST /monitors/{series_id}/process"))
     def monitor_process(series_id: str, req: ProcessRequest):
         return guard(svc.process, series_id, req.data, req.include_scores)
 
@@ -403,24 +397,24 @@ def create_app(service: core.MonitorService | None = None) -> FastAPI:
     def monitor_drift(series_id: str):
         return guard(svc.drift, series_id)
 
-    @app.post("/monitors/{series_id:path}/labels", dependencies=deps, **route("POST /monitors/{series_id}/labels"))
+    @app.post("/monitors/{series_id:path}/labels", dependencies=work, **route("POST /monitors/{series_id}/labels"))
     def monitor_label(series_id: str, req: LabelRequest):
         return guard(svc.label, series_id, req.start, req.end, req.label, req.note)
 
-    @app.post("/monitors/{series_id:path}/tune", dependencies=deps, **route("POST /monitors/{series_id}/tune"))
+    @app.post("/monitors/{series_id:path}/tune", dependencies=work, **route("POST /monitors/{series_id}/tune"))
     def monitor_tune(series_id: str, apply: bool = True):
         return guard(svc.tune, series_id, apply)
 
-    @app.post("/monitors/{series_id:path}/maintenance", dependencies=deps, **route("POST /monitors/{series_id}/maintenance"))
+    @app.post("/monitors/{series_id:path}/maintenance", dependencies=work, **route("POST /monitors/{series_id}/maintenance"))
     def monitor_maintenance(series_id: str, req: WindowRequest):
         return guard(svc.maintenance, series_id, req.start, req.end, req.note)
 
-    @app.post("/monitors/{series_id:path}/shadow/promote", dependencies=deps,
+    @app.post("/monitors/{series_id:path}/shadow/promote", dependencies=work,
               **route("POST /monitors/{series_id}/shadow/promote"))
     def monitor_shadow_promote(series_id: str):
         return guard(svc.shadow_promote, series_id)
 
-    @app.post("/monitors/{series_id:path}/shadow", dependencies=deps, **route("POST /monitors/{series_id}/shadow"))
+    @app.post("/monitors/{series_id:path}/shadow", dependencies=work, **route("POST /monitors/{series_id}/shadow"))
     def monitor_shadow_start(series_id: str, req: ShadowRequest):
         return guard(svc.shadow_start, series_id, req.data, req.pipeline, req.note)
 
@@ -428,12 +422,12 @@ def create_app(service: core.MonitorService | None = None) -> FastAPI:
     def monitor_shadow_report(series_id: str):
         return guard(svc.shadow_report, series_id)
 
-    @app.delete("/monitors/{series_id:path}/shadow", dependencies=deps, status_code=204,
+    @app.delete("/monitors/{series_id:path}/shadow", dependencies=work, status_code=204,
                 **route("DELETE /monitors/{series_id}/shadow"))
     def monitor_shadow_drop(series_id: str):
         guard(svc.shadow_drop, series_id)
 
-    @app.delete("/monitors/{series_id:path}", dependencies=deps, status_code=204, **route("DELETE /monitors/{series_id}"))
+    @app.delete("/monitors/{series_id:path}", dependencies=work, status_code=204, **route("DELETE /monitors/{series_id}"))
     def monitor_delete(series_id: str):
         svc.delete(series_id)
 

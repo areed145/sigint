@@ -56,9 +56,10 @@ class Setup:
     seq: int
     version: int = 1
     alarm: dict[str, Any] | None = None
+    by: str | None = None  # who saved it, when it says
 
     def to_dict(self) -> dict[str, Any]:
-        return {"site": self.site, "at": self.at, "setup": self.setup}
+        return {"site": self.site, "at": self.at, "by": self.by, "setup": self.setup}
 
 
 def records_of(site: str, setup: dict[str, Any]) -> list[AlarmRecord]:
@@ -161,7 +162,29 @@ def _lately(source: Any, tags: list[str], now: Any) -> dict[str, dict[str, Any]]
 
 def _stored(store: StateStore) -> list[Setup]:
     raws = [raw for k in store.keys() if (raw := store.get(k)) is not None]
-    return sorted((Setup(**json.loads(raw)) for raw in raws), key=lambda s: s.seq)
+    return sorted((_read(raw) for raw in raws), key=lambda s: s.seq)
+
+
+def _read(raw: bytes) -> Setup:
+    """What was kept, without anything a newer Sigint added, so that going back to this one doesn't lose the rest."""
+    names = {f.name for f in fields(Setup)}
+    return Setup(**{k: v for k, v in json.loads(raw).items() if k in names})
+
+
+def _is_agent(by: str | None) -> bool:
+    return (by or "").strip().lower().partition(":")[0].strip() == "agent"
+
+
+def _not_an_agent(by: str | None) -> None:
+    if _is_agent(by):
+        raise PermissionError(f"{by} is an agent, and what a site watches is a person's to change")
+
+
+def _drafts_only(by: str | None, only_drafts: bool, *alarms: dict[str, Any] | None) -> None:
+    """Refuse a change by someone who may only draft, when the alarm isn't a draft before it and after it."""
+    if (only_drafts or _is_agent(by)) and any(a is not None and stage_of(a) != "draft" for a in alarms):
+        raise PermissionError(f"{by} may only change a draft: turning an alarm on, or changing one that runs, is for a person "
+                              "who may set alarms up")
 
 
 class Stale(LookupError):
@@ -215,7 +238,7 @@ class Setups:
         raw = self.store.get(site)
         if raw is None:
             raise KeyError(f"no setup for site {site!r}")
-        return Setup(**json.loads(raw))
+        return _read(raw)
 
     def _reader(self, site: str, setup: dict[str, Any]) -> LatticeAssets:
         """What reads a site's assets. It is kept while the setup stays the same, so it knows when it last did."""
@@ -281,8 +304,9 @@ class Setups:
             if got:
                 self._lock.release()
 
-    def put(self, site: str, setup: dict[str, Any], dry_run: bool = False) -> dict[str, Any]:
+    def put(self, site: str, setup: dict[str, Any], dry_run: bool = False, by: str | None = None) -> dict[str, Any]:
         """Use this setup for a site, in place of the one it had, and read its assets. ``dry_run`` only checks it."""
+        _not_an_agent(by)
         if not _SITE.fullmatch(site):
             raise ValueError(f"site {site!r} must be lowercase letters, digits, '-' or '_'")
         with self._lock:
@@ -296,7 +320,7 @@ class Setups:
             if dry_run:
                 return out
             if changed:
-                self._keep(self.store, site, setup, old, others, reader)
+                self._keep(self.store, site, setup, old, others, reader, by=by)
             self._readers.setdefault(site, (setup, reader))
             return out | self._read_now(reader)
 
@@ -315,8 +339,9 @@ class Setups:
         warnings = [f"{r.get('asset') or r['entity']}: {r['note']}" for r in rows if r.get("note") and r["result"] != "paused"]
         return {"assets": rows, "warnings": warnings}
 
-    def remove(self, site: str) -> Setup:
+    def remove(self, site: str, by: str | None = None) -> Setup:
         """Take a site's setup away: its records go, and its assets are paused with their history kept."""
+        _not_an_agent(by)
         with self._lock:
             gone = self.get(site)
             self._drop(self.store, site)
@@ -342,11 +367,12 @@ class Setups:
         raw = self.alarm_store.get(key_of(alarm_id))
         if raw is None:
             raise KeyError(f"no alarm {alarm_id!r}")
-        return Setup(**json.loads(raw))
+        return _read(raw)
 
     def _shown(self, s: Setup) -> dict[str, Any]:
         sent = s.alarm or {}
-        head = {"id": s.site.removeprefix(ALARM), "version": s.version, "at": s.at, "alarm": s.alarm, "stage": stage_of(sent)}
+        head = {"id": s.site.removeprefix(ALARM), "version": s.version, "at": s.at, "by": s.by, "alarm": s.alarm,
+                "stage": stage_of(sent)}
         if not s.setup["assets"]:
             blank = dict.fromkeys(("class", "priority", "asset", "entity", "name", "unit"))
             return head | blank | {"site": sent.get("site"), "status": "draft", "note": self._needs(head["id"], sent)}
@@ -375,11 +401,12 @@ class Setups:
             return str(e)
         return ""
 
-    def put_alarm(self, alarm_id: str, alarm: dict[str, Any], version: int | None = None, dry_run: bool = False
-                  ) -> dict[str, Any]:  # fmt: skip
+    def put_alarm(self, alarm_id: str, alarm: dict[str, Any], version: int | None = None, dry_run: bool = False,
+                  by: str | None = None, only_drafts: bool = False) -> dict[str, Any]:  # fmt: skip
         """Add an alarm, or change ``version`` of it. The same one again changes nothing. Lattice has to have what it
         watches: an alarm that watches nothing would look like one that never goes off. A draft is kept as it is, and says
-        what it still needs. ``dry_run`` only checks it."""
+        what it still needs. ``dry_run`` only checks it. An agent, or anyone who may keep ``only_drafts``, can neither
+        turn one on nor touch one that a person did."""
         if not _SITE.fullmatch(alarm_id):
             raise ValueError(f"alarm {alarm_id!r} must be lowercase letters, digits, '-' or '_'")
         sent = tidy(alarm)
@@ -389,6 +416,7 @@ class Setups:
             old = next((s for s in others if s.site == key), None)
             last = old.version if old else int(self.gone.get(key) or 0)  # a new one never takes a version that was used
             was = old.alarm if old else None
+            _drafts_only(by, only_drafts, sent, was)
             check_stage(f"alarm {alarm_id!r}", sent, was)
             draft, had = stage_of(sent) == "draft", old.setup["assets"][0]["id"] if old and old.setup["assets"] else None
             if draft:
@@ -406,7 +434,7 @@ class Setups:
             self._taken(key, setup, [alarm_id], others)
             if draft:
                 if changed and not dry_run:
-                    self._keep(self.alarm_store, key, setup, old, others, reader, version=last + 1, alarm=sent)
+                    self._keep(self.alarm_store, key, setup, old, others, reader, version=last + 1, alarm=sent, by=by)
                     reader.sync()  # a trial's asset goes
                 shown = self._shown(Setup(key, setup, "", 0, last, sent)) if dry_run else self.alarm(alarm_id)
                 return {**shown, "changed": changed, "warnings": []}
@@ -416,7 +444,7 @@ class Setups:
                 r = records[0]
                 return {"id": alarm_id, "changed": changed, "class": r.cls, "priority": r.priority, "warnings": []}
             if changed:
-                self._keep(self.alarm_store, key, setup, old, others, reader, version=last + 1, alarm=sent)
+                self._keep(self.alarm_store, key, setup, old, others, reader, version=last + 1, alarm=sent, by=by)
             self._readers.setdefault(key, (setup, reader))
             held = self.registry.get(had) if had else None
             warnings = self._read_now(reader)["warnings"]
@@ -493,11 +521,13 @@ class Setups:
         lat = self.lattice
         return {"namespace": lat.namespace, "tag_scheme": lat.tag_scheme, "role_attribute": lat.role_attribute} if lat else {}
 
-    def remove_alarm(self, alarm_id: str, version: int) -> dict[str, Any]:
+    def remove_alarm(self, alarm_id: str, version: int, by: str | None = None, only_drafts: bool = False
+                     ) -> dict[str, Any]:  # fmt: skip
         """Take ``version`` of an alarm away. Its asset is paused with its history kept, and an open alert closes at the
         next run."""
         with self._lock:
             old = self._alarm(alarm_id)
+            _drafts_only(by, only_drafts, old.alarm or {})
             self._current(alarm_id, old, version)
             gone = self._shown(old)
             self.gone.put(old.site, str(old.version).encode())

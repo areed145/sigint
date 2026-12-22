@@ -149,6 +149,7 @@ nav:
       - Connect data sources: how-to/connect-data-sources.md
       - Use Sigint from agents: how-to/use-from-agents.md
       - Deploy: how-to/deploy.md
+      - Know who is calling: how-to/sign-in.md
       - Operate Sigint: how-to/operate.md
   - Reference:
       - reference/index.md

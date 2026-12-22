@@ -430,9 +430,8 @@ class Runner:
                     if not ok:  # it is running elsewhere, maybe with the monitor still there: next run
                         continue
                     a = self.registry.get(asset_id)
-                    if a is None or a.status != "paused":
-                        for r in self.events.close_unwatched(asset_id, a.watching() if a is not None else set()):
-                            log.info("closed %s: %s no longer has the monitor %s", r.id, r.asset, r.monitor)
+                    for r in self.events.close_unwatched(asset_id, a.watching() if a is not None else set()):
+                        log.info("closed %s: %s no longer has the monitor %s", r.id, r.asset, r.monitor)
         except Exception as e:  # never fail the run for it
             log.warning("could not close the events of removed monitors: %s", e)
 

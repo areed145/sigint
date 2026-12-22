@@ -306,6 +306,8 @@ class EventLog:
                     out.append(("open", rec))
                     if not still:
                         out.append(("close", rec))
+                if notify and out and out[-1][1] is rec:
+                    rec.sent = True  # the sinks hear of it now, even if it began while its monitor was provisional
                 self.put(rec)
                 last = rec
             if not rows and last is not None and last.open and through_t is not None:

@@ -1055,6 +1055,33 @@ def test_an_alert_closes_when_its_asset_is_deleted_but_not_when_it_is_paused(tmp
     assert not [e for e in r.events.all() if e.open]
 
 
+def test_only_the_asset_that_lost_the_monitor_is_closed_and_only_told_to_who_knew(tmp_path):
+    got: list[tuple[str, str]] = []
+
+    class Sink:
+        def send(self, al: Alert) -> None:
+            got.append((al.transition, al.details["asset"]))
+
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/e.db", namespace="events"), sinks=[Sink()])
+
+    def flag(asset: str, hours: int, peak: float, notify: bool) -> None:
+        t = pd.Timestamp("2026-12-20", tz="UTC")
+        end = t + pd.Timedelta(hours=hours)
+        ev = pd.DataFrame({"start": [t], "end": [end], "peak_score": [peak], "peak_time": [end], "n_points": [2]})
+        log.record(asset, "m", ev, 1.0, through=end, notify=notify)
+
+    flag("a", 1, 1.1, True)
+    flag("quiet", 1, 1.1, False)  # provisional: nobody was told
+    flag("later", 1, 1.1, False)
+    flag("later", 2, 50.0, True)  # no longer provisional, and worse: now they were
+    flag("b", 1, 1.1, True)
+    got.clear()
+    for asset in ("a", "quiet", "later"):
+        assert [r.asset for r in log.close_unwatched(asset, {"other"})] == [asset]
+    assert got == [("close", "a"), ("close", "later")]
+    assert [r.asset for r in log.all() if r.open] == ["b"]
+
+
 def test_a_monitor_that_comes_back_opens_its_alert_again(tmp_path, book):
     la, run, got, _ = _cold_room(tmp_path)
     run(1)

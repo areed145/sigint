@@ -348,9 +348,12 @@ class Setups:
         [entry], [record] = s.setup["assets"], records_of(s.site, s.setup)
         a = self.registry.get(entry["id"])
         why = ["what it watches is no longer in Lattice"] if a is not None and a.dropped else []
-        watched = {"status": a.status, "entity": a.entity, "name": a.name,
-                   "unit": a.units.get(a.tags.get((s.alarm or {}).get("role"), "")), "note": "; ".join(why + a.reasons)} if a is not None else {
-            "status": "review", "entity": None, "name": None, "unit": None, "note": "not read from Lattice yet"}  # fmt: skip
+        if a is None:
+            watched = dict.fromkeys(("entity", "name", "unit")) | {"status": "review", "note": "not read from Lattice yet"}
+        else:
+            tag = a.tags.get((s.alarm or {}).get("role"), "")
+            watched = {"status": a.status, "entity": a.entity, "name": a.name, "unit": a.units.get(tag),
+                       "note": "; ".join(why + a.reasons)}  # fmt: skip
         return {"id": record.id, "version": s.version, "at": s.at, "alarm": s.alarm, "class": record.cls,
                 "priority": record.priority, "asset": entry["id"], **watched}  # fmt: skip
 

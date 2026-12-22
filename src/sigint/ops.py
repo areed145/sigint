@@ -139,6 +139,23 @@ class Ops:
 
         return health(self.registry, self.runs(40), self.event_log, now=self.now, stale_after=stale_after)
 
+    def alarms(self) -> list[dict[str, Any]]:
+        """The alarms made one at a time. A trial says when it would have gone off."""
+        return self._trials(self.setups.alarms())
+
+    def alarm(self, alarm_id: str) -> dict[str, Any]:
+        return self._trials([self.setups.alarm(alarm_id)])[0]
+
+    def _trials(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if ids := [r["asset"] for r in rows if r["stage"] == "trial"]:
+            times: dict[str, list[dict[str, Any]]] = {}
+            for e in self.event_log.query(asset=ids):
+                times.setdefault(e.asset, []).append({"event": e.id, "start": e.start, "end": None if e.open else e.end})
+            for r in rows:
+                if r["stage"] == "trial":
+                    r["times"] = times.get(r["asset"], [])
+        return rows
+
     def try_alarm(self, alarm: dict[str, Any], since: str = "7D") -> dict[str, Any]:
         """When an alarm would have gone off in the past ``since``, at the pace the scheduler runs."""
         source = self._historian()

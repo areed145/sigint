@@ -37,7 +37,7 @@ import pandas as pd
 from .alarm_records import ALARM, AlarmBook, AlarmRecord
 from .assets import Asset, AssetRegistry
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names, ref_of
-from .single_alarms import key_of, same_news, setup_of, tidy, whose
+from .single_alarms import STAGE, check_stage, key_of, known, same_news, setup_of, stage_of, tidy, until_of, whose
 from .state import MemoryStore, StateStore, make_store
 
 log = logging.getLogger("sigint.setups")
@@ -253,7 +253,7 @@ class Setups:
             return None  # from an assets file that no longer names it
         return "this Sigint's own assets"
 
-    def _taken(self, site: str, setup: dict[str, Any], records: list[AlarmRecord], others: list[Setup]) -> None:
+    def _taken(self, site: str, setup: dict[str, Any], records: list[str], others: list[Setup]) -> None:
         """Refuse an id that someone else has: ``LookupError`` says who."""
         ids = {i: "this Sigint's own assets" for i in _ids(self.lattice.assets if self.lattice else [])}
         ids |= {i: whose(s.site) for s in others if s.site != site for i in _ids(s.setup.get("assets") or [])}
@@ -268,8 +268,8 @@ class Setups:
         taken = {r.id: "the alarm records file" for b in books for r in b.records if not r.setup}
         taken |= {r["id"]: whose(s.site) for s in others if s.site != site for r in s.setup.get("records") or []}
         for r in records:
-            if r.id in taken:
-                raise LookupError(f"alarm record {r.id!r} is already in {taken[r.id]}")
+            if r in taken:
+                raise LookupError(f"alarm record {r!r} is already in {taken[r]}")
 
     @contextmanager
     def _turn(self, wait: float) -> Iterator[bool]:
@@ -288,7 +288,7 @@ class Setups:
         with self._lock:
             reader, records = self._reader(site, setup), records_of(site, setup)
             others = self._kept()
-            self._taken(site, setup, records, others)
+            self._taken(site, setup, [r.id for r in records], others)
             old = next((s for s in others if s.site == site), None)
             changed = old is None or old.setup != setup
             out: dict[str, Any] = {"site": site, "changed": changed, "records": [r.id for r in records], "assets": [],
@@ -345,23 +345,41 @@ class Setups:
         return Setup(**json.loads(raw))
 
     def _shown(self, s: Setup) -> dict[str, Any]:
+        sent = s.alarm or {}
+        head = {"id": s.site.removeprefix(ALARM), "version": s.version, "at": s.at, "alarm": s.alarm, "stage": stage_of(sent)}
+        if not s.setup["assets"]:
+            blank = dict.fromkeys(("class", "priority", "asset", "entity", "name", "unit"))
+            return head | blank | {"site": sent.get("site"), "status": "draft", "note": self._needs(head["id"], sent)}
         [entry], [record] = s.setup["assets"], records_of(s.site, s.setup)
         a = self.registry.get(entry["id"])
         why = ["what it watches is no longer in Lattice"] if a is not None and a.dropped else []
         if a is None:
             watched = dict.fromkeys(("entity", "name", "unit", "site")) | {"status": "review", "note": "not read from Lattice"}
         else:
-            tag = a.tags.get((s.alarm or {}).get("role"), "")
+            tag = a.tags.get(sent.get("role"), "")
             watched = {"status": a.status, "entity": a.entity, "name": a.name, "unit": a.units.get(tag),
                        "site": a.source.get("site") or (tag.split("/", 1)[0] if "/" in tag else None),
                        "note": "; ".join(why + a.reasons)}  # fmt: skip
-        return {"id": record.id, "version": s.version, "at": s.at, "alarm": s.alarm, "class": record.cls,
-                "priority": record.priority, "asset": entry["id"], **watched}  # fmt: skip
+        if head["stage"] == "trial":
+            end = until_of(sent)
+            head["over"] = end is None or end <= pd.Timestamp.now(tz="UTC")
+        return head | {"class": record.cls, "priority": record.priority, "asset": entry["id"], **watched}
+
+    def _needs(self, alarm_id: str, alarm: dict[str, Any]) -> str:
+        """What a draft still needs before it can be turned on, as far as anyone can say without asking Lattice."""
+        try:
+            setup = setup_of(alarm_id, alarm, self._where(), "draft")
+            _check_assets(setup["assets"])
+            records_of(key_of(alarm_id), setup)
+        except (AttributeError, TypeError, ValueError) as e:
+            return str(e)
+        return ""
 
     def put_alarm(self, alarm_id: str, alarm: dict[str, Any], version: int | None = None, dry_run: bool = False
                   ) -> dict[str, Any]:  # fmt: skip
         """Add an alarm, or change ``version`` of it. The same one again changes nothing. Lattice has to have what it
-        watches: an alarm that watches nothing would look like one that never goes off. ``dry_run`` only checks it."""
+        watches: an alarm that watches nothing would look like one that never goes off. A draft is kept as it is, and says
+        what it still needs. ``dry_run`` only checks it."""
         if not _SITE.fullmatch(alarm_id):
             raise ValueError(f"alarm {alarm_id!r} must be lowercase letters, digits, '-' or '_'")
         sent = tidy(alarm)
@@ -370,15 +388,28 @@ class Setups:
             others = self._kept()
             old = next((s for s in others if s.site == key), None)
             last = old.version if old else int(self.gone.get(key) or 0)  # a new one never takes a version that was used
-            setup = setup_of(alarm_id, sent, self._where(), old.setup["assets"][0]["id"] if old else f"alarm-{alarm_id}")
+            was = old.alarm if old else None
+            check_stage(f"alarm {alarm_id!r}", sent, was)
+            draft, had = stage_of(sent) == "draft", old.setup["assets"][0]["id"] if old and old.setup["assets"] else None
+            if draft:
+                known(alarm_id, sent)
+                setup = {"assets": [], "records": []}  # it watches nothing
+            else:
+                setup = setup_of(alarm_id, sent, self._where(), had or f"alarm-{alarm_id}")
+                if last and not (old and same_news(old.setup, setup)):
+                    setup["assets"][0]["id"] = f"alarm-{alarm_id}.{last + 1}"
             records = records_of(key, setup)
-            if last and not (old and same_news(old.setup, setup)):
-                setup["assets"][0]["id"] = f"alarm-{alarm_id}.{last + 1}"
             reader = self._reader(key, setup)
-            changed = old is None or old.setup != setup
+            changed = old is None or old.setup != setup or (stage_of(sent) != "on" and was != sent)
             if changed:
                 self._current(alarm_id, old, version)
-            self._taken(key, setup, records, others)
+            self._taken(key, setup, [alarm_id], others)
+            if draft:
+                if changed and not dry_run:
+                    self._keep(self.alarm_store, key, setup, old, others, reader, version=last + 1, alarm=sent)
+                    reader.sync()  # a trial's asset goes
+                shown = self._shown(Setup(key, setup, "", 0, last, sent)) if dry_run else self.alarm(alarm_id)
+                return {**shown, "changed": changed, "warnings": []}
             if changed:
                 self._found(reader, setup["assets"][0])
             if dry_run:
@@ -387,10 +418,10 @@ class Setups:
             if changed:
                 self._keep(self.alarm_store, key, setup, old, others, reader, version=last + 1, alarm=sent)
             self._readers.setdefault(key, (setup, reader))
-            was = self.registry.get(old.setup["assets"][0]["id"]) if old else None
+            held = self.registry.get(had) if had else None
             warnings = self._read_now(reader)["warnings"]
             new = self.registry.get(setup["assets"][0]["id"])
-            if was is not None and was.held and new is not None and not new.held:  # a person paused it, and still wants that
+            if held is not None and held.held and new is not None and not new.held:  # a person paused it, and still wants that
                 self.registry.set_status(new.id, "paused")
             return {"changed": changed, **self.alarm(alarm_id), "warnings": warnings}
 
@@ -401,7 +432,7 @@ class Setups:
         from .tryout import times_off
 
         key, name = key_of("try"), "try"
-        setup = setup_of(name, tidy(alarm), self._where(), name)
+        setup = setup_of(name, {k: v for k, v in tidy(alarm).items() if k not in STAGE}, self._where(), name)
         [record], reader = records_of(key, setup), self._reader(key, setup)
         self._found(reader, setup["assets"][0])
         registry, store = AssetRegistry(MemoryStore()), MemoryStore()
@@ -534,6 +565,7 @@ class Setups:
         readers = [r for _, r in list(self._readers.values())]
         if not readers:
             return {}
-        alarms = sum(str(r.setup).startswith(ALARM) for r in readers)
+        single = [r for r in readers if str(r.setup).startswith(ALARM)]
+        alarms = sum(bool(r.cfg.assets) for r in single)  # a draft watches nothing
         errors = sum(self.failed(str(r.setup), x) for r in readers for x in list(r.last))
-        return {"sites": len(readers) - alarms, **({"alarms": alarms} if alarms else {}), "errors": errors}
+        return {"sites": len(readers) - len(single), **({"alarms": alarms} if alarms else {}), "errors": errors}

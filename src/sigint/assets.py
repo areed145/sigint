@@ -159,6 +159,11 @@ class Asset:
         silent = {f"silent:{r}" for r, lim in self.setpoints.items() if isinstance(lim, dict) and lim.get("silent_after")}
         return {m.name for m in self.monitors} | silent
 
+    @property
+    def trial(self) -> bool:
+        """It is an alarm on trial (:mod:`sigint.single_alarms`): its events are kept, and nobody is told."""
+        return bool(self.source.get("trial"))
+
     def holds(self) -> dict[str, dict[str, Any]]:
         """The limits, by role, on tags that report only when they change (``holds: true``), such as a door's."""
         return {r: lim for r, lim in self.setpoints.items() if isinstance(lim, dict) and lim.get("holds") and r in self.tags}
@@ -682,7 +687,7 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
             if events is not None and len(res.scores):
                 cols = m.columns or list(a.tags.values())
                 events.record(a.id, m, ev, res.threshold, tags=[c for c in cols if c in raw.columns] or present,
-                              through=res.scores.index.max(), notify=not res.details.get("provisional"),
+                              through=res.scores.index.max(), notify=not (a.trial or res.details.get("provisional")),
                               entity=a.entity, asset_name=a.name, upstream=a.upstream,
                               time_to_threshold=getattr(mon.pipeline.detector, "time_to_threshold", None),
                               paired=pairs.get(m.name), over_before=over_before,
@@ -738,7 +743,7 @@ def check_silence(a: Asset, now: Any, events: Any) -> list[str]:
             out.append(role)
             ev = pd.DataFrame({"start": [start], "end": [now], "peak_score": [1.0], "peak_time": [start], "n_points": [0]})
         events.record(a.id, f"silent:{role}", ev, None, tags=[tag] if tag else [], through=now, entity=a.entity,
-                      asset_name=a.name, upstream=a.upstream)
+                      asset_name=a.name, upstream=a.upstream, notify=not a.trial)
     return out
 
 
@@ -812,7 +817,7 @@ def _check_held(a: Asset, role: str, lim: dict[str, Any], m: Any, now: Any, even
             through += pd.Timedelta("1us")
         events.record(a.id, m, pd.DataFrame(runs) if runs else None, 0.5, tags=[tag], through=through,
                       entity=a.entity, asset_name=a.name, upstream=a.upstream, over_before=over_before,
-                      heard=readings[-1][0])
+                      heard=readings[-1][0], notify=not a.trial)
     a.holding[tag] = holding  # last, so what couldn't be recorded is judged again
     return len(runs)
 

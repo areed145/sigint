@@ -78,6 +78,7 @@ from typing import Any
 
 import pandas as pd
 
+from .alarm_records import ALARM
 from .assets import Asset, AssetRegistry, MonitorEntry
 from .state import Monitor, StateStore
 
@@ -514,6 +515,8 @@ class LatticeAssets:
             want["site"] = str(spec["site"])
         if self.setup is not None:
             want["setup"] = self.setup
+        if spec.get("trial") and str(self.setup).startswith(ALARM):  # never a site's own asset: nobody would hear of it
+            want["trial"] = True
         reasons = list(notes)
         if missing:
             reasons.append(f"no tag for limit(s) {', '.join(missing)} in Lattice")

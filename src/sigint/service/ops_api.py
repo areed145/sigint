@@ -97,7 +97,8 @@ class AlarmBody(BaseModel):
                                description="What it watches: a Lattice reference or id. This or place")
     place: str | None = Field(None, description="Where it watches: the one sensor there with this role")
     where: dict[str, Any] | None = Field(None, description="Attributes that say which of a place's sensors")
-    role: str = Field(examples=["door"], description="Which of its readings, such as temperature")
+    role: str | None = Field(None, examples=["door"],
+                             description="Which of its readings, such as temperature. A draft may lack it")
     site: str | None = Field(None, description="Its Relay site; its tag's when left out")
     namespace: str | None = Field(None, description="The Lattice namespace it is in; the assets file's when left out")
     tag_scheme: str | None = None
@@ -105,13 +106,18 @@ class AlarmBody(BaseModel):
     limit: LimitBody | None = None
     silent_after: str | None = Field(None, examples=["6h"], description="It has sent nothing for this long")
     forecast: ForecastBody | None = None
-    summary: str = Field(examples=["The front door has been open for 10 minutes"], description="What a page starts with")
+    summary: str | None = Field(None, examples=["The front door has been open for 10 minutes"],
+                                description="What a page starts with. Only a draft can lack it")
     cause: str = ""
     consequence: str = ""
     severity: str | None = Field(None, description="minor, major or severe; major when left out")
     response: str = Field("", description="What to do about it. Without one it is an alert, not an alarm")
     respond_within: str | None = Field(None, examples=["30min"])
     class_: str | None = Field(None, alias="class", description="alarm, alert or event; from the response when left out")
+    stage: str | None = Field(None, examples=["trial"],
+                              description="draft (kept, does nothing), trial (runs, sends nothing) or on; on when left out")
+    trial_until: str | None = Field(None, examples=["2026-12-29T18:00:00Z"],
+                                    description="When a trial is over, in the next 31 days. It never turns itself on")
 
 
 def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
@@ -211,7 +217,7 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
 
     @r.get("/alarms", summary="The alarms made one at a time, and whether each is being watched")
     def alarms():
-        return ops.setups.alarms()
+        return ops.alarms()
 
     @r.post("/alarms/try", summary="When an alarm that isn't saved would have gone off in the past (since, up to 31D). "
                                    "Nothing is saved or sent")
@@ -220,7 +226,7 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
 
     @r.get("/alarms/{alarm_id}", summary="One alarm, with the version to send back when changing it")
     def alarm(alarm_id: str):
-        return guard(ops.setups.alarm, alarm_id)
+        return guard(ops.alarm, alarm_id)
 
     @r.put("/alarms/{alarm_id}", summary="Add an alarm, or change the version of it you name (dry_run only checks). "
                                          "409 when someone changed it since")

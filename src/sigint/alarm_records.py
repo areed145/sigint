@@ -214,6 +214,8 @@ class AlarmBook:
         unrecorded = 0
         for e in events:
             d = e if isinstance(e, dict) else e.to_dict()
+            if d.get("sent") is False:  # nobody was told: a trial's, or a monitor's that is still learning
+                continue
             r = self.find(asset=d.get("asset"), monitor=d.get("monitor"), entity=d.get("entity"))
             if r is None:
                 unrecorded += 1

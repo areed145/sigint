@@ -154,6 +154,27 @@ its alarm record; one with no `response` is an alert rather than an alarm.
 - `DELETE /ops/alarms/<id>?version=3` takes it away. Its history stays, and an open alert closes at the next run.
 - `GET /ops/alarms` lists them with their versions and whether each is being watched.
 
+### Drafts and trials
+
+An alarm is on as soon as it is saved, unless it says `stage`:
+
+| `stage` | What it does |
+|---|---|
+| `draft` | Nothing. It is kept as it is, so it may be unfinished, and `note` says what it still needs. |
+| `trial` | It runs on live readings, and nobody is told. `trial_until` says when the trial is over, in the next 31 days. |
+| `on` | What an alarm does. The same as leaving `stage` out. |
+
+- **A trial never reaches a sink.** Its events are kept with `sent: false`, so there is no message on Relay, no case and no
+  page. `GET /ops/alarms` lists its `times`: when it would have gone off. The alarm KPIs leave it out.
+- **It never turns itself on.** After `trial_until` it goes on quietly with `over: true` until a person sends the alarm
+  without a `stage`, gives it a later `trial_until`, or takes it away.
+- **Turning it on makes what is wrong now news.** The alarm gets a new asset, so an alert opens at the next run even if the
+  trial had one open.
+- **An alarm that is on can't become a draft or a trial.** It would fall silent and nobody would see why. Pause it or take it
+  away.
+- **Before going back to an older Sigint, take drafts and trials away.** It doesn't know `stage`, and would send a trial's
+  alerts.
+
 ### What a thing has to watch
 
 An alarm names a reading by its role, so whoever makes one has to know which roles a thing has. `GET /ops/readings?entity=`

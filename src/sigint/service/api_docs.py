@@ -55,6 +55,7 @@ def _d(tag: str, summary: str, wraps: str, body: str) -> dict[str, Any]:
 ENDPOINTS: dict[str, dict[str, Any]] = {
     "GET /health": _d("Service", "Service status", "", """
 Liveness check. Returns `{"status": "ok", "version": ...}`. Never needs an API key, so a load balancer can call it.
+`GET /healthz` answers `{"ok": true}`, as every Ops OS piece does.
 """),
     "GET /detectors": _d("Service", "List detectors", "sigint.registry.describe_detectors", """
 Every detector that can be named in a pipeline config, with its kind, whether it is multivariate, a one-line

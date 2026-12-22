@@ -6,6 +6,7 @@ services:
       SIGINT_STATE_URL: redis://redis:6379/0
       SIGINT_API_KEY: ${SIGINT_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}   # optional: Claude-narrated root-cause hints
+      OPS_OS_LINKS: ${OPS_OS_LINKS:-}             # where the other Ops OS pieces' consoles are, for the console's 0 key
     depends_on: [redis]
   redis:
     image: redis:7-alpine

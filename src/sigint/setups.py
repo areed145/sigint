@@ -376,6 +376,9 @@ class Setups:
         [row] = LatticeAssets(reader.cfg, registry, store, fetch=reader.fetch, setup=key, holder=lambda a: None).sync()
         asset = registry.get(name)
         if asset is None or asset.status != "active":
+            why = [f"{m.name}: {m.error}" for m in asset.monitors if m.error] if asset is not None else []
+            if why:  # Lattice was read, so it is the alarm that can't work
+                raise ValueError(f"this alarm can't be watched: {'; '.join(why)}")
             raise ConnectionError(f"it couldn't be tried: {row.get('note') or row['result']}")
         return {"class": record.cls, "priority": record.priority, **times_off(asset, store, source, since, until, every)}
 

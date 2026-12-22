@@ -165,13 +165,15 @@ its alarm record; one with no `response` is an alert rather than an alarm.
               "drawn": [["2026-12-14T06:00:00+00:00", 69.8, 70.4]]}}
 ```
 
-Each of `times` is an alert Sigint would have sent: `at` is when, `start` is when the trouble began, and `end` is null when it
-is still going on. `drawn` has the lowest and highest reading of each stretch, enough for a small chart. Check
-`readings.first` before you trust a quiet result: a sensor added yesterday has no week to try.
+Each of `times` is an alert Sigint would have sent: `at` is when, `start` is when that stretch of trouble began, and `end` is
+null when it is still going on. One that comes back within the hour is sent again, so it has an entry for each stretch.
+`drawn` has the lowest and highest reading of each stretch of time, enough for a small chart. Check `readings.first` before you
+trust a quiet result: a sensor added yesterday has no week to try.
 
-The alarm runs as it does live, at the scheduler's pace, on what the historian holds (up to 31 days). Nothing is saved,
-published or paged. A trend is tried every half hour or so over a week, because it is slow to work out. A knock-on isn't marked:
-it is one alarm on its own.
+The alarm runs as it does live, on what the historian holds (an hour to 31 days), at the scheduler's times. Over a long
+stretch it skips some of those, and `every_s` says how far apart they were: a trend is tried every half hour over a week,
+because it is slow to work out. Nothing is saved, published or paged, and one alarm is tried at a time (409 when another takes
+too long). A knock-on isn't marked: it is one alarm on its own.
 
 Sigint doesn't say who hears about an alarm. That is Dispatch's.
 

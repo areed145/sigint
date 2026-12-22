@@ -608,6 +608,8 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
             a.seen[t] = str(max(_utc_ts(at), _utc_ts(a.seen[t])) if t in a.seen else _utc_ts(at))
     ran = n_events = alerts = errors = 0
     per: dict[str, Any] = {}
+    names = {m.name for m in a.monitors}
+    pairs = {x: y for n in names if n.startswith("limits:") and (f := f"forecast:{n[7:]}") in names for x, y in ((n, f), (f, n))}
     frame = None
     if a.template and any(m.source != "discovered" for m in a.monitors):
         am = AssetMonitor(a.id, a.template, a.tag_map, setpoints=a.setpoints, params=a.params, store=monitor_store)
@@ -623,7 +625,8 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
             if X.empty:
                 continue
         try:
-            res = Monitor(m.monitor_id, store=monitor_store).process(X)
+            mon = Monitor(m.monitor_id, store=monitor_store)
+            res = mon.process(X)
             ev = res.details.get("events")
             n_ev = 0 if ev is None else len(ev)
             n_al = len(res.details.get("alerts", []))
@@ -640,7 +643,9 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
                 cols = m.columns or list(a.tags.values())
                 events.record(a.id, m, ev, res.threshold, tags=[c for c in cols if c in raw.columns] or present,
                               through=res.scores.index.max(), notify=not res.details.get("provisional"),
-                              entity=a.entity, asset_name=a.name, upstream=a.upstream)
+                              entity=a.entity, asset_name=a.name, upstream=a.upstream,
+                              time_to_threshold=getattr(mon.pipeline.detector, "time_to_threshold", None),
+                              paired=pairs.get(m.name))
         except Exception as e:  # one failing monitor must not stop the asset
             errors += 1
             per[m.name] = {"error": f"{type(e).__name__}: {e}"[:300]}

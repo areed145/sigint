@@ -34,8 +34,19 @@ A tag's role is its ``role_attribute`` in Lattice (``device_class`` unless the f
 of its entity id. Each limit becomes a
 ``limits:<role>`` range monitor that alerts as soon as the value has been outside for ``on_delay``, with no history
 to learn from. ``silent_after: 6h`` on a limit also alerts, as ``silent:<role>``, when its sensor has sent nothing for
-that long. Every alert carries the asset's Lattice id, so Dispatch's case, Conn's panel and Seer's answer all
-name the same thing.
+that long.
+
+``forecast`` watches the trend rather than the value, so a slow problem is seen while there is time to act
+(relay#114)::
+
+        limits:   {gas_rate: {low: 300, on_delay: 30m}}
+        forecast: {gas_rate: {horizon: 6h, on_delay: 45m}}      # low and high default to the limit's
+
+Each becomes a ``forecast:<role>`` monitor (:class:`sigint.forecast.TrendForecaster`) that alerts when the last
+``window`` of readings (default a quarter of the horizon) are on course to cross within ``horizon``. It needs no history
+either. A limit and its forecast are one problem: whichever alerts second is marked as the other's consequence.
+
+Every alert carries the asset's Lattice id, so Dispatch's case, Conn's panel and Seer's answer all name the same thing.
 
 Each asset also keeps what is upstream of it (Lattice's ``/entities/<id>/impact``, along the relations its ontology
 marks with ``impact``), read at sync and kept, so an alarm can be marked as the consequence of one upstream even while
@@ -113,6 +124,7 @@ class LatticeAssetConfig:
 
     def __post_init__(self) -> None:
         for a in self.assets:
+            forecasts_of(a)
             for role, lim in (a.get("limits") or {}).items():
                 if (lim or {}).get("silent_after"):
                     try:
@@ -121,6 +133,38 @@ class LatticeAssetConfig:
                         ok = False
                     if not ok:
                         raise ValueError(f"limits.{role}.silent_after must be a duration such as 6h, not {lim['silent_after']!r}")
+
+
+def forecasts_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """An entry's forecasts by role, each with its thresholds (its own, else its limit's); ValueError if one can't work."""
+    out: dict[str, dict[str, Any]] = {}
+    for role, given in (spec.get("forecast") or {}).items():
+        where = f"forecast.{role}"
+        if not isinstance(given, dict):
+            raise ValueError(f"{where} needs a horizon and the like, such as {{horizon: 6h}}, not {given!r}")
+        fc = dict(given)
+        unknown = sorted(set(fc) - {"low", "high", "horizon", "window", "on_delay"})
+        if unknown:
+            raise ValueError(f"{where} has no {', '.join(unknown)}: it takes low, high, horizon, window and on_delay")
+        if fc.get("low") is None and fc.get("high") is None:
+            lim = (spec.get("limits") or {}).get(role) or {}
+            fc |= {k: lim[k] for k in ("low", "high") if lim.get(k) is not None}
+        if fc.get("low") is None and fc.get("high") is None:
+            raise ValueError(f"{where} needs a low or a high, of its own or in limits.{role}")
+        if fc.get("horizon") is None:
+            raise ValueError(f"{where} needs a horizon, such as 6h")
+        for k in ("horizon", "window", "on_delay"):
+            if fc.get(k) is None:
+                continue
+            try:
+                # a bare number would be read as nanoseconds
+                ok = not re.fullmatch(r"[\d.\s]+", str(fc[k])) and pd.Timedelta(str(fc[k])) > pd.Timedelta(0)
+            except ValueError:
+                ok = False
+            if not ok:
+                raise ValueError(f"{where}.{k} must be a duration such as 6h, not {fc[k]!r}")
+        out[str(role)] = fc
+    return out
 
 
 def http_fetch(token: str | None = None, timeout: float = 15.0) -> Fetch:
@@ -148,6 +192,16 @@ def limits_pipeline(tag: str, low: float | None, high: float | None, on_delay: s
         "min_history_days": 0,
         "screen": False,
         "events": {"min_duration": on_delay} if on_delay else {},
+    }
+
+
+def forecast_pipeline(tag: str, fc: dict[str, Any]) -> dict[str, Any]:
+    """A trend monitor on one tag: alerts once its trend has pointed past a threshold within the horizon for ``on_delay``."""
+    window = str(fc["window"]) if fc.get("window") is not None else None
+    params = {"low": fc.get("low"), "high": fc.get("high"), "horizon": str(fc["horizon"]), "window": window}
+    return {
+        **limits_pipeline(tag, None, None, str(fc["on_delay"]) if fc.get("on_delay") is not None else None),
+        "detector": {"name": "trend_forecast", "params": params},
     }
 
 
@@ -343,7 +397,7 @@ class LatticeAssets:
 
         notes: list[str] = []
         if spec.get("place"):
-            roles = [str(r) for r in spec.get("limits") or {}]
+            roles = list(dict.fromkeys(str(r) for k in ("limits", "forecast") for r in spec.get(k) or {}))
             old = self.registry.get(asset_id(self._api(f"/entities/{urllib.parse.quote(eid)}")))
             ent, tags, notes = self.tags_at(eid, roles, dict(spec.get("where") or {}), old.tags if old is not None else {})
         else:
@@ -356,13 +410,19 @@ class LatticeAssets:
     ) -> dict[str, Any]:
         name = str(ent.get("name") or eid).split("/", 1)[-1]
         limits = {str(r): dict(v or {}) for r, v in (spec.get("limits") or {}).items()}
+        forecasts = forecasts_of(spec)
         missing = sorted(set(limits) - set(tags))
+        unread = sorted(set(forecasts) - set(tags) - set(missing))
         want: dict[str, Any] = {"ref": ref, "lattice": self.cfg.namespace, "limits": limits}
+        if forecasts:
+            want["forecast"] = forecasts
         if spec.get("site"):
             want["site"] = str(spec["site"])
         reasons = list(notes)
         if missing:
             reasons.append(f"no tag for limit(s) {', '.join(missing)} in Lattice")
+        if unread:
+            reasons.append(f"no tag for forecast(s) {', '.join(unread)} in Lattice")
         old = self.registry.get(asset_id)
         upstream = self.upstream_of(eid, old.upstream if old is not None else [])
         same = old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name
@@ -372,7 +432,7 @@ class LatticeAssets:
                 self.registry.put(old)
                 if old.status != "paused":
                     return {"asset": asset_id, "entity": eid, "result": "updated", "tags": len(tags)}
-            if old.status == "paused" and not missing:
+            if old.status == "paused" and not missing and not unread:
                 self.registry.set_status(asset_id, "active")
                 return {"asset": asset_id, "entity": eid, "result": "resumed", "tags": len(tags)}
             note = {"note": "; ".join(old.reasons)} if old.reasons else {}  # still waiting for a person: keep saying so
@@ -388,16 +448,19 @@ class LatticeAssets:
                 self.store.delete(m.monitor_id)
         from .pipeline import Pipeline
 
+        # forecasts first, so a limit crossed in the same run finds the forecast that foretold it
+        watch = [("forecast", role, fc, forecast_pipeline(tags[role], fc)) for role, fc in forecasts.items() if role in tags]
         for role, lim in limits.items():
-            if role not in tags:
-                continue
-            low, high = lim.get("low"), lim.get("high")
-            cfg = limits_pipeline(tags[role], low, high, lim.get("on_delay"))
+            if role in tags:
+                cfg = limits_pipeline(tags[role], lim.get("low"), lim.get("high"), lim.get("on_delay"))
+                watch.append(("limits", role, lim, cfg))
+        for source, role, given, cfg in watch:
+            low, high = given.get("low"), given.get("high")
             m = MonitorEntry(
-                name=f"limits:{role}",
-                monitor_id=f"{asset_id}:limits:{role}",
-                source="limits",
-                detector="range",
+                name=f"{source}:{role}",
+                monitor_id=f"{asset_id}:{source}:{role}",
+                source=source,
+                detector=cfg["detector"]["name"],
                 kind="univariate",
                 columns=[tags[role]],
             )
@@ -422,7 +485,7 @@ class LatticeAssets:
             a.monitors.append(m)
         a.reasons += reasons
         if not a.monitors or not any(m.status == "fitted" for m in a.monitors):
-            a.reasons.append("no limit could be monitored")
+            a.reasons.append("nothing could be monitored")
         a.status = "review" if a.reasons else "active"
         if a.reasons and old is not None and old.status == "active":
             log.warning("%s is no longer watched: %s", asset_id, "; ".join(a.reasons))

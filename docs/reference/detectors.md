@@ -33,6 +33,7 @@ Every detector can be named in a pipeline config (`{"name": ..., "params": {...}
 | `streaming_robust_z` | streaming | one | Online rolling median / IQR z-score over the last ``window`` samples (O(window) per update). |
 | `sub_iforest` | batch | one | Isolation forest on sliding windows (Sub-IForest). |
 | `sub_pca` | batch | one | PCA reconstruction error of sliding windows (Sub-PCA). |
+| `trend_forecast` | streaming | one | Will a tag cross ``low`` or ``high`` within ``horizon``, if its recent trend goes on? Needs no history. |
 
 ## Parameters
 
@@ -209,4 +210,10 @@ Parameters: `window=None`, `n_estimators=100`, `align='end'`, `limit_quantile=0.
 PCA reconstruction error of sliding windows (Sub-PCA).
 
 Parameters: `window=None`, `n_components=0.95`, `align='end'`, `limit_quantile=0.995`
+
+### `trend_forecast`
+
+Will a tag cross ``low`` or ``high`` within ``horizon``, if its recent trend goes on? Needs no history.
+
+Parameters: `low=None`, `high=None`, `horizon='6h'`, `window=None`, `z=3.0`
 

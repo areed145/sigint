@@ -13,7 +13,9 @@ event and monitor:
 
 An event that opens while an alert is active on something upstream of its asset (``Asset.upstream``, read from Lattice)
 is marked as its consequence: ``consequence_of`` names the first alert of the chain and ``root_entity`` what that one is
-about. It is marked, never dropped: whoever reads the alert decides what to do with it.
+about. It is marked, never dropped: whoever reads the alert decides what to do with it. A limit and the
+asset's own forecast of it (``limits:<role>`` and ``forecast:<role>``) are one problem, so whichever alerts second is
+marked the same way.
 
 What Sigint does not keep here, by design: who was told, who acknowledged, tickets. Those belong downstream (see
 *The boundary*); the sinks hand each opened, escalated and closed event over to them.
@@ -70,6 +72,8 @@ class EventRecord:
     sent: bool = True  # False: a provisional monitor's event, kept but not sent to the sinks
     stale_since: str | None = None  # while open: its site has been quiet since then, so nobody knows if it still holds
 
+    time_to_threshold_s: float | None = None  # a forecast's, as of the last run that extended it
+
     @property
     def state(self) -> str:
         """``open``, ``stale`` (open, but its site has gone quiet, so nobody knows) or ``closed``."""
@@ -98,13 +102,20 @@ class EventRecord:
         what = f"{self.asset} / {self.monitor}"
         msg = (f"{'cleared' if transition == 'close' else 'anomaly'} on {what}: peak score {self.peak_score:.2f}"
                + (f" (threshold {self.threshold:.2f})" if self.threshold is not None else ""))
-        return Alert(id=self.id, source=what, kind="anomaly", transition=transition, severity=self.severity,
+        if self.time_to_threshold_s is not None and transition != "close":
+            left = self.time_to_threshold_s / 3600
+            msg = f"forecast on {what}: " + (f"crosses its threshold in {left:.1f} h" if left else "threshold crossed")
+        return Alert(id=self.id, source=what, kind=_family(self.monitor), transition=transition, severity=self.severity,
                      start=self.start, end=None if self.open else self.end, peak_score=float(self.peak_score),
                      threshold=self.threshold, message=msg,
                      details={"asset": self.asset, "monitor": self.monitor, "tags": self.tags, "label": self.label,
                               "entities": [self.entity] if self.entity else [], "name": self.name or self.asset,
                               "peak_time": self.peak_time, "consequence_of": self.consequence_of,
-                              "root_entity": self.root_entity})
+                              "root_entity": self.root_entity, "time_to_threshold_s": self.time_to_threshold_s})
+
+
+def _family(monitor: str) -> str:
+    return "forecast" if monitor.startswith("forecast:") else "anomaly"
 
 
 def _key(asset: str, monitor: str, start: Any) -> str:
@@ -119,13 +130,15 @@ def _ts(v: Any) -> pd.Timestamp | None:
 
 
 def root_of(rec: EventRecord, events: list[EventRecord], upstream: list[str],
-            raised: Callable[[EventRecord], bool] = lambda e: True) -> tuple[str, str | None] | None:
+            raised: Callable[[EventRecord], bool] = lambda e: True, paired: str | None = None) -> tuple[str, str | None] | None:
     """The ``(event id, entity)`` at the root of the chain ``rec`` is a knock-on of, or None when nothing upstream of it
     was alerting when it started.
 
     Upstream alerts are compared by when they were active, not by whether they are open now, so a backlog scored in one
     go gives the same answer as live data. Of several, the latest to start is the likeliest cause (one that has been
     open for days caused nothing new), and its own mark is followed, so every alert in a chain names the first-out.
+    ``paired`` is the asset's other monitor of the same threshold (a limit's forecast, a forecast's limit): whichever
+    was sent first is the cause if the two overlap, since they are one problem.
     An event nobody was told about can't be a cause: a provisional monitor's, one a person called false, or one
     ``raised`` says no to."""
     up, start = set(upstream) - {rec.entity}, _ts(rec.start)
@@ -134,8 +147,12 @@ def root_of(rec: EventRecord, events: list[EventRecord], upstream: list[str],
         began, ended = _ts(e.start), _ts(e.end)
         return began is not None and began <= t and (e.open or (ended is not None and ended >= t))
 
-    active = [e for e in events if start is not None and e.entity in up and e.id != rec.id and e.sent
-              and e.label != "false" and active_at(e, start) and raised(e)]
+    def overlaps(e: EventRecord) -> bool:
+        return _ts(e.start) <= _ts(rec.end) and (e.open or _ts(e.end) >= start)
+
+    active = [e for e in events if start is not None and e.id != rec.id and e.sent and e.label != "false"
+              and ((e.entity in up and active_at(e, start))
+                   or (paired is not None and e.asset == rec.asset and e.monitor == paired and overlaps(e))) and raised(e)]
     if not active:
         return None
     cause = max(active, key=lambda e: (_ts(e.start), e.id))
@@ -222,10 +239,13 @@ class EventLog:
     def record(self, asset: str, monitor: Any, events: pd.DataFrame | None, threshold: Any = None,
                tags: list[str] | None = None, through: Any = None, notify: bool = True,
                entity: str | None = None, asset_name: str | None = None,
-               upstream: list[str] | None = None) -> list[tuple[str, EventRecord]]:
+               upstream: list[str] | None = None,
+               time_to_threshold: float | None = None, paired: str | None = None) -> list[tuple[str, EventRecord]]:
         """Add one monitor's events from one run. ``through`` is the last timestamp scored: an event that reaches
         it is left open. ``upstream`` is the Lattice ids whose failure reaches this asset: an event that opens while
-        one of them is alerting is marked as its consequence (:func:`root_of`). Returns the transitions,
+        one of them is alerting is marked as its consequence (:func:`root_of`). ``time_to_threshold`` is a forecast's
+        seconds left at ``through``, kept on the event while it is open. ``paired`` is the asset's other monitor of the
+        same threshold, a limit's forecast or a forecast's limit. Returns the transitions,
         ``("open" | "escalate" | "close", record)``, already sent to the sinks (unless ``notify`` is False: a
         provisional monitor's events are kept but not sent)."""
         name, mid = getattr(monitor, "name", str(monitor)), getattr(monitor, "monitor_id", str(monitor))
@@ -252,6 +272,8 @@ class EventLog:
                     rec.severity = severity_of(rec.peak_score, thr if thr is not None else rec.threshold)
                     rec.threshold = thr if thr is not None else rec.threshold
                     was_open, rec.open = rec.open, still
+                    if still:
+                        rec.time_to_threshold_s = time_to_threshold
                     if rec.stale_since and end > _ts(rec.stale_since):
                         rec.stale_since = None  # newer readings arrived, whatever the site's Relay says
                     if still and not was_open:
@@ -271,8 +293,9 @@ class EventLog:
                                       severity=severity_of(peak, thr), detector=getattr(monitor, "detector", None),
                                       kind=getattr(monitor, "kind", None), tags=list(tags or []),
                                       points=int(e.get("n_points", 0) or 0), open=still, entity=entity,
-                                      name=asset_name, sent=notify)
-                    if upstream and (root := root_of(rec, every, upstream, self._raised)) is not None:
+                                      name=asset_name, sent=notify,
+                                      time_to_threshold_s=time_to_threshold if still else None)
+                    if (root := root_of(rec, every, upstream or [], self._raised, paired)) is not None:
                         rec.consequence_of, rec.root_entity = root
                     out.append(("open", rec))
                     if not still:
@@ -353,7 +376,7 @@ class EventLog:
 
             # the sink that publishes the alerts knows the records it classes them by
             self._book = next((b for s in self.sinks if (b := getattr(s, "book", None)) is not None), None) or AlarmBook.load()
-        got = self._book.classify(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, kind="anomaly",
+        got = self._book.classify(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, kind=_family(rec.monitor),
                                   name=rec.name or rec.asset)
         return got["class"] != "event"
 

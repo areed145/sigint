@@ -147,9 +147,9 @@ class Ops:
         every = str((self.scheduler() or {}).get("every") or "15min")
         return self.setups.try_alarm(alarm, source, since=since, until=self.now, every=every)
 
-    def readings(self, entity: str, namespace: str | None = None) -> dict[str, Any]:
+    def readings(self, entity: str, **where: str | None) -> dict[str, Any]:
         """What a thing in Lattice has for an alarm to watch."""
-        return self.setups.readings(entity, self._historian(), now=self.now, namespace=namespace)
+        return self.setups.readings(entity, self._historian(), now=self.now, **where)
 
     def _historian(self) -> Any:
         from .runner import source_from_url

@@ -205,8 +205,9 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
 
     @r.get("/readings", summary="What a thing in Lattice has for an alarm to watch: each reading's role, unit, value now "
                                 "and range in the last day")
-    def readings(entity: Annotated[str, Query(description="A Lattice reference or id")], namespace: str | None = None):
-        return guard(ops.readings, entity, namespace)
+    def readings(entity: Annotated[str, Query(min_length=1, description="A Lattice reference or id")],
+                 namespace: str | None = None, tag_scheme: str | None = None, role_attribute: str | None = None):
+        return guard(ops.readings, entity, namespace=namespace, tag_scheme=tag_scheme, role_attribute=role_attribute)
 
     @r.get("/alarms", summary="The alarms made one at a time, and whether each is being watched")
     def alarms():

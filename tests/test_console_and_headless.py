@@ -395,3 +395,22 @@ def test_the_state_stores_password_is_never_shown():
     assert no_password("postgresql://me:p@ss@db/sigint") == "postgresql://db/sigint"
     assert no_password("sqlite:////data/a@b.db") == "sqlite:////data/a@b.db"
     assert no_password("memory://") == "memory://"
+
+
+def test_console_goes_to_another_piece(tmp_path, monkeypatch):
+    pytest.importorskip("textual")
+    from sigint.tui import SigintTUI
+
+    monkeypatch.setenv("OPS_OS_LINKS", "conn=http://nuc:8110,sigint=:8098")
+    opened = []
+    monkeypatch.setattr(SigintTUI, "open_url", lambda self, url, new_tab=True: opened.append(url))
+
+    async def drive():
+        app = SigintTUI(f"sqlite:///{tmp_path}/s.db", refresh=0, splash=False)
+        async with app.run_test(size=(48, 34)) as pilot:
+            await pilot.pause(0.2)
+            await pilot.press("0", "2", "1")  # 2 is this one
+            await pilot.pause(0.2)
+            assert opened == ["http://nuc:8110"] and len(app.screen_stack) == 1
+
+    _run(drive())

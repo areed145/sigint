@@ -28,6 +28,7 @@ Liveness and what the service knows: detectors and asset templates.
 ### `GET /health`
 
 Liveness check. Returns `{"status": "ok", "version": ...}`. Never needs an API key, so a load balancer can call it.
+`GET /healthz` answers `{"ok": true}`, as every Ops OS piece does.
 
 ### `GET /detectors`
 

@@ -39,7 +39,7 @@ from typing import Any
 from rich.console import Console
 from rich.text import Text
 from textual import on, work
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
@@ -47,6 +47,7 @@ from textual.theme import Theme as TextualTheme
 from textual.widgets import DataTable, Footer, Header, Static, TabbedContent, TabPane
 
 from .console import ACCENT, ACCENT_SOFT, BAD, CANVAS, DIM, GOOD, INK, LINE, NARROW, PANEL, THEME, WARN
+from .switcher import Switching
 
 # The shared areed145 dark tokens as a Textual theme, so Textual's own parts (the footer's keys, the tab underline,
 # inputs, buttons and scrollbars) match the rest of the screen.
@@ -157,6 +158,7 @@ HELP = f"""[b {ACCENT}]Keys[/]
   [b]↑ ↓ PgUp PgDn[/] move in the list
   [b]enter[/]        jump to the detail pane (tab or esc to come back)
   [b]r[/]            refresh now
+  [b]0[/]            go to another piece of Ops OS, when it is set up
   [b]n[/]            onboard assets: source, review, fit
   [b]p[/]            start / stop the scheduler (runs in this console)
   [b]x[/]            explore the highlighted asset (or --file): chart,
@@ -254,7 +256,7 @@ class SplashScreen(ModalScreen):
         self._close()
 
 
-class SigintTUI(App):
+class SigintTUI(Switching):
     TITLE = "sigint"
     CSS = f"""
     Screen {{ background: {CANVAS}; }}
@@ -316,6 +318,8 @@ class SigintTUI(App):
         self.ops = ops if ops is not None else Ops(state_url, file=file, source=source, sinks=sinks,
                                                    sinks_file=sinks_file, now=now)
         self.url = self.ops.url
+        if self.remote:
+            self.switch_base = self.url
         self.every, self.splash = refresh, splash
         self.last_source, self.last_every = source or "", "15min"
         self.sched: dict[str, Any] | None = None  # the scheduler running in this console
@@ -435,7 +439,7 @@ class SigintTUI(App):
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         if len(self.screen_stack) > 1 and action not in ("quit",):
             return False  # the main screen's keys sleep while onboarding or a dialog is open
-        return True
+        return super().check_action(action, parameters)
 
     def action_refresh(self) -> None:
         if len(self.screen_stack) > 1:

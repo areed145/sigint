@@ -15,6 +15,7 @@ def client():
 
 def test_health_and_catalogue(client):
     assert client.get("/health").json()["status"] == "ok"
+    assert client.get("/healthz").json() == {"ok": True}  # what Conn asks every Ops OS piece
     assert any(d["name"] == "pca" for d in client.get("/detectors").json())
 
 

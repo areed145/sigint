@@ -89,6 +89,17 @@ sink listens (unless `labels=off`) and labels the Sigint event it came from: acc
 (a false alarm), merged is `consequential` (real, but caused by another alarm). The monitor's threshold tuning counts
 `consequential` as real. Sigint only reads the label; it never asks Dispatch anything.
 
+## Alerts at a quiet site
+
+When Relay's hub stops hearing a site it publishes `relay.<hub>.site.quiet`, and `relay.<hub>.site.back` when the site
+returns. A Sigint at the hub marks the open alerts of that site's assets **stale**: `stale_since` on the event (when
+the site was last heard), and `stale` instead of `open` in the consoles. An open alert at a quiet site says what was
+true then, not now. It turns fresh again when the site is back or as soon as readings arrive. Nothing is published:
+the behavior didn't change, only how much is known.
+
+An asset's site is the `site:` of its entry in `assets.yaml`, else the one its tags name (`<site>/<ref>`). A Sigint at
+a leaf hears of no quiet sites, and needs none: it sits beside what it watches.
+
 ## The home historian
 
 Relay's `influxdb` bridge writes every Home Assistant reading to InfluxDB with the tags `site` and `ref`. The source

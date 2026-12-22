@@ -158,7 +158,7 @@ def mount_ui(app: FastAPI, ops: Any = None, prefix: str = "/ui") -> None:
         rows = "".join(
             f'<tr><td><a href="{prefix}/alerts/{html.escape(r.id)}">{html.escape(r.id[:7])}</a></td>'
             f"<td>{html.escape(r.asset)}</td><td>{html.escape(r.monitor)}</td><td>{html.escape(r.severity)}</td>"
-            f"<td>{'open' if r.open else 'closed'}</td><td>{html.escape(r.label or '–')}</td></tr>"
+            f"<td>{r.state}</td><td>{html.escape(r.label or '–')}</td></tr>"
             for r in recs[:limit])
         links = (f'<table class="list"><tr><th>event</th><th>asset</th><th>monitor</th><th>severity</th><th>state</th>'
                  f"<th>label</th></tr>{rows}</table>") if recs else ""

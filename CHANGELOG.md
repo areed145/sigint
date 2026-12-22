@@ -30,6 +30,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An event that starts within `merge_gap` (1 h) of one that had closed is sent as `open` again. It was set open without
+  telling the sinks, so a second cold spell within the hour opened no case and paged nobody (#41).
 - VS Code picks this folder's own `.venv`: the dev kit no longer sets `python.defaultInterpreterPath` to `${workspaceFolder}/...`, which reported an invalid interpreter in the multi-root workspace, and the dev container writes `/workspaces/ops-os.code-workspace` (areed145/relay#133).
 - A tag polled between other tags (a historian's joined rows, with gaps) alarms: each monitor sees only the rows
   where its own tags have a value, so a limit's `on_delay` is met by a sparse SCADA poll instead of never.

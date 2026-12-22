@@ -150,6 +150,7 @@ class EventLog:
     Parameters
     ----------
     merge_gap: a new event that starts within this long of the end of the same monitor's last event extends it.
+               One that had closed is opened again, and sent as ``open``, if it is still going.
     keep:      records kept; the oldest are dropped beyond this.
     sinks:     where opened, escalated and closed events are sent (see :func:`sigint.alerts.sink_from_url`).
     """
@@ -253,7 +254,9 @@ class EventLog:
                     was_open, rec.open = rec.open, still
                     if rec.stale_since and end > _ts(rec.stale_since):
                         rec.stale_since = None  # newer readings arrived, whatever the site's Relay says
-                    if severity_rank(rec.severity) > severity_rank(before):
+                    if still and not was_open:
+                        out.append(("open", rec))  # whoever was told it closed has to hear that it is back
+                    elif severity_rank(rec.severity) > severity_rank(before):
                         out.append(("escalate", rec))
                     if was_open and not still:
                         out.append(("close", rec))

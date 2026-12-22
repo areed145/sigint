@@ -54,6 +54,9 @@ the highlighted event, and `t` / `f` / `k` record whether it was real, a false a
 to the monitor, where threshold tuning uses it. Sigint keeps no acknowledgement, assignee or ticket state: those
 belong to the system the sinks hand alerts to.
 
+An excursion that starts within an hour of the last one's end belongs to the same event. If that event had closed and
+the new excursion is still going, the event opens again under the same id, and the sinks get another `open`.
+
 !!! tip "Write results next to the data"
     With ADX or Fabric, write scores and events back to an Eventhouse table. Dashboards, Activator rules and agents
     can then query them beside the raw tags.

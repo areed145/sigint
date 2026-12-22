@@ -56,6 +56,9 @@ ENDPOINTS: dict[str, dict[str, Any]] = {
     "GET /health": _d("Service", "Service status", "", """
 Liveness check. Returns `{"status": "ok", "version": ...}`. Never needs an API key, so a load balancer can call it.
 `GET /healthz` answers `{"ok": true}`, as every Ops OS piece does.
+
+Both answer 503 with the reason in `detail` once the scheduler of `sigint serve --source` has ended on an error: the
+API still answers, but nothing is watched until a restart.
 """),
     "GET /detectors": _d("Service", "List detectors", "sigint.registry.describe_detectors", """
 Every detector that can be named in a pipeline config, with its kind, whether it is multivariate, a one-line

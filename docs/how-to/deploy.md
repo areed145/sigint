@@ -16,7 +16,10 @@ One process serves the REST API and, with `--source`, runs the scheduler: every 
 active asset's tags since its own cursor from PI Web API, ADX or a drop folder, feeds them to its monitors and
 forwards events to the sinks ([Scheduled runs](../explanation/assets.md#scheduled-runs-against-a-historian)). `--ui` adds the
 read-only [diagnostics UI](../reference/console.md#headless-the-diagnostics-ui) at `/ui`, and
-`/health/scheduler` reports whether the scheduler is running. Leave `--source` off for an API-only instance. For cron
+`/health/scheduler` reports whether the scheduler is running. If it ends on an error, `/health` and `/healthz`
+answer 503 and the image's `HEALTHCHECK` marks the container unhealthy. Docker alone doesn't restart an unhealthy
+container (`restart:` acts only when the process exits), so watch for it, or run it where a failed check restarts it,
+such as Kubernetes. Leave `--source` off for an API-only instance. For cron
 instead of a long-running process, `sigint serve --source … --once` makes one pass, prints a JSON report and exits
 non-zero if an asset failed.
 

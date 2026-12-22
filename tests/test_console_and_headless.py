@@ -2,6 +2,7 @@
 
 import asyncio
 import html
+import threading
 
 import pandas as pd
 import pytest
@@ -97,6 +98,33 @@ def test_headless_runs_the_scheduler_beside_the_api(tmp_path, site):
     h.close()
 
 
+def test_health_fails_when_the_scheduler_has_ended(tmp_path, site, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from sigint.headless import build
+
+    monkeypatch.setenv("SIGINT_API_KEY", "k")  # a health check has none
+    h = build(f"sqlite:///{tmp_path}/s.db", source=site["file"], every="1h")
+    c, go = TestClient(h.app), threading.Event()
+
+    def loop(**kw):
+        go.wait(30)
+        raise RuntimeError("the store went away")
+
+    monkeypatch.setattr(h.runner, "loop", loop)
+    h.start()
+    assert c.get("/healthz").json() == {"ok": True} and c.get("/health").json()["status"] == "ok"
+    go.set()
+    h.thread.join(30)
+    r = c.get("/healthz")
+    assert r.status_code == 503 and r.json()["ok"] is False
+    assert "scheduler" in r.json()["detail"] and "the store went away" in r.json()["detail"]
+    r = c.get("/health")
+    assert r.status_code == 503 and r.json()["status"] == "failed" and "the store went away" in r.json()["detail"]
+    assert c.get("/health/scheduler").json()["scheduler"] == "failed"  # still answers, to say why
+    h.close()
+
+
 def test_headless_without_a_source_is_just_the_api(tmp_path):
     from fastapi.testclient import TestClient
 
@@ -105,7 +133,8 @@ def test_headless_without_a_source_is_just_the_api(tmp_path):
     h = build(f"sqlite:///{tmp_path}/s.db")
     h.start()
     assert h.runner is None and h.thread is None
-    assert TestClient(h.app).get("/health/scheduler").json()["scheduler"] == "off"
+    c = TestClient(h.app)
+    assert c.get("/health/scheduler").json()["scheduler"] == "off" and c.get("/healthz").status_code == 200
 
 
 def test_diagnostics_ui_pages(site, monkeypatch):

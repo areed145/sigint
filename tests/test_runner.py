@@ -5,6 +5,8 @@ import pandas as pd
 import pytest
 
 from sigint.assets import AssetRegistry, onboard
+from sigint.events import EventLog
+from sigint.incidents import health
 from sigint.runner import FileSource, FrameSource, KustoTimeSeries, PISource, Runner, read_history, source_from_url
 from sigint.state import MemoryStore, make_store
 
@@ -78,6 +80,71 @@ def test_stale_paused_and_parallel(esp, registered):
     rep = r.run_once(now="2026-03-01")  # data ends on 2026-02-09
     assert {row["asset"] for row in rep.rows} == {"ESP-01", "ESP-02"}
     assert set(rep.stale) == {"ESP-01", "ESP-02"}
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_one_assets_unexpected_error_stops_nothing_else(esp, registered, workers, monkeypatch, caplog):
+    data, _ = esp
+    reg, store = registered
+    r = Runner(reg, store, FrameSource(data), workers=workers)
+    ok, broken = r._run_asset, [True]
+    monkeypatch.setattr(r, "_run_asset", lambda i, now: 1 / 0 if i == "ESP-02" and broken[0] else ok(i, now))
+    t = iter(pd.date_range("2026-01-27", periods=10, freq="15min", tz="UTC"))
+    seen = []
+    assert r.loop(every="15min", max_runs=2, on_run=seen.append, clock=lambda: next(t), wait=lambda s: None) == 2
+    for rep in seen:
+        assert rep.failed == ["ESP-02"] and {row["asset"] for row in rep.rows} == {"ESP-01", "ESP-02", "ESP-03"}
+        assert "ZeroDivisionError" in next(x for x in rep.rows if x["asset"] == "ESP-02")["run_error"]
+    assert "ESP-02" in caplog.text and "Traceback" in caplog.text  # where it went wrong, for whoever fixes it
+    assert reg.get("ESP-01").cursor.startswith("2026-01-27") and reg.get("ESP-02").cursor is None
+    h = {a["asset"]: a for a in health(reg, r.history(), now="2026-01-27 00:20")["assets"]}
+    assert h["ESP-01"]["state"] == "ok" and h["ESP-02"]["state"] == "run failing"
+    assert "ZeroDivisionError" in h["ESP-02"]["run_error"]
+    broken[0] = False  # nothing it missed is lost, and the claim on it was let go
+    assert r.run_once(now="2026-01-27 01:00").failed == [] and reg.get("ESP-02").cursor.startswith("2026-01-27 01:00")
+    assert {a["state"] for a in health(reg, r.history(), now="2026-01-27 01:00")["assets"]} == {"ok"}
+
+
+def test_a_store_that_fails_for_one_asset_stops_nothing_else(esp, registered, monkeypatch):
+    data, _ = esp
+    reg, store = registered
+    acquire = store.acquire
+
+    def locked(name, *a, **kw):
+        if name == "asset/ESP-01":
+            raise OSError("database is locked")
+        return acquire(name, *a, **kw)
+
+    monkeypatch.setattr(store, "acquire", locked)
+    rep = Runner(reg, store, FrameSource(data), workers=1).run_once(now="2026-01-27")
+    assert rep.failed == ["ESP-01"] and reg.get("ESP-02").cursor.startswith("2026-01-27")
+
+
+def test_an_asset_that_fails_when_saved_loses_and_repeats_no_alert(esp, monkeypatch):
+    data, _ = esp
+
+    class Sink:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, e):
+            self.sent.append((e.source, e.transition, e.start, e.message))
+
+    def sent(fail_first):
+        reg, store, sink = AssetRegistry(MemoryStore()), MemoryStore(), Sink()
+        onboard(data.loc[:"2026-01-20"], reg, store)
+        r = Runner(reg, store, FrameSource(data), workers=1, events=EventLog(MemoryStore(), sinks=[sink]), first_lookback="20D",
+                   max_lookback="30D")
+        put = reg.put
+        with monkeypatch.context() as m:
+            if fail_first:
+                m.setattr(reg, "put", lambda a: 1 / 0 if a.id == "ESP-03" else put(a))
+            assert r.run_once(now="2026-02-08").failed == (["ESP-03"] if fail_first else [])
+        assert r.run_once(now="2026-02-08 01:00").failed == []
+        return sorted(sink.sent)
+
+    clean = sent(fail_first=False)
+    assert any("ESP-03" in x[0] for x in clean) and sent(fail_first=True) == clean
 
 
 def test_loop_runs_on_cadence(esp, registered):

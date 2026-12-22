@@ -10,6 +10,8 @@ timestamp it has read), feeds them to the asset's monitors and moves the cursor 
   ``max_lookback`` at most.
 * **Retries.** A failed read is retried with backoff. If it still fails, the asset's cursor stays where it
   was and the next run tries again; other assets carry on.
+* **Unexpected errors.** Any other error in one asset's run is logged and kept on its row as ``run_error``. Its cursor
+  stays where it was, and the other assets carry on.
 * **Staleness.** An asset whose source has returned nothing for ``stale_after`` is reported as stale, so a dead
   interface is not mistaken for a quiet plant.
 * **Run log.** Every run is saved (time, duration, assets run, failed, stale, events) beside the registry, so a
@@ -202,7 +204,7 @@ class RunReport:
 
     @property
     def failed(self) -> list[str]:
-        return [r["asset"] for r in self.rows if r.get("read_error") or r.get("errors")]
+        return [r["asset"] for r in self.rows if r.get("read_error") or r.get("run_error") or r.get("errors")]
 
     @property
     def stale(self) -> list[str]:
@@ -303,6 +305,16 @@ class Runner:
         raise last  # type: ignore[misc]
 
     def run_asset(self, asset_id: str, now: pd.Timestamp) -> dict[str, Any]:
+        """Read and run one asset. Never raises: an error nothing else caught is the row's ``run_error``. Unless the asset
+        had been saved by then, its cursor hasn't moved and the next run reads the same data again."""
+        try:
+            return self._claim_and_run(asset_id, now)
+        except Exception as e:  # one asset's error must not stop the others being watched
+            log.exception("the run of %s failed; will retry next run", asset_id)
+            return {"asset": asset_id, "status": "error", "ran": 0, "events": 0, "alerts": 0, "errors": 1, "rows_read": 0,
+                    "run_error": f"{type(e).__name__}: {e}"[:300], "note": "run failed; will retry next run"}
+
+    def _claim_and_run(self, asset_id: str, now: pd.Timestamp) -> dict[str, Any]:
         with self.store.lease(f"asset/{asset_id}", ttl=self.lease_ttl) as ok:
             if not ok:
                 holder = self.store.holder(f"asset/{asset_id}")

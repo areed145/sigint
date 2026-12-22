@@ -14,14 +14,16 @@ do about a dead sensor.
 
 An alarm is kept as a setup with one asset and one record (:mod:`sigint.setups`), so it is read from Lattice, run, judged
 and taken away the way a site's are. It has an asset of its own, ``alarm-<id>``, so changing it never touches another
-alarm's state, and its record comes before any other, so a general record in the file can't speak for it.
+alarm's state, and its record comes before any other, so a general record in the file can't speak for it. Made to watch
+something else, or to be an alarm where it was an alert, it gets a new one (``alarm-<id>.<version>``): what the old one has
+open closes, and what is wrong now is news.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from .alarm_records import ALARM
+from .alarm_records import ALARM, AlarmRecord
 
 THING = ("entity", "place", "where", "site", "role")
 WRONG = ("limit", "silent_after", "forecast")
@@ -39,7 +41,25 @@ def whose(key: str) -> str:
     return f"the alarm {key.removeprefix(ALARM)!r}" if key.startswith(ALARM) else f"{key}'s setup"
 
 
-def setup_of(alarm_id: str, alarm: dict[str, Any], defaults: dict[str, str]) -> dict[str, Any]:
+def tidy(alarm: dict[str, Any]) -> dict[str, Any]:
+    """The alarm as it is kept: without what was left empty, or the spaces around a text."""
+    sent = {k: v.strip() if isinstance(v, str) else v for k, v in alarm.items()}
+    return {k: v for k, v in sent.items() if v is not None and not (v == "" and k in (*THING, *MEANS, *LATTICE))}
+
+
+def same_news(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two setups of one alarm watch the same thing for the same people, so an alert that is open goes on."""
+
+    def of(s: dict[str, Any]) -> Any:
+        [asset], [record] = s["assets"], s["records"]
+        about = {k: v for k, v in asset.items() if k not in ("id", "limits", "forecast")}
+        alarm = AlarmRecord.from_dict(record).cls
+        return about, record["match"], alarm, {k: s.get(k) for k in LATTICE}
+
+    return bool(of(a) == of(b))
+
+
+def setup_of(alarm_id: str, alarm: dict[str, Any], defaults: dict[str, str], asset_id: str) -> dict[str, Any]:
     """The alarm as a setup with one asset and one record; ``ValueError`` when it can't be one. ``defaults`` say where in
     Lattice to look, for an alarm that doesn't."""
     what = f"alarm {alarm_id!r}"
@@ -58,10 +78,12 @@ def setup_of(alarm_id: str, alarm: dict[str, Any], defaults: dict[str, str]) -> 
     given = [k for k in WRONG if alarm.get(k) is not None]
     if len(given) != 1:
         raise ValueError(f"{what} needs exactly one of {', '.join(WRONG)}" + (f", not {' and '.join(given)}" if given else ""))
+    if alarm.get("silent_after") == "":
+        raise ValueError(f"{what}: silent_after must be a duration such as 6h, not empty")
     if not isinstance(alarm.get("summary") or 0, str):
         raise ValueError(f"{what} needs a summary: the words a page starts with")
 
-    asset: dict[str, Any] = {"id": f"alarm-{alarm_id}"}
+    asset: dict[str, Any] = {"id": asset_id}
     asset |= {k: alarm[k] for k in ("entity", "place", "where", "site") if alarm.get(k)}
     kind = given[0]
     if kind == "silent_after":

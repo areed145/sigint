@@ -37,7 +37,7 @@ import pandas as pd
 from .alarm_records import ALARM, AlarmBook, AlarmRecord
 from .assets import Asset, AssetRegistry
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names, ref_of
-from .single_alarms import key_of, setup_of, whose
+from .single_alarms import key_of, same_news, setup_of, tidy, whose
 from .state import StateStore, make_store
 
 log = logging.getLogger("sigint.setups")
@@ -170,6 +170,7 @@ class Setups:
         self.registry, self.monitors, self.fetch = registry, monitor_store, fetch
         self.store = make_store(state_url, namespace="setups")
         self.alarm_store = make_store(state_url, namespace="alarms")
+        self.gone = make_store(state_url, namespace="alarms_gone")  # the last version of each alarm taken away
         # the books in use in this process, brought up to date with each change
         self.books: Callable[[], list[AlarmBook]] = lambda: []
         self.lattice: LatticeAssetConfig | None = None  # the assets file's, for where Lattice is
@@ -330,13 +331,18 @@ class Setups:
         watches: an alarm that watches nothing would look like one that never goes off. ``dry_run`` only checks it."""
         if not _SITE.fullmatch(alarm_id):
             raise ValueError(f"alarm {alarm_id!r} must be lowercase letters, digits, '-' or '_'")
-        sent = {k: v for k, v in alarm.items() if v is not None}
+        sent = tidy(alarm)
         key, lat = key_of(alarm_id), self.lattice
         defaults = {"namespace": lat.namespace, "tag_scheme": lat.tag_scheme, "role_attribute": lat.role_attribute} if lat else {}
         with self._lock:
-            setup = setup_of(alarm_id, sent, defaults)
-            reader, records, others = self._reader(key, setup), records_of(key, setup), self._kept()
+            others = self._kept()
             old = next((s for s in others if s.site == key), None)
+            last = old.version if old else int(self.gone.get(key) or 0)  # a new one never takes a version that was used
+            setup = setup_of(alarm_id, sent, defaults, old.setup["assets"][0]["id"] if old else f"alarm-{alarm_id}")
+            records = records_of(key, setup)
+            if last and not (old and same_news(old.setup, setup)):
+                setup["assets"][0]["id"] = f"alarm-{alarm_id}.{last + 1}"
+            reader = self._reader(key, setup)
             changed = old is None or old.setup != setup
             if changed:
                 self._current(alarm_id, old, version)
@@ -347,7 +353,7 @@ class Setups:
                 r = records[0]
                 return {"id": alarm_id, "changed": changed, "class": r.cls, "priority": r.priority, "warnings": []}
             if changed:
-                self._keep(self.alarm_store, key, setup, old, others, reader, version=old.version + 1 if old else 1, alarm=sent)
+                self._keep(self.alarm_store, key, setup, old, others, reader, version=last + 1, alarm=sent)
             self._readers.setdefault(key, (setup, reader))
             warnings = self._read_now(reader)["warnings"]
             return {"changed": changed, **self.alarm(alarm_id), "warnings": warnings}
@@ -359,6 +365,7 @@ class Setups:
             old = self._alarm(alarm_id)
             self._current(alarm_id, old, version)
             gone = self._shown(old)
+            self.gone.put(old.site, str(old.version).encode())
             self._drop(self.alarm_store, old.site)
             return gone
 

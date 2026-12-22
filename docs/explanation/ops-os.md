@@ -149,6 +149,8 @@ its alarm record; one with no `response` is an alert rather than an alarm.
   read. Nothing is saved then. `?dry_run=true` makes the same checks and saves nothing.
 - **Each has an asset of its own**, `alarm-<id>`, so changing one never disturbs another. Its record comes before the
   records file's.
+- **An open alert goes on when you change the limit or the words.** When you change what the alarm watches, or it becomes an
+  alarm where it was an alert, the open one closes with `reason: monitor_removed` and what is wrong now opens a new one.
 - `DELETE /ops/alarms/<id>?version=3` takes it away. Its history stays, and an open alert closes at the next run.
 - `GET /ops/alarms` lists them with their versions and whether each is being watched.
 

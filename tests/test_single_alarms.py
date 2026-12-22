@@ -108,6 +108,10 @@ def test_a_check_changes_nothing(state):
         {"limit": 80},
         {"silent_after": "6h"},  # with the limit it has: two things wrong and one record
         {"limit": None, "silent_after": "soon"},
+        {"limit": None, "silent_after": ""},  # a field left blank: it would watch nothing and look active
+        {"limit": None, "silent_after": " "},
+        {"summary": "  "},
+        {"response": "  ", "class": "alarm"},
         {"limit": None, "forecast": {"high": 80}},
         {"summary": ""},
         {"summary": None},
@@ -200,6 +204,43 @@ def test_it_goes_off_and_taking_it_away_closes_what_is_open(state):
     s.remove_alarm("bedroom-hot", 1)
     r.run_once(now=now + pd.Timedelta("5min"))
     assert events.query(open_only=True) == []
+
+
+def test_an_alarm_that_watches_something_else_starts_afresh(state):
+    """What is open on the bedroom says nothing about the guest room, and must not be told as cleared."""
+    s = _setups(state)
+    s.put_alarm("hot", DAMP)
+    events = EventLog.from_url(state)
+    r = Runner(s.registry, s.monitors, _Historian(90.0), events=events)
+    now = pd.Timestamp.now(tz="UTC").floor("min")
+    r.run_once(now=now)
+    s.put_alarm("hot", DAMP | {"place": "ha_area=lake/guest_bedroom"}, version=1)
+    r.run_once(now=now + pd.Timedelta("5min"))
+    assert [(e.entity, e.asset) for e in events.query(open_only=True)] == [("guest", "alarm-hot.2")]
+    [old] = [e for e in events.query() if not e.open]
+    assert old.entity == "room" and old.close_reason == "monitor_removed"
+    s.remove_alarm("hot", 2)
+    assert s.put_alarm("hot", DAMP)["version"] == 3  # so nobody who last saw version 1 can change this one
+    r.run_once(now=now + pd.Timedelta("10min"))
+    assert [(e.entity, e.asset) for e in events.query(open_only=True)] == [("room", "alarm-hot.3")]
+    s.put_alarm("hot", DAMP | {"limit": {"high": 85}}, version=3)  # the same thing: its alert goes on
+    r.run_once(now=now + pd.Timedelta("15min"))
+    assert [e.asset for e in events.query(open_only=True)] == ["alarm-hot.3"]
+
+
+def test_an_open_alert_that_becomes_an_alarm_is_news(state):
+    s = _setups(state)
+    s.put_alarm("hot", DAMP | {"response": " "})
+    assert s.alarm("hot")["class"] == "alert"
+    events = EventLog.from_url(state)
+    r = Runner(s.registry, s.monitors, _Historian(90.0), events=events)
+    now = pd.Timestamp.now(tz="UTC").floor("min")
+    r.run_once(now=now)
+    [before] = events.query(open_only=True)
+    s.put_alarm("hot", DAMP, version=1)
+    r.run_once(now=now + pd.Timedelta("5min"))
+    [after] = events.query(open_only=True)
+    assert after.id != before.id
 
 
 def test_the_routes(state, monkeypatch):

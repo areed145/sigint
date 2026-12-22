@@ -154,6 +154,23 @@ its alarm record; one with no `response` is an alert rather than an alarm.
 - `DELETE /ops/alarms/<id>?version=3` takes it away. Its history stays, and an open alert closes at the next run.
 - `GET /ops/alarms` lists them with their versions and whether each is being watched.
 
+### What a thing has to watch
+
+An alarm names a reading by its role, so whoever makes one has to know which roles a thing has. `GET /ops/readings?entity=`
+takes a Lattice reference or id and lists them:
+
+```json
+{"entity": "lt-538b57c98d", "name": "lake/Chest Freezer", "namespace": "home", "tag_scheme": "ha_entity",
+ "role_attribute": "device_class", "site": "lake", "note": null, "readings": [
+  {"role": "temperature", "tag": "lake/sensor.chest_freezer_temperature", "unit": "°F", "now": -4.5,
+   "at": "2026-12-22T14:00:00+00:00", "low": -6.0, "high": -2.1, "steps": false}]}
+```
+
+An alarm on it is sent with the same `namespace`, `tag_scheme` and `role_attribute`. `low` and `high` are of the last day, and
+null for a reading that said nothing in it. `steps` says that a reading without a unit was only 0 or 1 in what was read, as a
+door is: its limit is `{"high": 0.5, "holds": true}`. That is a guess for a person to correct, since a count can sit at 0 all
+day, and it is null when nothing was read. When the historian can't be read, `note` says why and the values are null.
+
 ### Try it on the past
 
 `POST /ops/alarms/try?since=7D` takes the same body and says when the alarm would have gone off, before it is saved:

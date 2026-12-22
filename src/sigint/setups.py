@@ -132,6 +132,33 @@ def _check_assets(assets: list[dict[str, Any]]) -> None:
                     _duration(f"{where}.silent_after", lim["silent_after"])
 
 
+def _lately(source: Any, tags: list[str], now: Any) -> dict[str, dict[str, Any]]:
+    """Each tag's newest reading, its range in the last day, and whether it was ``only`` 0 or 1. One that said nothing in
+    the last day has only its newest reading, if the source can say what that was."""
+    from .runner import read_history
+
+    end = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC")
+
+    def of(frame: pd.DataFrame, tag: str) -> pd.Series:
+        s = pd.to_numeric(frame[tag], errors="coerce") if tag in frame else pd.Series(dtype=float)
+        return s[s.abs() < math.inf].dropna().sort_index()
+
+    day = read_history(source, tags, since="1D", until=end)
+    out: dict[str, dict[str, Any]] = {}
+    for tag in tags:
+        if len(s := of(day, tag)):
+            out[tag] = {"now": float(s.iloc[-1]), "at": pd.Timestamp(s.index[-1]).isoformat(), "low": float(s.min()),
+                        "high": float(s.max()), "only": bool(s.isin([0, 1]).all())}  # fmt: skip
+    last, quiet = getattr(source, "last", None), [t for t in tags if t not in out]
+    if last is not None and quiet:
+        older = last(quiet, end)
+        for tag in quiet:
+            if len(s := of(older, tag)):
+                v = float(s.iloc[-1])
+                out[tag] = {"now": v, "at": pd.Timestamp(s.index[-1]).isoformat(), "only": v in (0, 1)}
+    return out
+
+
 def _stored(store: StateStore) -> list[Setup]:
     raws = [raw for k in store.keys() if (raw := store.get(k)) is not None]
     return sorted((Setup(**json.loads(raw)) for raw in raws), key=lambda s: s.seq)
@@ -321,8 +348,13 @@ class Setups:
         [entry], [record] = s.setup["assets"], records_of(s.site, s.setup)
         a = self.registry.get(entry["id"])
         why = ["what it watches is no longer in Lattice"] if a is not None and a.dropped else []
-        watched = {"status": a.status, "entity": a.entity, "note": "; ".join(why + a.reasons)} if a is not None else {
-            "status": "review", "entity": None, "note": "not read from Lattice yet"}  # fmt: skip
+        if a is None:
+            watched = dict.fromkeys(("entity", "name", "unit", "site")) | {"status": "review", "note": "not read from Lattice"}
+        else:
+            tag = a.tags.get((s.alarm or {}).get("role"), "")
+            watched = {"status": a.status, "entity": a.entity, "name": a.name, "unit": a.units.get(tag),
+                       "site": a.source.get("site") or (tag.split("/", 1)[0] if "/" in tag else None),
+                       "note": "; ".join(why + a.reasons)}  # fmt: skip
         return {"id": record.id, "version": s.version, "at": s.at, "alarm": s.alarm, "class": record.cls,
                 "priority": record.priority, "asset": entry["id"], **watched}  # fmt: skip
 
@@ -381,6 +413,43 @@ class Setups:
                 raise ValueError(f"this alarm can't be watched: {'; '.join(why)}")
             raise ConnectionError(f"it couldn't be tried: {row.get('note') or row['result']}")
         return {"class": record.cls, "priority": record.priority, **times_off(asset, store, source, since, until, every)}
+
+    def readings(self, entity: str, source: Any = None, now: Any = None, **where: str | None) -> dict[str, Any]:
+        """What a thing in Lattice has to watch: each of its readings by the role an alarm names it by, with what it is now
+        and was in the last day when the historian (``source``) can say. ``steps`` says it was only 0 or 1, as a door is.
+        ``where`` is where in Lattice to look (``namespace``, ``tag_scheme``, ``role_attribute``); what it leaves out is as
+        the site's setup in that namespace has it, else as the assets file does. An alarm on it needs the same."""
+        given = {k: v for k, v in where.items() if v}
+        looks = self._where() | given
+        same = [s.setup for s in self.all() if (s.setup.get("namespace") or "home") == looks.get("namespace", "home")]
+        if same and (self.lattice is None or looks["namespace"] != self.lattice.namespace):
+            looks |= {k: str(same[0][k]) for k in ("tag_scheme", "role_attribute") if same[0].get(k) and k not in given}
+        reader = self._reader(key_of("readings"), {**looks, "assets": [{"entity": entity, "id": "readings"}]})
+        try:
+            eid = reader.resolve(entity)
+            if eid is None:
+                raise KeyError(f"Lattice has no single entity for {entity}")
+            ent, tags = reader.tags_of(eid)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise KeyError(f"Lattice has no {entity}") from e
+            raise ConnectionError(f"Lattice can't be read: {e}") from e
+        except OSError as e:
+            raise ConnectionError(f"Lattice can't be read: {e}") from e
+        blank = dict.fromkeys(("now", "at", "low", "high", "steps"))
+        rows = [{"role": role, "tag": tag, "unit": reader._units.get(tag), **blank} for role, tag in sorted(tags.items())]
+        note = None
+        try:
+            lately = _lately(source, sorted(set(tags.values())), now) if source is not None and tags else {}
+            for row in rows:
+                row |= lately.get(row["tag"], {})
+                row["steps"] = None if row["now"] is None else bool(row.pop("only", False)) and not row["unit"]
+        except Exception as e:  # any source error: what there is to watch is still known
+            note = f"the historian can't be read: {type(e).__name__}: {e}"[:300]
+        sites = {t.split("/", 1)[0] for t in tags.values() if "/" in t}
+        return {"entity": str(ent.get("id") or eid), "name": str(ent.get("name") or eid), "namespace": reader.cfg.namespace,
+                "tag_scheme": reader.cfg.tag_scheme, "role_attribute": reader.cfg.role_attribute,
+                "site": sites.pop() if len(sites) == 1 else None, "readings": rows, "note": note}  # fmt: skip
 
     def _where(self) -> dict[str, str]:
         """Where in Lattice an alarm looks when it doesn't say: where the assets file does."""

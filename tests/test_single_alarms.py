@@ -43,7 +43,7 @@ def test_an_alarm_is_added_changed_and_removed_without_touching_the_site(state):
     site, bedroom = s.get("lake"), s.registry.get("bedroom").to_dict()
     got = s.put_alarm("bedroom-hot", DAMP)
     assert (got["changed"], got["version"], got["status"], got["class"], got["entity"]) == (True, 1, "active", "alarm", "room")
-    assert got["alarm"] == DAMP and got["warnings"] == []
+    assert got["alarm"] == DAMP and got["warnings"] == [] and (got["name"], got["unit"], got["site"]) == ("Bedroom", None, "lake")
     got = s.put_alarm("bedroom-hot", DAMP | {"limit": {"high": 85}}, version=1)
     assert got["version"] == 2 and s.registry.get("alarm-bedroom-hot").setpoints == {"temperature": {"high": 85}}
     assert [a["id"] for a in _setups(state).alarms()] == ["bedroom-hot"]  # after a restart too

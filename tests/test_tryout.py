@@ -219,3 +219,88 @@ def test_the_route(state, tmp_path, monkeypatch):
     assert len(c.post("/ops/alarms/try?since=7D", json=DAMP).json()["times"]) == 3
     assert c.post("/ops/alarms/try?since=99D", json=DAMP).status_code == 422
     assert c.get("/ops/alarms").json() == []
+
+
+def test_a_burst_that_was_over_before_isnt_the_start(state):
+    """Two bursts just before the first run: only the one that is still going is sent, so its start is its own."""
+    since = END - pd.Timedelta("1D")
+    s = _week()
+    for a, b in ((-50, -45), (-5, 40)):
+        s[(s.index >= since + pd.Timedelta(minutes=a)) & (s.index < since + pd.Timedelta(minutes=b))] = 90
+    alarm = DAMP | {"limit": {"high": 80}}
+    [got] = _setups(state).try_alarm(alarm, _Source(s), since="1D", until=END)["times"]
+    assert got["start"].startswith("2026-12-19T23:55") and got["end"].startswith("2026-12-20T00:39")
+
+
+def test_what_a_thing_has_to_watch(state):
+    both = pd.DataFrame({TAG: _week(), f"{TAG}_occupancy": float("nan")})
+    both.iloc[-3000, 1] = 1.0  # last heard of two days ago
+
+    class Source:
+        name = "fake"
+
+        def read(self, tags: list[str], start: Any, end: Any) -> pd.DataFrame:
+            return both[(both.index >= start) & (both.index <= end)][tags]
+
+        def last(self, tags: list[str], before: Any, after: Any = None) -> pd.DataFrame:
+            older = pd.DataFrame({t: [0.5] for t in tags}, index=[END - pd.Timedelta("9D")])  # under another unit
+            return pd.concat([both[both.index < before][tags].dropna().tail(1), older])
+
+    s, d1 = _setups(state), "ha_device=lake/x"
+    s.fetch.things["d1"] = ("device", "lake/Bedroom Sensor", {}, {"ha_device": "lake/x"})
+    got = s.readings(d1, Source(), now=END)
+    assert got["name"] == "lake/Bedroom Sensor" and got["site"] == "lake"
+    occupancy, temperature = got["readings"]
+    assert (occupancy["role"], occupancy["now"], occupancy["steps"]) == ("occupancy", 1.0, True)
+    assert occupancy["low"] is None and got["note"] is None  # it said nothing in the last day
+    assert (temperature["role"], temperature["steps"]) == ("temperature", False)
+    assert 69 <= temperature["low"] <= temperature["now"] <= temperature["high"] <= 71
+    assert all(r["now"] is None and r["steps"] is None for r in s.readings(d1)["readings"])  # no historian
+    broken = s.readings(d1, object(), now=END)
+    assert len(broken["readings"]) == 2 and "historian can't be read" in broken["note"]
+    assert s.registry.all() == [] and s._readers == {}
+    with pytest.raises(KeyError, match="no single entity"):
+        s.readings("ha_device=lake/y")
+    with pytest.raises(ConnectionError, match="Lattice"):
+        _setups(state, _down).readings(d1)
+
+
+def test_a_things_readings_are_found_as_its_sites_setup_finds_them(state, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from sigint.headless import build
+
+    monkeypatch.delenv("SIGINT_API_KEY", raising=False)
+    asked = []
+
+    def house(url: str) -> Any:
+        asked.append(url)
+        if "/neighbors" in url:
+            return {"entities": [], "relations": []}
+        return {"id": "lt-1", "name": "Pump", "attributes": {"measures": "flow", "device_class": "x"},
+                "members": [{"identifiers": [["tag", "field/P1.PV"], ["ha_entity", "lake/sensor.p1"]]}]}  # fmt: skip
+
+    h = build(state)
+    h.ops.setups.fetch = house
+    c = TestClient(h.app)
+    assert c.get("/ops/readings?entity=lt-1").json()["readings"][0]["tag"] == "lake/sensor.p1"
+    h.ops.setups.put("lake", {"tag_scheme": "tag", "assets": []})  # in the namespace that is meant when none is named
+    assert c.get("/ops/readings?entity=lt-1").json()["readings"][0]["tag"] == "field/P1.PV"
+    h.ops.setups.put("field", {"namespace": "wells", "tag_scheme": "tag", "role_attribute": "measures", "assets": []})
+    got = c.get("/ops/readings?entity=lt-1&namespace=wells").json()
+    assert [(r["role"], r["tag"]) for r in got["readings"]] == [("flow", "field/P1.PV")] and "/ns/wells/" in asked[-1]
+    assert (got["tag_scheme"], got["role_attribute"], got["site"]) == ("tag", "measures", "field")
+    assert c.get("/ops/readings?entity=lt-1&namespace=wells&tag_scheme=ha_entity").json()["site"] == "lake"
+    assert c.get("/ops/readings?entity=").status_code == 422
+
+
+def test_an_infinite_reading_is_not_past_the_limit(state):
+    """The detector doesn't flag it, so the runs around it can't be taken as one."""
+    s = pd.Series(90.0, index=pd.date_range(END - pd.Timedelta("8D"), END, freq="1min"))
+    s[s.index < END - pd.Timedelta("20h")] = 70
+    s.iloc[-600] = np.inf
+    alarm = DAMP | {"limit": {"high": 80}}
+    quick = _setups(state).try_alarm(alarm, _Source(s), since="1D", until=END)["times"]
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("sigint.tryout._steady", lambda v, limit, start, runs, step: np.zeros(len(runs), bool))
+        assert quick == _setups(state).try_alarm(alarm, _Source(s), since="1D", until=END)["times"]

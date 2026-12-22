@@ -88,6 +88,8 @@ STABILITY: dict[str, tuple[str, str]] = {
     "incidents": (BETA, "explain, threshold sweeps and runner health; new"),
     "panels": (BETA, "terminal panels for the console and the diagnostics UI; layout may change"),
     "terminal": (EXPERIMENTAL, "new: the console in a browser; the same file in every Ops OS piece, owned by Relay"),
+    "switcher": (EXPERIMENTAL, "new: the console's key to another Ops OS piece; the same file in every piece, owned by Relay"),
+    "links": (EXPERIMENTAL, "new: where the Ops OS pieces' consoles are; the same file in every piece, owned by Relay"),
     "tui": (EXPERIMENTAL, "the keyboard console, Sigint's interactive interface; keys and layout may change"),
     "tui_explore": (EXPERIMENTAL, "new: chart, profile, discover and tune screen for the console"),
     "tui_onboard": (EXPERIMENTAL, "new: onboarding and an in-console scheduler for the keyboard console"),

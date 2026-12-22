@@ -66,7 +66,12 @@ and every `refresh`, and `/health/scheduler` shows the last result.
 
 When a limit or forecast is removed, or its role loses its tag, while its alert is open, the next run closes the alert.
 The `sigint.<site>.alert.closed` message says `reason: monitor_removed` instead of `cleared`: nothing watches for the
-problem any more, which doesn't mean it went away. A paused asset keeps its alerts open.
+problem any more, which doesn't mean it went away. The same happens to the alerts of an asset that leaves Lattice or the
+config, which is paused. If it comes back with the problem still there, the alert opens again. An asset that a person
+paused keeps its alerts open.
+
+An asset with a tag missing for one of its limits goes to review, and Sigint keeps watching the limits that still have
+theirs. It is active again at the first sync that finds the tag.
 
 ## A site's setup over the API
 

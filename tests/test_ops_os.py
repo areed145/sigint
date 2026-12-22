@@ -763,6 +763,7 @@ class Historian:
     """A source whose one tag has a reading every 10 minutes, except in ``gaps``."""
 
     name = "fake"
+    value = 68.0
 
     def __init__(self, *gaps: tuple[str, str]) -> None:
         self.gaps, self.down = [(pd.Timestamp(a, tz="UTC"), pd.Timestamp(b, tz="UTC")) for a, b in gaps], False
@@ -772,7 +773,7 @@ class Historian:
             raise ConnectionError("down")
         idx = pd.date_range(start.ceil("10min"), end, freq="10min")
         idx = idx[[not any(a <= t < b for a, b in self.gaps) for t in idx]]
-        return pd.DataFrame({t: np.full(len(idx), 68.0) for t in tags}, index=idx)
+        return pd.DataFrame({t: np.full(len(idx), self.value) for t in tags}, index=idx)
 
 
 def _silence(tmp_path, source: Historian, fake: GraphLattice | None = None) -> tuple[Any, list[tuple[str, str]], Any]:
@@ -1053,6 +1054,101 @@ def test_an_alert_closes_when_its_asset_is_deleted_but_not_when_it_is_paused(tmp
     la.registry.delete("lake-bedroom", monitor_store=la.store)
     assert ("close", "limits:temperature") in run(3)
     assert not [e for e in r.events.all() if e.open]
+
+
+def test_an_alert_closes_when_its_asset_leaves_the_config(tmp_path):
+    la, run, _, r = _cold_room(tmp_path)
+    run(1)
+    spec = la.cfg.assets.pop()
+    la.sync()
+    assert ("close", "limits:temperature") in run(2)
+    assert la.registry.get("lake-bedroom").status == "paused" and not [e for e in r.events.all() if e.open]
+    la.cfg.assets.append(spec)
+    assert la.sync()[0]["result"] == "resumed"
+    assert ("open", "limits:temperature") in run(5)  # still cold
+    assert run(6) == []
+
+
+def test_an_alert_closes_when_a_paused_asset_leaves_the_config(tmp_path):
+    la, run, *_ = _cold_room(tmp_path)
+    run(1)
+    la.registry.set_status("lake-bedroom", "paused")
+    assert run(2) == []  # a person paused it, and may resume it
+    la.cfg.assets.pop()
+    la.sync()
+    assert ("close", "limits:temperature") in run(3)
+
+
+def test_a_partly_watched_asset_that_left_is_watched_again_when_it_is_back(tmp_path):
+    la, run, *_ = _cold_room(tmp_path, {"temperature": {"low": 70}, "humidity": {"high": 90}})  # no humidity sensor
+    assert ("open", "limits:temperature") in run(1)
+    spec = la.cfg.assets.pop()
+    la.sync()
+    assert ("close", "limits:temperature") in run(2)
+    la.cfg.assets.append(spec)
+    row = la.sync()[0]
+    assert row["result"] == "resumed" and "humidity" in row["note"]
+    assert la.registry.get("lake-bedroom").status == "review"
+    assert ("open", "limits:temperature") in run(5)
+
+
+def test_an_alert_closes_when_its_sites_setup_is_taken_away(tmp_path, monkeypatch):
+    from sigint.setups import Setups
+
+    monkeypatch.setenv("LATTICE_URL", "http://lattice")
+    la, run, *_ = _cold_room(tmp_path)
+    la.registry.delete("lake-bedroom", monitor_store=la.store)
+    s = Setups(f"sqlite:///{tmp_path}/s.db", la.registry, la.store, fetch=_house())
+    s.put("lake", {"assets": [ROOM | {"limits": {"temperature": {"low": 70}}}]})
+    assert run(1) == [("open", "limits:temperature")]
+    s.remove("lake")
+    assert run(2) == [("close", "limits:temperature")]
+
+
+def test_an_onboarded_asset_in_review_waits_for_a_person():
+    from sigint.assets import Asset, MonitorEntry, runnable
+
+    m = MonitorEntry("m", "x:m", "template", "range", "univariate", None, status="fitted")
+    a = Asset(id="x", tags={"t": "x"}, status="review", reasons=["template guessed from tag names"], monitors=[m])
+    assert not runnable(a)
+    a.source = {"lattice": "home"}
+    assert runnable(a)
+
+
+def test_a_drop_during_a_run_is_kept(tmp_path):
+    class Dropping(Historian):
+        def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+            if la.cfg.assets and end.hour == 2:
+                la.cfg.assets.pop()
+                la.sync()
+            return super().read(tags, start, end)
+
+    la, run, *_ = _cold_room(tmp_path, source=Dropping())
+    run(1)
+    run(2)
+    assert la.registry.get("lake-bedroom").status == "paused"
+    assert ("close", "limits:temperature") in run(3)
+
+
+def test_the_other_roles_are_watched_when_one_loses_its_tag(tmp_path):
+    fake = _house()
+    limits = {"temperature": {"low": 70}, "occupancy": {"high": 100}}
+    source = Historian()
+    la, run, _, r = _cold_room(tmp_path, limits, source)
+    la.fetch = fake
+    run(1)
+    _remove(fake, "o1")
+    row = la.sync()[0]
+    assert row["status"] == "review" and "occupancy" in row["note"]  # a person still has to look
+    assert ("close", "limits:temperature") not in run(2)
+    source.value = 75.0
+    assert ("close", "limits:temperature") in run(3)  # read, and warm again
+    source.value = 60.0
+    assert ("open", "limits:temperature") in run(5)
+    la.registry.set_status("lake-bedroom", "active")
+    la.registry.set_status("lake-bedroom", "review")  # sent back by a person: wait for them
+    source.value = 75.0
+    assert run(6) == []
 
 
 def test_only_the_asset_that_lost_the_monitor_is_closed_and_only_told_to_who_knew(tmp_path):

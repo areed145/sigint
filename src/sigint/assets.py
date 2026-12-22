@@ -136,6 +136,7 @@ class Asset:
     upstream: list[str] = field(default_factory=list)  # Lattice ids whose failure reaches this asset, nearest first
     seen: dict[str, str] = field(default_factory=dict)  # tag -> its newest reading's time (UTC)
     watched_since: float | None = None  # when it began reading the tags it has now
+    dropped: bool = False  # paused because it left Lattice or the config, not by a person
 
     @property
     def tag_map(self) -> dict[str, str]:
@@ -148,9 +149,19 @@ class Asset:
         return {a: t for a, t in self.tags.items() if a in roles}
 
     def watching(self) -> set[str]:
-        """The names its events can carry: its monitors', and ``silent:<role>`` for each limit with a ``silent_after``."""
+        """The names its events can carry: its monitors', and ``silent:<role>`` for each limit with a ``silent_after``.
+        None once it was dropped. One that a person paused keeps them, since its problem may still be there."""
+        if self.dropped:
+            return set()
         silent = {f"silent:{r}" for r, lim in self.setpoints.items() if isinstance(lim, dict) and lim.get("silent_after")}
         return {m.name for m in self.monitors} | silent
+
+    @property
+    def partly_watched(self) -> bool:
+        """In review because Lattice has no tag for some of its limits: the rest can still be judged. An active asset
+        that a person sent to review has no reasons, and waits for them."""
+        return bool(self.status == "review" and self.reasons and self.source.get("lattice")
+                    and any(m.status == "fitted" for m in self.monitors))
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -203,13 +214,14 @@ class AssetRegistry:
     def all(self) -> list[Asset]:
         return [a for i in self.ids() if (a := self.get(i)) is not None]
 
-    def set_status(self, asset_id: str, status: str) -> Asset:
+    def set_status(self, asset_id: str, status: str, dropped: bool = False) -> Asset:
+        """Set an asset's status. ``dropped`` says that it is paused because it left Lattice or the config."""
         if status not in _STATUSES:
             raise ValueError(f"status must be one of {_STATUSES}")
         a = self.get(asset_id)
         if a is None:
             raise KeyError(asset_id)
-        a.status = status
+        a.status, a.dropped = status, dropped
         if status == "active":
             a.reasons = []
         self.put(a)
@@ -574,7 +586,7 @@ def upstream_first(assets: list[Asset]) -> list[list[Asset]]:
 
 
 def runnable(asset: Asset, include_review: bool = False) -> bool:
-    return asset.status == "active" or (asset.status == "review" and include_review)
+    return asset.status == "active" or asset.partly_watched or (asset.status == "review" and include_review)
 
 
 def _row(a: Asset, ran: int = 0, events: int = 0, alerts: int = 0, errors: int = 0, note: str = "") -> dict:

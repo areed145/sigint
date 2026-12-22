@@ -354,7 +354,7 @@ class Runner:
         row["cursor"] = a.cursor
         latest = self.registry.get(a.id)  # keep a status change made while this asset was running
         if latest is not None:
-            a.status = latest.status
+            a.status, a.dropped = latest.status, latest.dropped
             self.registry.put(a)
         return row
 
@@ -419,9 +419,10 @@ class Runner:
         return rep
 
     def _close_unwatched(self, ids: list[str] | None = None) -> None:
-        """Close the open events of monitors that are gone: removed from their asset, or with it. A paused asset keeps
-        its events, since it keeps its monitors. Done here, not where a monitor is removed, because the runner has the
-        sinks, and whatever removed it (a sync, the API, the console, another process) may not."""
+        """Close the open events of monitors that are gone: removed from their asset, or with it, or on an asset that
+        left Lattice or the config. One that a person paused keeps its events. Done here, not where a monitor is
+        removed, because the runner has the sinks, and whatever removed it (a sync, the API, the console, another
+        process) may not."""
         if self.events is None:
             return
         try:

@@ -444,10 +444,11 @@ class Ops:
             except Exception as e:
                 msg = e.args[0] if e.args else type(e).__name__
                 return Group(event_header(rec), Text(f"\n  can't chart it: {msg}", "sig.warn"))
-            with self._lock:
-                self._explained[rec.id] = ex
-                while len(self._explained) > 64:
-                    self._explained.popitem(last=False)
+            if not ex.no_readings:  # one with none is looked at again, for when they return
+                with self._lock:
+                    self._explained[rec.id] = ex
+                    while len(self._explained) > 64:
+                        self._explained.popitem(last=False)
         return explain_view(ex, width=w, height=int(height))
 
     def _view_sinks(self, w: int) -> Any:

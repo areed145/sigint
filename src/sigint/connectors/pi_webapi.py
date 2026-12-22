@@ -36,6 +36,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..utils import no_readings
+
 
 class PIWebAPIError(RuntimeError):
     pass
@@ -236,7 +238,7 @@ class PIWebAPIClient:
                 break
             cur = s.index[-1] + pd.Timedelta(microseconds=1)
         if not chunks:
-            return pd.Series(dtype=float, name=path)
+            return no_readings([path])[path]
         out = pd.concat(chunks)
         return out[~out.index.duplicated(keep="last")]
 
@@ -289,7 +291,7 @@ class PIWebAPIClient:
                     series.append(self.items_to_series(items, name=p))
         if errors and not series:
             raise PIWebAPIError("every tag failed: " + "; ".join(f"{k}: {v[0]}" for k, v in list(errors.items())[:5]))
-        out = pd.concat(series, axis=1).sort_index() if series else pd.DataFrame()
+        out = pd.concat(series, axis=1).sort_index() if series else no_readings()
         if errors:
             out.attrs["errors"] = errors
         return out
@@ -301,7 +303,7 @@ class PIWebAPIClient:
             ("startTime", _fmt(start)), ("endTime", _fmt(end)), ("interval", interval)])
         cols = [self.items_to_series(item.get("Items", []), name=p)
                 for p, item in _match_items(paths, wids, res.get("Items", []))]
-        return pd.concat(cols, axis=1) if cols else pd.DataFrame()
+        return pd.concat(cols, axis=1) if cols else no_readings()
 
     def poll(self, paths: list[str], every: float = 60.0, start: Any = None, late_window: Any = "1h",
              max_polls: int | None = None, clock: Any = None, sleep: Any = None) -> Iterator[pd.DataFrame]:

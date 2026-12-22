@@ -16,6 +16,8 @@ from typing import Any
 
 import pandas as pd
 
+from ..utils import no_readings
+
 
 def split_tag(tag: str) -> tuple[str | None, str]:
     """``lake/sensor.x`` -> ``("lake", "sensor.x")``; ``sensor.x`` -> ``(None, "sensor.x")``."""
@@ -54,7 +56,7 @@ def parse_csv(text: str, tags: list[str]) -> pd.DataFrame:
         if "_time" in df.columns and len(df):
             frames.append(df)
     if not frames:
-        return pd.DataFrame(columns=tags)
+        return no_readings(tags)
     df = pd.concat(frames)
     wanted = {split_tag(t): t for t in tags}
     df["tag"] = [wanted.get((s, r)) or wanted.get((None, r)) for s, r in zip(df.get("site", ""), df["ref"])]
@@ -97,7 +99,7 @@ class InfluxSource:
         """Each tag's newest reading before ``before``, however old, or since ``after``. A tag can have several series
         (its unit or its Lattice entity changed), so there can be more than one row for it."""
         if after is not None and after >= before:  # Flux refuses an empty range
-            return pd.DataFrame(columns=list(tags))
+            return no_readings(tags)
         return self._query(flux(self.bucket, list(tags), after, before, self.field, last=True), tags)
 
     def _query(self, query: str, tags: list[str]) -> pd.DataFrame:

@@ -276,3 +276,22 @@ def test_kusto_write_needs_ingest_uri(fake_kusto):
             src.write(pd.DataFrame({"x": [1]}), "T")
     finally:
         del sys.modules["azure.kusto.ingest"]
+
+
+def test_a_source_with_nothing_to_say_still_has_a_time_index(pi, tmp_path):
+    from sigint.connectors.influx import parse_csv
+    from sigint.connectors.kusto import _wide
+    from sigint.runner import FileSource, FrameSource, PISource, read_history
+
+    client, _ = pi
+    a, b = pd.Timestamp("2020-01-01", tz="UTC"), pd.Timestamp("2020-01-02", tz="UTC")
+    for got in (
+        parse_csv("", ["x"]),
+        _wide(pd.DataFrame()),
+        client.recorded_frame([]),
+        client.recorded(r"\\SRV\A", a, b),
+        PISource(client).read([r"\\SRV\A"], a, b),
+        FileSource(tmp_path).read(["x"], a, b),
+        read_history(FrameSource(pd.DataFrame()), ["x"], "1D", b),
+    ):
+        assert got[(got.index >= a) & (got.index <= b)].empty and str(got.index.tz) == "UTC"

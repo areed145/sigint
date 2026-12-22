@@ -252,7 +252,7 @@ def explain_view(ex, width: int = 110, chart: bool = True, height: int = 6) -> G
     if dev is not None and not dev.empty:
         dev = dev.assign(_peak=dev["z_peak"].abs()).sort_values("_peak", ascending=False)
         top = list(dev["tag"].head(4))
-    if chart:
+    if chart and not (ex.data.empty and ex.no_readings):  # a note has said why there is nothing to draw
         parts.append(Text(""))
         parts.append(event_chart(rec, ex.data, ex.score, ex.threshold, tags=top or None, width=width, height=height))
     bw = max(10, min(30, width - 84))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -42,6 +43,12 @@ def as_frame(x: Any) -> pd.DataFrame:
             arr = arr[:, None]
         return pd.DataFrame(arr)
     return x.apply(pd.to_numeric, errors="coerce").astype(float)
+
+
+def no_readings(tags: Iterable[str] = ()) -> pd.DataFrame:
+    """The frame a source returns when it has nothing: no rows, on a UTC time index, so it can be cut to a range.
+    In nanoseconds, because one in whole seconds, pandas' default for no times, can't be searched for a finer time."""
+    return pd.DataFrame(columns=list(tags), index=pd.DatetimeIndex([], tz="UTC").as_unit("ns"), dtype=float)
 
 
 def robust_location_scale(x: np.ndarray, min_scale: float = 1e-12) -> tuple[float, float]:

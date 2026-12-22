@@ -273,7 +273,8 @@ Sigint then opens a `silent:temperature` event and closes it when readings retur
 from when Sigint began to watch the sensor if it never sent one, and it covers a `place` that has no sensor to read.
 Home Assistant sends a reading only when the value changes, so pick a time longer than the value can hold still. When
 the historian can't be read at all, nothing is called silent. Give it a record that matches `silent:*`, like any other
-alarm, or nobody hears of it.
+alarm, or nobody hears of it. When there are no readings around such an alert to chart, the console and
+`GET /ops/events/<id>/explain` say so, with when the last one was.
 
 ## Doors, locks and other on/off tags
 

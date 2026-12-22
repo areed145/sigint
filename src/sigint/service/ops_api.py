@@ -139,9 +139,9 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
     def setups():
         return [s.to_dict() for s in ops.setups.all()]
 
-    @r.get("/setups/{site}", summary="What one site adds")
+    @r.get("/setups/{site}", summary="What one site adds, and what became of its assets when Lattice was last read")
     def setup(site: str):
-        return guard(ops.setups.get, site).to_dict()
+        return guard(ops.setups.get, site).to_dict() | ops.setups.read(site)
 
     @r.put("/setups/{site}", summary="Set a site up: replace its assets and alarm records, and read the assets from "
                                      "Lattice (dry_run only checks)")

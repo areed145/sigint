@@ -171,6 +171,17 @@ def forecasts_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def ref_of(spec: dict[str, Any]) -> str:
+    """What an entry names in Lattice, in one string: it is kept on the assets that come of it."""
+    sel = spec.get("select") or {}
+    return str(spec.get("entity") or spec.get("place") or ", ".join(f"{k}: {v}" for k, v in sel.items()))
+
+
+def names(specs: list[dict[str, Any]], a: Asset) -> bool:
+    """Whether one of these entries is what an asset came from, or asks for its id."""
+    return any(ref_of(s) == a.source.get("ref") or (not s.get("select") and s.get("id") == a.id) for s in specs)
+
+
 def http_fetch(token: str | None = None, timeout: float = 15.0) -> Fetch:
     """GET a Lattice URL as JSON."""
 
@@ -213,12 +224,20 @@ class LatticeAssets:
     """Reads the configured assets from Lattice and keeps Sigint's registry in step with them."""
 
     def __init__(
-        self, cfg: LatticeAssetConfig, registry: AssetRegistry, monitor_store: StateStore, fetch: Fetch | None = None,
+        self,
+        cfg: LatticeAssetConfig,
+        registry: AssetRegistry,
+        monitor_store: StateStore,
+        fetch: Fetch | None = None,
         setup: str | None = None,
+        holder: Callable[[Asset], str | None] | None = None,
     ) -> None:
         self.cfg, self.registry, self.store = cfg, registry, monitor_store
         self.fetch = fetch or http_fetch(cfg.token)
         self.setup = setup  # the site whose setup these came with, or None for the assets file's
+        self.holder = holder or self._holder  # who else an asset belongs to, in words, or None when it is free
+        self.wait = 20.0  # seconds to wait for an asset that is being run before leaving its change to the next sync
+        self.again = False  # a change was left to the next sync, which is then due at once
         self.last_sync: float | None = None
         self.last: list[dict[str, Any]] = []
 
@@ -231,7 +250,9 @@ class LatticeAssets:
     # -- Lattice reads --------------------------------------------------------------------------------------
     def _api(self, path: str, **q: Any) -> Any:
         qs = urllib.parse.urlencode({k: v for k, v in q.items() if v is not None})
-        return self.fetch(f"{self.cfg.url}/api/ns/{self.cfg.namespace}{path}" + (f"?{qs}" if qs else ""))
+        return self.fetch(
+            f"{self.cfg.url}/api/ns/{urllib.parse.quote(self.cfg.namespace, safe='')}{path}" + (f"?{qs}" if qs else "")
+        )
 
     def resolve(self, ref: str) -> str | None:
         if ref.startswith("lt-"):
@@ -353,14 +374,17 @@ class LatticeAssets:
         """Bring the registry in step with Lattice. Returns one row per configured asset: what happened."""
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
+        failed: list[dict[str, Any]] = []  # entries that couldn't be read: what came of them is left as it is
+        self.again = False
         listed: set[str] = set()  # entities named on their own: a select leaves them to their own entry
         for spec in sorted(self.cfg.assets, key=lambda s: bool(s.get("select"))):
             sel = spec.get("select")
-            ref = str(spec.get("entity") or spec.get("place") or ", ".join(f"{k}: {v}" for k, v in (sel or {}).items()))
+            ref = ref_of(spec)
             try:
                 found = [e for e in self.select(sel) if e not in listed] if sel else [self.resolve(ref)]
             except Exception as e:
                 rows.append({"entity": ref, "result": "error", "note": f"{type(e).__name__}: {e}"[:300]})
+                failed.append(spec)
                 continue
             if not found or found[0] is None:
                 note = "Lattice has nothing that fits" if sel else "Lattice has no single entity for it"
@@ -374,14 +398,11 @@ class LatticeAssets:
                     listed.add(row["entity"])
                 except Exception as e:  # one asset that can't be read must not stop the rest
                     rows.append({"entity": str(eid) if sel else ref, "result": "error", "note": f"{type(e).__name__}: {e}"[:300]})
+                    failed.append(spec)
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
-            if self._mine(a) and a.id not in seen and a.status != "paused":
-                errored = any(r.get("result") == "error" for r in rows)
-                if not errored:
-                    self.registry.set_status(a.id, "paused")
-                    rows.append(
-                        {"asset": a.id, "entity": a.entity, "result": "paused", "note": "no longer in Lattice or the config"}
-                    )
+            if self._mine(a) and a.id not in seen and a.status != "paused" and not names(failed, a):
+                self.registry.set_status(a.id, "paused")
+                rows.append({"asset": a.id, "entity": a.entity, "result": "paused", "note": "no longer in Lattice or the config"})
         self.last_sync, self.last = time.time(), rows
         return rows
 
@@ -391,8 +412,12 @@ class LatticeAssets:
             return bool(a.source.get("setup") == self.setup)
         return bool(a.source.get("lattice") == self.cfg.namespace)
 
+    def _holder(self, a: Asset) -> str | None:
+        other = a.source.get("setup")
+        return f"{other}'s setup" if other != self.setup and other is not None and a.status != "paused" else None
+
     def due(self) -> bool:
-        return self.last_sync is None or time.time() - self.last_sync >= self.cfg.refresh
+        return self.again or self.last_sync is None or time.time() - self.last_sync >= self.cfg.refresh
 
     def _read(self, spec: dict[str, Any], ref: str, eid: str, taken: set[str]) -> dict[str, Any]:
         """Read one asset from Lattice and apply it."""
@@ -438,8 +463,7 @@ class LatticeAssets:
         if unread:
             reasons.append(f"no tag for forecast(s) {', '.join(unread)} in Lattice")
         old = self.registry.get(asset_id)
-        if old is not None and old.status != "paused" and old.source.get("setup") != self.setup:
-            had = f"{old.source['setup']}'s setup" if old.source.get("setup") else "this Sigint's own assets"
+        if old is not None and (had := self.holder(old)):
             raise ValueError(f"asset id {asset_id!r} is already in {had}")
         upstream = self.upstream_of(eid, old.upstream if old is not None else [])
         same = old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name
@@ -455,6 +479,29 @@ class LatticeAssets:
             note = {"note": "; ".join(old.reasons)} if old.reasons else {}  # still waiting for a person: keep saying so
             return {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags), **note}
         a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream)
+        # a run in progress holds the asset and writes it back when it ends, so a change made meanwhile would be lost
+        end = time.monotonic() + self.wait
+        while True:
+            with self.store.lease(f"asset/{asset_id}") as ok:
+                if ok:
+                    return self._register(a, limits, forecasts, reasons, missing, unread)
+            if time.monotonic() >= end:
+                self.again = True
+                raise TimeoutError(f"{asset_id} is being run; the change is made at the next sync")
+            time.sleep(0.2)
+
+    def _register(
+        self,
+        a: Asset,
+        limits: dict[str, dict[str, Any]],
+        forecasts: dict[str, dict[str, Any]],
+        reasons: list[str],
+        missing: list[str],
+        unread: list[str],
+    ) -> dict[str, Any]:
+        """Put a new or changed asset in the registry and fit its monitors, while nothing runs it."""
+        asset_id, eid, tags = a.id, str(a.entity), a.tags
+        old = self.registry.get(asset_id)
         a.watched_since = time.time()
         if old is not None:
             if old.tags == tags:

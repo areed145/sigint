@@ -17,18 +17,25 @@ sites can each say what ``limits:temperature`` means. Where Lattice is, and the 
 from __future__ import annotations
 
 import json
+import logging
+import math
 import os
 import re
 import threading
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from typing import Any
 
+import pandas as pd
+
 from .alarm_records import AlarmBook, AlarmRecord
-from .assets import AssetRegistry
-from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets
+from .assets import Asset, AssetRegistry
+from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names
 from .state import StateStore, make_store
 
+log = logging.getLogger("sigint.setups")
 _SITE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _RECORD_KEYS = {f.name for f in fields(AlarmRecord)} - {"klass", "setup"} | {"class"}
 
@@ -47,23 +54,60 @@ class Setup:
 
 
 def records_of(site: str, setup: dict[str, Any]) -> list[AlarmRecord]:
-    """A setup's alarm records, or ``ValueError`` naming the one that can't work."""
+    """A setup's alarm records, or ``ValueError`` naming the one that can't work: it would otherwise fail only when its
+    alarm goes off."""
     out: list[AlarmRecord] = []
     for i, r in enumerate(setup.get("records") or []):
-        if not isinstance(r, dict) or not r.get("id"):
+        if not isinstance(r, dict) or not r.get("id") or not isinstance(r["id"], str):
             raise ValueError(f"records[{i}] needs an id")
         if unknown := sorted(set(r) - _RECORD_KEYS):
             raise ValueError(f"alarm record {r['id']!r} has no {', '.join(unknown)}")
-        if not r.get("match"):
-            raise ValueError(f"alarm record {r['id']!r} matches nothing: say what it is for in match")
+        what, match = f"alarm record {r['id']!r}", r.get("match")
+        if not isinstance(match, dict) or not match or not all(isinstance(v, str) and v for v in match.values()):
+            raise ValueError(f"{what} needs a match, such as {{monitor: 'limits:temperature'}}")
+        for k in ("summary", "cause", "consequence", "response"):
+            if not isinstance(r.get(k) or "", str):
+                raise ValueError(f"{what}: {k} must be text, not {r[k]!r}")
         rec = AlarmRecord.from_dict(r)
-        _ = rec.priority  # reads respond_within
+        within = rec.respond_within_s
+        if within is not None and not (math.isfinite(within) and within > 0):
+            raise ValueError(f"{what}: respond_within must be a duration such as 2h, not {r['respond_within']!r}")
+        try:
+            rec.describe(dict.fromkeys(("asset", "monitor", "entity", "kind", "name"), "x"))
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
+            raise ValueError(f"{what}: summary can't be filled in: {e}") from e
         rec.setup = site
         out.append(rec)
     ids = [r.id for r in out]
     if len(ids) != len(set(ids)):
         raise ValueError("alarm record ids must be unique")
     return out
+
+
+def _check_assets(assets: list[dict[str, Any]]) -> None:
+    """What Sigint finds out only once it fits the monitors, which is too late: the old ones are gone by then."""
+    ids = [a["id"] for a in assets if a.get("id") and not a.get("select")]
+    if bad := [i for i in ids if not isinstance(i, str)]:
+        raise ValueError(f"an asset's id must be text, not {bad[0]!r}")
+    if len(ids) != len(set(ids)):
+        raise ValueError("asset ids must be unique")
+    for a in assets:
+        for what in ("limits", "forecast"):
+            for role, given in (a.get(what) or {}).items():
+                where, lim = f"{what}.{role}", given or {}
+                if what == "limits" and (unknown := sorted(set(lim) - {"low", "high", "on_delay", "silent_after"})):
+                    raise ValueError(f"{where} has no {', '.join(unknown)}: it takes low, high, on_delay and silent_after")
+                for k in ("low", "high"):
+                    v = lim.get(k)
+                    if v is not None and (isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v)):
+                        raise ValueError(f"{where}.{k} must be a number, not {v!r}")
+                if lim.get("on_delay"):
+                    try:
+                        ok = pd.Timedelta(str(lim["on_delay"])) >= pd.Timedelta(0)
+                    except ValueError:
+                        ok = False
+                    if not ok:
+                        raise ValueError(f"{where}.on_delay must be a duration such as 10min, not {lim['on_delay']!r}")
 
 
 def _stored(store: StateStore) -> list[Setup]:
@@ -82,8 +126,13 @@ def _extend(book: AlarmBook, setups: list[Setup], registry: AssetRegistry) -> Al
         a = registry.get(asset_id)
         return a.source.get("setup") if a is not None else None
 
-    book.owner = owner
-    book.records = [r for r in book.records if r.setup is None] + [r for s in setups for r in records_of(s.site, s.setup)]
+    records = [r for r in book.records if r.setup is None]
+    for s in setups:
+        try:
+            records += records_of(s.site, s.setup)
+        except (TypeError, ValueError) as e:  # kept by another version: the other sites' alarms still have to go out
+            log.error("%s's alarm records are left out: %s", s.site, e)
+    book.owner, book.records = owner, records
     return book
 
 
@@ -93,7 +142,8 @@ class Setups:
     def __init__(self, state_url: str | None, registry: AssetRegistry, monitor_store: StateStore, fetch: Fetch | None = None):
         self.registry, self.monitors, self.fetch = registry, monitor_store, fetch
         self.store = make_store(state_url, namespace="setups")
-        self.books: list[AlarmBook] = []  # the books in use in this process, brought up to date with each change
+        # the books in use in this process, brought up to date with each change
+        self.books: Callable[[], list[AlarmBook]] = lambda: []
         self.lattice: LatticeAssetConfig | None = None  # the assets file's, for where Lattice is
         self._readers: dict[str, tuple[dict[str, Any], LatticeAssets]] = {}
         self._lock = threading.RLock()
@@ -119,21 +169,59 @@ class Setups:
                 cfg = LatticeAssetConfig.parse(setup, f"{site}'s setup", url or "", token, namespace=setup.get("namespace"))
             except (AttributeError, TypeError) as e:  # something in it is not the shape it should be
                 raise ValueError(f"{site}'s setup has the wrong shape: {e}") from e
-            kept = (setup, LatticeAssets(cfg, self.registry, self.monitors, fetch=self.fetch, setup=site))
+            _check_assets(cfg.assets)
+            reader = LatticeAssets(cfg, self.registry, self.monitors, fetch=self.fetch, setup=site,
+                                   holder=lambda a: self._holder(a, site))  # fmt: skip
+            kept = (setup, reader)
         return kept[1]
+
+    def _holder(self, a: Asset, site: str) -> str | None:
+        """Who else has an asset, or None when ``site`` may take it: it is new, its own, or whoever it came from no
+        longer names it. One that didn't come from Lattice is a person's, paused or not."""
+        other = a.source.get("setup")
+        if other == site:
+            return None
+        if other is not None:
+            named = any(names(s.setup.get("assets") or [], a) for s in self.all() if s.site == other)
+            return f"{other}'s setup" if named else None
+        if a.source.get("lattice") and not (self.lattice and names(self.lattice.assets, a)):
+            return None  # from an assets file that no longer names it
+        return "this Sigint's own assets"
+
+    def _taken(self, site: str, setup: dict[str, Any], records: list[AlarmRecord], others: list[Setup]) -> None:
+        """Refuse an id that someone else has: ``LookupError`` says who."""
+        for a in setup.get("assets") or []:
+            old = self.registry.get(a["id"]) if a.get("id") and not a.get("select") else None
+            if old is not None and (had := self._holder(old, site)):
+                raise LookupError(f"asset {old.id!r} is already in {had}")
+        try:
+            books = self.books() or [AlarmBook.load()]
+        except OSError as e:
+            raise LookupError(f"this Sigint can't read its alarm records file: {e}") from e
+        taken = {r.id: "the alarm records file" for b in books for r in b.records if not r.setup}
+        taken |= {r["id"]: f"{s.site}'s setup" for s in others if s.site != site for r in s.setup.get("records") or []}
+        for r in records:
+            if r.id in taken:
+                raise LookupError(f"alarm record {r.id!r} is already in {taken[r.id]}")
+
+    @contextmanager
+    def _turn(self, wait: float) -> Iterator[bool]:
+        """One change at a time. The scheduler doesn't wait for one: monitoring goes first."""
+        got = self._lock.acquire(timeout=wait)
+        try:
+            yield got
+        finally:
+            if got:
+                self._lock.release()
 
     def put(self, site: str, setup: dict[str, Any], dry_run: bool = False) -> dict[str, Any]:
         """Use this setup for a site, in place of the one it had, and read its assets. ``dry_run`` only checks it."""
-        if not _SITE.match(site):
+        if not _SITE.fullmatch(site):
             raise ValueError(f"site {site!r} must be lowercase letters, digits, '-' or '_'")
         with self._lock:
             reader, records = self._reader(site, setup), records_of(site, setup)
-            taken = {r.id: "the alarm records file" for b in self.books or [AlarmBook.load()] for r in b.records if not r.setup}
             others = self.all()
-            taken |= {r["id"]: f"{s.site}'s setup" for s in others if s.site != site for r in s.setup.get("records") or []}
-            for r in records:
-                if r.id in taken:
-                    raise LookupError(f"alarm record {r.id!r} is already in {taken[r.id]}")
+            self._taken(site, setup, records, others)
             old = next((s for s in others if s.site == site), None)
             changed = old is None or old.setup != setup
             out: dict[str, Any] = {"site": site, "changed": changed, "records": [r.id for r in records], "assets": [],
@@ -166,14 +254,14 @@ class Setups:
 
     def refresh(self) -> None:
         """Bring the books in use up to date with what is stored."""
-        for book in self.books:
+        for book in self.books():
             _extend(book, self.all(), self.registry)
 
     def sync(self, due_only: bool = False) -> dict[str, list[dict[str, Any]]]:
         """Read each site's assets from Lattice again, or only those that are due. One site can't stop another."""
         out: dict[str, list[dict[str, Any]]] = {}
-        with self._lock:
-            for s in self.all():
+        with self._turn(1.0 if due_only else -1) as mine:
+            for s in self.all() if mine else []:
                 try:
                     reader = self._reader(s.site, s.setup)
                     self._readers[s.site] = (s.setup, reader)
@@ -183,5 +271,16 @@ class Setups:
                     out[s.site] = [{"entity": "", "result": "error", "note": f"{type(e).__name__}: {e}"[:300]}]
         return out
 
-    def status(self) -> dict[str, dict[str, Any]]:
-        return {site: {"last_sync": r.last_sync, "assets": r.last} for site, (_, r) in self._readers.items()}
+    def read(self, site: str) -> dict[str, Any]:
+        """What became of a site's assets when they were last read from Lattice, in this process."""
+        kept = self._readers.get(site)
+        return {"last_sync": kept[1].last_sync, "assets": kept[1].last} if kept else {"last_sync": None, "assets": []}
+
+    def status(self) -> dict[str, Any]:
+        """For the health check, which asks for no key: how many sites, and how many assets couldn't be read."""
+        readers = [r for _, r in list(self._readers.values())]
+        return (
+            {"sites": len(readers), "errors": sum(x["result"] == "error" for r in readers for x in list(r.last))}
+            if readers
+            else {}
+        )

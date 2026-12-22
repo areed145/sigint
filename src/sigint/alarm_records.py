@@ -179,11 +179,8 @@ class AlarmBook:
 
     def find(self, **fields: Any) -> AlarmRecord | None:
         """The first record that matches ``asset``, ``monitor``, ``entity``, ``kind`` and the like."""
-        found = [r for r in self.records if r.matches(fields)]
-        if not any(r.setup for r in found):
-            return found[0] if found else None
         mine = self.owner(str(fields.get("asset"))) if self.owner else None
-        return next((r for r in found if r.setup in (None, mine)), None)
+        return next((r for r in self.records if r.setup in (None, mine) and r.matches(fields)), None)
 
     def classify(self, **fields: Any) -> dict[str, Any]:
         """What an alert carries: its record's fields, or ``event`` class when no record covers it."""

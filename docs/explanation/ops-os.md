@@ -88,6 +88,10 @@ missing, such as a limit with no tag. `?dry_run=true` checks the setup and chang
 - **A site has one setup, and sending it replaces the last one whole.** An asset left out is paused, never deleted.
   Sending the same setup twice changes nothing, so a script can send it every time.
 - **The files keep working.** An asset id or a record id belongs to the files or to one site; a second claim is refused.
+  To move an asset from the file to a setup, take it out of the file and restart first. An asset you onboarded yourself is
+  never taken over.
+- **A change waits for a run in progress**, up to 20 seconds. If the asset is still being run, a warning says so, and the
+  change is made at the next sync.
 - **A setup's records judge only that site's own assets**, after the records file has had its say. The KPI targets stay
   in the records file.
 - **Where Lattice is stays with the node**: the assets file's `lattice`, else `LATTICE_URL` and `LATTICE_TOKEN`.

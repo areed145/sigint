@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any
 
+import pandas as pd
 import pytest
 from test_ops_os import FakeLattice, _house
 
 from sigint.alarm_records import AlarmBook
-from sigint.assets import AssetRegistry
+from sigint.assets import Asset, AssetRegistry
 from sigint.lattice_assets import LatticeAssetConfig, LatticeAssets
+from sigint.runner import Runner
 from sigint.setups import Setups, alarm_book
 from sigint.state import make_store
 
@@ -17,6 +21,19 @@ ROOM = {"place": "ha_area=lake/bedroom", "id": "bedroom", "limits": {"temperatur
 GUEST = {"place": "ha_area=lake/guest_bedroom", "id": "guest", "limits": {"temperature": {"low": 60}}}
 COLD = {"id": "room-cold", "match": {"monitor": "limits:temperature"}, "severity": "major", "respond_within": "2h",
         "response": "Check the heating"}  # fmt: skip
+
+
+class _Reading:
+    """A historian that lets something happen while it is being read."""
+
+    name = "fake"
+    during: Any = None
+    wait_for: Any = None
+
+    def read(self, tags: list[str], start: Any, end: Any) -> pd.DataFrame:
+        self.during()
+        idx = pd.date_range("2026-12-20", periods=60, freq="1min", tz="UTC")
+        return pd.DataFrame(dict.fromkeys(tags, 70.0), index=idx)
 
 
 @pytest.fixture
@@ -69,15 +86,20 @@ def test_the_files_assets_and_each_setups_are_apart(state):
     file.sync()
     s.sync()
     assert {a.id: a.status for a in s.registry.all()} == {"bedroom": "active", "guest": "active"}  # neither paused the other's
-    got = s.put("cabin", {"namespace": "home", "assets": [GUEST, ROOM]})
-    assert [r["result"] for r in got["assets"]] == ["error", "error"]
-    assert "already in lake's setup" in got["warnings"][0] and "Sigint's own" in got["warnings"][1]
+    s.lattice = file.cfg
+    for dry in (True, False):  # a check says so too
+        with pytest.raises(LookupError, match="already in lake's setup"):
+            s.put("cabin", {"assets": [GUEST]}, dry_run=dry)
+        with pytest.raises(LookupError, match="Sigint's own"):
+            s.put("cabin", {"assets": [ROOM]}, dry_run=dry)
+    s.lattice = None  # the file is gone after a restart: what it named is free to move to a setup
+    assert s.put("cabin", {"assets": [ROOM]})["assets"][0]["result"] == "updated"
 
 
 def test_a_setups_records_judge_only_its_own_assets(state):
     s = _setups(state)
     book = alarm_book(state)
-    s.books = [book]
+    s.books = lambda: [book]
     s.put("lake", {"assets": [ROOM], "records": [COLD]})
     s.put("cabin", {"assets": [GUEST], "records": [COLD | {"id": "guest-cold", "respond_within": "10min"}]})
     for b in (book, alarm_book(state)):  # the one in use, and one opened after
@@ -92,9 +114,10 @@ def test_the_files_records_come_first(state, tmp_path):
     f = tmp_path / "alarms.yaml"
     f.write_text("records: [{id: any-cold, match: {monitor: 'limits:temperature'}}]")
     s = _setups(state)
-    s.books = [AlarmBook.load(str(f))]
+    file = AlarmBook.load(str(f))
+    s.books = lambda: [file]
     s.put("lake", {"assets": [ROOM], "records": [COLD]})
-    assert s.books[0].classify(asset="bedroom", monitor="limits:temperature")["record"] == "any-cold"
+    assert file.classify(asset="bedroom", monitor="limits:temperature")["record"] == "any-cold"
     with pytest.raises(LookupError, match="alarm records file"):
         s.put("lake", {"records": [COLD | {"id": "any-cold"}]})
     with pytest.raises(LookupError, match="lake's setup"):
@@ -114,6 +137,17 @@ def test_the_files_records_come_first(state, tmp_path):
         {"records": [COLD | {"severity": "bad"}]},
         {"records": [COLD | {"respond_within": "soon"}]},
         {"records": [COLD, COLD]},
+        {"records": [COLD | {"id": {"a": 1}}]},
+        {"records": [COLD | {"match": "limits:temperature"}]},
+        {"records": [COLD | {"match": {"monitor": ["limits:temperature"]}}]},
+        {"records": [COLD | {"summary": "{asset"}]},
+        {"records": [COLD | {"summary": "{asset.x}"}]},
+        {"records": [COLD | {"summary": 5}]},
+        {"records": [COLD | {"respond_within": "nan"}]},
+        {"assets": [ROOM, GUEST | {"id": "bedroom"}]},
+        {"assets": [ROOM | {"limits": {"temperature": {"low": "60"}}}]},
+        {"assets": [ROOM | {"limits": {"temperature": {"lo": 60}}}]},
+        {"assets": [ROOM | {"limits": {"temperature": {"low": 60, "on_delay": "soon"}}}]},
     ],
 )
 def test_a_setup_that_cant_work_is_refused_whole(state, setup):
@@ -126,6 +160,8 @@ def test_a_setup_that_cant_work_is_refused_whole(state, setup):
 def test_a_site_id_and_a_lattice_are_needed(state, monkeypatch):
     with pytest.raises(ValueError):
         _setups(state).put("The Lake", {})
+    with pytest.raises(ValueError):
+        _setups(state).put("lake\n", {})
     monkeypatch.delenv("LATTICE_URL")
     with pytest.raises(LookupError, match="LATTICE_URL"):
         _setups(state).put("lake", {"assets": [ROOM]})
@@ -142,6 +178,75 @@ def test_lattice_down_at_one_site_does_not_stop_the_others(state):
     s._readers.clear()
     assert s.sync()["lake"][0]["result"] == "error"
     assert s.registry.get("bedroom").status == "active"
+
+
+def test_an_entry_that_cant_be_read_keeps_only_its_own_asset(state):
+    s = _setups(state)
+    s.put("lake", {"assets": [ROOM, GUEST]})
+    house = _house()
+
+    def half(url: str) -> Any:
+        if "guest" in url:
+            raise ConnectionError("down")
+        return house(url)
+
+    s.fetch = half
+    s.put("lake", {"assets": [GUEST]})
+    assert {a.id: a.status for a in s.registry.all()} == {"bedroom": "paused", "guest": "active"}
+
+
+def test_a_persons_own_asset_is_never_taken_paused_or_not(state):
+    s = _setups(state)
+    s.registry.put(Asset(id="bedroom", tags={"t": "x"}, status="paused"))
+    with pytest.raises(LookupError, match="Sigint's own"):
+        s.put("lake", {"assets": [ROOM]})
+    assert s.registry.get("bedroom").tags == {"t": "x"}
+
+
+def test_a_change_waits_for_the_run_that_has_the_asset(state):
+    """The runner writes the asset it began with back when it ends, so a change made meanwhile would be undone."""
+    s = _setups(state)
+    s.put("lake", {"assets": [ROOM]})
+    colder = ROOM | {"limits": {"temperature": {"low": 65}}}
+    source, sent = _Reading(), []
+
+    def change() -> None:
+        t = threading.Thread(target=lambda: sent.append(s.put("lake", {"assets": [colder]})))
+        t.start()
+        source.wait_for = t
+        time.sleep(0.5)  # long enough to have changed it, if nothing held it back
+
+    source.during = change
+    Runner(s.registry, s.monitors, source).run_once(now="2026-12-20 02:00", ids=["bedroom"])
+    source.wait_for.join(10)
+    assert sent[0]["assets"][0]["result"] == "updated"
+    assert s.registry.get("bedroom").setpoints == {"temperature": {"low": 65}}
+
+
+def test_a_change_that_waited_too_long_is_made_at_the_next_sync(state):
+    s = _setups(state)
+    s.put("lake", {"assets": [ROOM]})
+    kept = LatticeAssets.__init__
+
+    def soon(self: LatticeAssets, *a: Any, **k: Any) -> None:
+        kept(self, *a, **k)
+        self.wait = 0.0
+
+    with pytest.MonkeyPatch.context() as m, s.monitors.lease("asset/bedroom", owner="a run"):
+        m.setattr(LatticeAssets, "__init__", soon)
+        got = s.put("lake", {"assets": [ROOM | {"limits": {"temperature": {"low": 65}}}]})
+    assert "is being run" in got["warnings"][0] and s.registry.get("bedroom").status == "active"
+    assert s.sync(due_only=True)["lake"][0]["result"] == "updated"
+
+
+def test_a_missing_records_file_doesnt_stop_the_service(state, tmp_path, monkeypatch):
+    from sigint.headless import build
+
+    pd.DataFrame({"x": [1.0]}, index=pd.date_range("2026-01-01", periods=1, name="timestamp")).to_csv(tmp_path / "d.csv")
+    monkeypatch.setenv("SIGINT_ALARMS", str(tmp_path / "gone.yaml"))
+    h = build(state, source=f"file:{tmp_path}/d.csv")
+    with pytest.raises(LookupError, match="can't read its alarm records file"):
+        h.ops.setups.put("lake", {"records": [COLD]})
 
 
 def test_the_routes(state, monkeypatch):
@@ -161,6 +266,8 @@ def test_the_routes(state, monkeypatch):
     assert c.get("/ops/setups").json() == []
     assert c.put("/ops/setups/lake", json=body).json()["assets"][0]["status"] == "active"
     assert c.get("/ops/setups/lake").json()["setup"]["records"] == [COLD]
+    assert c.get("/ops/setups/lake").json()["assets"][0]["asset"] == "freezer"
+    assert c.get("/health/scheduler").json()["setups"] == {"sites": 1, "errors": 0}  # no names without a key
     assert c.get("/ops/assets/freezer").json()["entity"] == "lt-dev"
     assert c.put("/ops/setups/lake", json=body | {"url": "http://elsewhere"}).status_code == 422
     assert c.put("/ops/setups/lake", json={"records": [{"id": "r"}]}).status_code == 422

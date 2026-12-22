@@ -372,8 +372,7 @@ class EventLog:
         return out[:n]
 
     def books(self) -> list[Any]:
-        """The alarm records its events are judged by: its sinks' own, which it uses too, or else its own."""
-        self._raised_by()
+        """The alarm records read so far: its sinks', and its own once it needed them."""
         return list({id(b): b for b in [self._book, *(getattr(s, "book", None) for s in self.sinks)] if b is not None}.values())
 
     def _raised_by(self) -> Any:

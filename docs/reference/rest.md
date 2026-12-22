@@ -396,7 +396,7 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `POST` | `/ops/events/{event_id}/label` | Mark an event real (true), a false alarm (false), expected (known) or clear the label |
 | `GET` | `/ops/events/{event_id}/explain` | Why an event fired: what moved, score breakdown, similar events |
 | `GET` | `/ops/setups` | What each site adds: its assets and alarm records |
-| `GET` | `/ops/setups/{site}` | What one site adds |
+| `GET` | `/ops/setups/{site}` | What one site adds, and what became of its assets when Lattice was last read |
 | `PUT` | `/ops/setups/{site}` | Set a site up: replace its assets and alarm records, and read the assets from Lattice (dry_run only checks) |
 | `DELETE` | `/ops/setups/{site}` | Take a site's setup away; its assets are paused and keep their history |
 | `GET` | `/ops/runs` | The run log, newest first |

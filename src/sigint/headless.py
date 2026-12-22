@@ -50,7 +50,12 @@ class Headless:
         """Bring the Lattice assets in, the file's and each setup's (no-op without them). Never raises: the scheduler
         keeps the last good set."""
         if self.ops is not None:
-            for site, rows in self.ops.setups.sync(due_only=due_only).items():
+            try:
+                got = self.ops.setups.sync(due_only=due_only)
+            except Exception as e:  # the state store is busy or away: try again next time
+                logging.getLogger("sigint.lattice").warning("setups not read: %s", e)
+                got = {}
+            for site, rows in got.items():
                 for r in rows:
                     if r["result"] == "error":
                         logging.getLogger("sigint.lattice").warning("%s's setup: %s: %s", site, r["entity"], r["note"])
@@ -126,7 +131,7 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
     h.ops = Ops(url, file=file, source=source, sinks=sinks, scheduler=h.status)
     h.ops.setups.lattice = h.lattice.cfg if h.lattice is not None else None
     if h.runner is not None:
-        h.ops.setups.books = h.runner.events.books()
+        h.ops.setups.books = h.runner.events.books
         h.ops.setups.refresh()
         listen_for_labels(h.runner.events.sinks, h.ops)
         watch_sites(h.runner.events, h.runner.registry)

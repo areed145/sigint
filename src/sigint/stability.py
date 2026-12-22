@@ -57,6 +57,7 @@ STABILITY: dict[str, tuple[str, str]] = {
     "alarm_records": (EXPERIMENTAL, "new: rationalized alarm records (ISA-18.2) for Ops OS; fields may change"),
     "relay_link": (EXPERIMENTAL, "new: alerts on Relay and triage labels back (Ops OS)"),
     "lattice_assets": (EXPERIMENTAL, "new: assets read from Lattice (Ops OS)"),
+    "setups": (EXPERIMENTAL, "new: a site's assets and alarm records over the API (Ops OS)"),
     "alarm_floods": (BETA, "simulator-validated"),
     "loops": (BETA, "simulator-validated"),
     "diagnose": (BETA, "simulator-validated; narration needs an API key"),

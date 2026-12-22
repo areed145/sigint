@@ -35,6 +35,7 @@ from __future__ import annotations
 import fnmatch
 import os
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -87,6 +88,7 @@ class AlarmRecord:
     response: str = ""
     respond_within: str | None = None
     klass: str | None = None  # "class" in YAML; derived when not given
+    setup: str | None = None  # the site whose setup it came with, which is then the only one it is for
 
     def __post_init__(self) -> None:
         if self.severity not in SEVERITIES:
@@ -136,6 +138,8 @@ class AlarmRecord:
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["class"] = d.pop("klass")
+        if d["setup"] is None:
+            del d["setup"]
         return d | {"priority": self.priority, "class_effective": self.cls}
 
     @classmethod
@@ -155,6 +159,7 @@ class AlarmBook:
 
     records: list[AlarmRecord] = field(default_factory=list)
     targets: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_TARGETS))
+    owner: Callable[[str], str | None] | None = field(default=None, repr=False)  # asset id -> the setup it came with
 
     @classmethod
     def load(cls, path: str | None = None) -> AlarmBook:
@@ -174,7 +179,8 @@ class AlarmBook:
 
     def find(self, **fields: Any) -> AlarmRecord | None:
         """The first record that matches ``asset``, ``monitor``, ``entity``, ``kind`` and the like."""
-        return next((r for r in self.records if r.matches(fields)), None)
+        mine = self.owner(str(fields.get("asset"))) if self.owner else None
+        return next((r for r in self.records if r.setup in (None, mine) and r.matches(fields)), None)
 
     def classify(self, **fields: Any) -> dict[str, Any]:
         """What an alert carries: its record's fields, or ``event`` class when no record covers it."""

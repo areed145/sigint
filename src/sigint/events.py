@@ -176,11 +176,14 @@ class EventLog:
         self.store, self.merge_gap, self.keep = store, pd.Timedelta(merge_gap), keep
         self.sinks = list(sinks or [])
         self._lock = threading.Lock()
+        self.url: str | None = None  # the state store it was opened from, where setups are too
         self._book: Any = None  # the alarm records, read the first time something may be a knock-on
 
     @classmethod
     def from_url(cls, url: str | None, **kw) -> EventLog:
-        return cls(make_store(url, namespace="events"), **kw)
+        log = cls(make_store(url, namespace="events"), **kw)
+        log.url = url
+        return log
 
     # ------------------------------------------------------------------ reading
     def all(self) -> list[EventRecord]:
@@ -368,15 +371,23 @@ class EventLog:
         out.sort(key=lambda x: x[1], reverse=True)
         return out[:n]
 
+    def books(self) -> list[Any]:
+        """The alarm records read so far: its sinks', and its own once it needed them."""
+        return list({id(b): b for b in [self._book, *(getattr(s, "book", None) for s in self.sinks)] if b is not None}.values())
+
+    def _raised_by(self) -> Any:
+        if self._book is None:
+            from .setups import alarm_book
+
+            # the sink that publishes the alerts knows the records it classes them by
+            books = (getattr(s, "book", None) for s in self.sinks)
+            self._book = next((b for b in books if b is not None), None) or alarm_book(self.url)
+        return self._book
+
     def _raised(self, rec: EventRecord) -> bool:
         """Whether an event has an alarm record of class ``alarm`` or ``alert``. One without a record is class
         ``event``: kept, but nobody sees it, so nothing may be called its consequence."""
-        if self._book is None:
-            from .alarm_records import AlarmBook
-
-            # the sink that publishes the alerts knows the records it classes them by
-            self._book = next((b for s in self.sinks if (b := getattr(s, "book", None)) is not None), None) or AlarmBook.load()
-        got = self._book.classify(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, kind=_family(rec.monitor),
+        got = self._raised_by().classify(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, kind=_family(rec.monitor),
                                   name=rec.name or rec.asset)
         return got["class"] != "event"
 

@@ -156,10 +156,11 @@ def _act_ops_os(a) -> tuple[Any, int] | None:
         rows = LatticeAssets.from_file(path, _local(a, "lattice-sync")).sync()
         return rows, EXIT_CHECK if any(r.get("result") in ("error", "not found") for r in rows) else 0
     if a.action == "alarms":
-        from .alarm_records import AlarmBook
         from .events import EventLog
+        from .setups import alarm_book
 
-        return AlarmBook.load(a.alarms).kpis(EventLog.from_url(_local(a, "alarms")).all()), 0
+        state = _local(a, "alarms")
+        return alarm_book(state, a.alarms).kpis(EventLog.from_url(state).all()), 0
     return None
 
 

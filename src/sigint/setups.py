@@ -349,10 +349,11 @@ class Setups:
         a = self.registry.get(entry["id"])
         why = ["what it watches is no longer in Lattice"] if a is not None and a.dropped else []
         if a is None:
-            watched = dict.fromkeys(("entity", "name", "unit")) | {"status": "review", "note": "not read from Lattice yet"}
+            watched = dict.fromkeys(("entity", "name", "unit", "site")) | {"status": "review", "note": "not read from Lattice"}
         else:
             tag = a.tags.get((s.alarm or {}).get("role"), "")
             watched = {"status": a.status, "entity": a.entity, "name": a.name, "unit": a.units.get(tag),
+                       "site": a.source.get("site") or (tag.split("/", 1)[0] if "/" in tag else None),
                        "note": "; ".join(why + a.reasons)}  # fmt: skip
         return {"id": record.id, "version": s.version, "at": s.at, "alarm": s.alarm, "class": record.cls,
                 "priority": record.priority, "asset": entry["id"], **watched}  # fmt: skip
@@ -421,7 +422,7 @@ class Setups:
         given = {k: v for k, v in where.items() if v}
         looks = self._where() | given
         same = [s.setup for s in self.all() if (s.setup.get("namespace") or "home") == looks.get("namespace", "home")]
-        if same and looks.get("namespace") != self._where().get("namespace"):
+        if same and (self.lattice is None or looks["namespace"] != self.lattice.namespace):
             looks |= {k: str(same[0][k]) for k in ("tag_scheme", "role_attribute") if same[0].get(k) and k not in given}
         reader = self._reader(key_of("readings"), {**looks, "assets": [{"entity": entity, "id": "readings"}]})
         try:

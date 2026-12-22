@@ -537,11 +537,12 @@ class SigintTUI(App):
 
     def start_scheduler(self, source: str, every: str) -> str | None:
         """Start the in-console scheduler; returns an error message, or None."""
+        from .assets import runnable
         from .runner import Runner
 
         if self.remote:
             return "the server runs its own scheduler: sigint serve --source URL"
-        if not any(a.status == "active" for a in self.ops.assets()):
+        if not any(runnable(a) for a in self.ops.assets()):
             return "no active assets yet: press n to onboard some first"
         try:
             sinks = self.ops._sinks()

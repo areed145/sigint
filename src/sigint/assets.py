@@ -158,8 +158,8 @@ class Asset:
 
     @property
     def partly_watched(self) -> bool:
-        """In review only because Lattice has no tag for some of its limits: the rest can still be judged. One that a
-        person sent to review has no reasons, and waits for them."""
+        """In review because Lattice has no tag for some of its limits: the rest can still be judged. An active asset
+        that a person sent to review has no reasons, and waits for them."""
         return bool(self.status == "review" and self.reasons and self.source.get("lattice")
                     and any(m.status == "fitted" for m in self.monitors))
 

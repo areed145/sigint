@@ -502,10 +502,11 @@ class LatticeAssets:
                     self.registry.put(old)
                 if old.status != "paused":
                     return {"asset": asset_id, "entity": eid, "result": "updated", "tags": len(tags)}
-            if old.status == "paused" and not missing and not unread:
-                self.registry.set_status(asset_id, "active")
-                return {"asset": asset_id, "entity": eid, "result": "resumed", "tags": len(tags)}
+            whole = not missing and not unread
             note = {"note": "; ".join(old.reasons)} if old.reasons else {}  # still waiting for a person: keep saying so
+            if old.status == "paused" and (whole or old.dropped):
+                self.registry.set_status(asset_id, "active" if whole else "review")
+                return {"asset": asset_id, "entity": eid, "result": "resumed", "tags": len(tags), **({} if whole else note)}
             return {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags), **note}
         a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream)
         with self._alone(asset_id):

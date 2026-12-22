@@ -1079,6 +1079,42 @@ def test_an_alert_closes_when_a_paused_asset_leaves_the_config(tmp_path):
     assert ("close", "limits:temperature") in run(3)
 
 
+def test_a_partly_watched_asset_that_left_is_watched_again_when_it_is_back(tmp_path):
+    la, run, *_ = _cold_room(tmp_path, {"temperature": {"low": 70}, "humidity": {"high": 90}})  # no humidity sensor
+    assert ("open", "limits:temperature") in run(1)
+    spec = la.cfg.assets.pop()
+    la.sync()
+    assert ("close", "limits:temperature") in run(2)
+    la.cfg.assets.append(spec)
+    row = la.sync()[0]
+    assert row["result"] == "resumed" and "humidity" in row["note"]
+    assert la.registry.get("lake-bedroom").status == "review"
+    assert ("open", "limits:temperature") in run(5)
+
+
+def test_an_alert_closes_when_its_sites_setup_is_taken_away(tmp_path, monkeypatch):
+    from sigint.setups import Setups
+
+    monkeypatch.setenv("LATTICE_URL", "http://lattice")
+    la, run, *_ = _cold_room(tmp_path)
+    la.registry.delete("lake-bedroom", monitor_store=la.store)
+    s = Setups(f"sqlite:///{tmp_path}/s.db", la.registry, la.store, fetch=_house())
+    s.put("lake", {"assets": [ROOM | {"limits": {"temperature": {"low": 70}}}]})
+    assert run(1) == [("open", "limits:temperature")]
+    s.remove("lake")
+    assert run(2) == [("close", "limits:temperature")]
+
+
+def test_an_onboarded_asset_in_review_waits_for_a_person():
+    from sigint.assets import Asset, MonitorEntry, runnable
+
+    m = MonitorEntry("m", "x:m", "template", "range", "univariate", None, status="fitted")
+    a = Asset(id="x", tags={"t": "x"}, status="review", reasons=["template guessed from tag names"], monitors=[m])
+    assert not runnable(a)
+    a.source = {"lattice": "home"}
+    assert runnable(a)
+
+
 def test_a_drop_during_a_run_is_kept(tmp_path):
     class Dropping(Historian):
         def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:

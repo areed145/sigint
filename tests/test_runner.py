@@ -147,6 +147,43 @@ def test_an_asset_that_fails_when_saved_loses_and_repeats_no_alert(esp, monkeypa
     assert any("ESP-03" in x[0] for x in clean) and sent(fail_first=True) == clean
 
 
+def test_loop_goes_on_after_a_run_that_fails_as_a_whole(esp, registered, monkeypatch, caplog):
+    data, _ = esp
+    reg, store = registered
+    r = Runner(reg, store, FrameSource(data), workers=1)
+    every_asset, calls = reg.all, []
+
+    def locked():
+        calls.append(1)
+        if len(calls) <= 2:
+            raise OSError("database is locked")
+        return every_asset()
+
+    monkeypatch.setattr(reg, "all", locked)
+    t = iter(pd.date_range("2026-01-27", periods=10, freq="15min", tz="UTC"))
+    seen, waits, failures = [], [], []
+
+    def wait(s):
+        waits.append(s)
+        failures.append((r.failures, r.error))
+
+    n = r.loop(every="15min", max_runs=4, on_run=seen.append, clock=lambda: next(t), wait=wait)
+    assert n == 4 and len(seen) == 2 and seen[0].failed == []
+    assert waits == [900.0] * 3  # the next slot, not at once
+    assert failures == [(1, "OSError: database is locked"), (2, "OSError: database is locked"), (0, None)]
+    assert "database is locked" in caplog.text and "Traceback" in caplog.text
+    assert reg.get("ESP-01").cursor is not None
+
+
+def test_loop_goes_on_when_the_report_of_a_run_fails(esp, registered):
+    data, _ = esp
+    reg, store = registered
+    r = Runner(reg, store, FrameSource(data), workers=1)
+    t = iter(pd.date_range("2026-01-27", periods=10, freq="15min", tz="UTC"))
+    assert r.loop(every="15min", max_runs=2, on_run=lambda rep: 1 / 0, clock=lambda: next(t), wait=lambda s: None) == 2
+    assert r.failures == 2 and len(r.history()) == 2
+
+
 def test_loop_runs_on_cadence(esp, registered):
     data, _ = esp
     reg, store = registered

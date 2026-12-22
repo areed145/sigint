@@ -11,7 +11,8 @@ timestamp it has read), feeds them to the asset's monitors and moves the cursor 
 * **Retries.** A failed read is retried with backoff. If it still fails, the asset's cursor stays where it
   was and the next run tries again; other assets carry on.
 * **Unexpected errors.** Any other error in one asset's run is logged and kept on its row as ``run_error``. Its cursor
-  stays where it was, and the other assets carry on.
+  stays where it was, and the other assets carry on. An error outside any one asset, such as a locked state store,
+  fails that run: :meth:`Runner.loop` logs it and tries again at its next slot.
 * **Staleness.** An asset whose source has returned nothing for ``stale_after`` is reported as stale, so a dead
   interface is not mistaken for a quiet plant.
 * **Run log.** Every run is saved (time, duration, assets run, failed, stale, events) beside the registry, so a
@@ -269,6 +270,8 @@ class Runner:
         self.events, self.every = events, every
         self.lease_ttl = float(lease_ttl)
         self.auto_shadow, self.shadow_history = auto_shadow, pd.Timedelta(shadow_history)
+        self.failures = 0  # runs in a row that failed as a whole in ``loop``, and the last one's error
+        self.error: str | None = None
 
     @classmethod
     def from_url(cls, state_url: str | None, source: str | DataSource, sinks: list | None = None, **kw) -> Runner:
@@ -522,7 +525,8 @@ class Runner:
         """Run on a fixed cadence aligned to the clock (every 15 minutes = :00, :15, :30, :45).
 
         Stops after ``max_runs`` or when ``stop`` is set. A run that overruns its slot is followed straight
-        away by the next one, not by a burst of missed ones. Returns the number of runs made.
+        away by the next one, not by a burst of missed ones. A run that fails as a whole (or whose ``on_run`` does) is
+        logged and counted in ``failures``, and the next slot tries again. Returns the number of runs made.
         """
         step = pd.Timedelta(every)
         self.every = every
@@ -531,10 +535,15 @@ class Runner:
         wait = wait or stop.wait
         n = 0
         while not stop.is_set() and (max_runs is None or n < max_runs):
-            rep = self.run_once(now=clock())
             n += 1
-            if on_run is not None:
-                on_run(rep)
+            try:
+                rep = self.run_once(now=clock())
+                if on_run is not None:
+                    on_run(rep)
+                self.failures, self.error = 0, None
+            except Exception as e:  # the store may be back by the next slot: never stop watching for it
+                self.failures, self.error = self.failures + 1, f"{type(e).__name__}: {e}"[:300]
+                log.exception("the run failed as a whole; will retry at the next slot")
             if max_runs is not None and n >= max_runs:
                 break
             now = clock()

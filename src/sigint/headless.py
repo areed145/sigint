@@ -97,15 +97,21 @@ class Headless:
             self.thread.join(timeout=10)
 
     def failure(self) -> str | None:
-        """Why the scheduler has ended, when it wasn't told to: the process answers, but watches nothing."""
+        """Why nothing is being watched, though the process answers: the scheduler has ended without being told to, or
+        its runs keep failing as a whole. One failed run may be a moment's lock, so it takes two in a row."""
         s = self.status()
-        return f"the scheduler has ended ({s['error']}): restart Sigint" if s["scheduler"] == "failed" else None
+        if s["scheduler"] == "failed":
+            return f"the scheduler has ended ({s['error']}): restart Sigint"
+        if s["scheduler"] == "failing" and self.runner.failures >= 2:
+            return f"the last {self.runner.failures} runs failed ({s['error']}); trying again every {self.every}"
+        return None
 
     def status(self) -> dict[str, Any]:
         running = self.thread is not None and self.thread.is_alive() and not self.stop.is_set()
-        return {"scheduler": "running" if running else ("failed" if self.error else "off"),
+        error = self.error or (self.runner.error if running else None)
+        return {"scheduler": ("failing" if error else "running") if running else ("failed" if error else "off"),
                 "source": getattr(getattr(self.runner, "source", None), "name", None), "every": self.every,
-                "runs": self.runs, "last": self.last, "error": self.error,
+                "runs": self.runs, "last": self.last, "error": error,
                 **({"lattice": {"last_sync": self.lattice.last_sync, "assets": self.lattice.last}}
                    if self.lattice is not None else {}),
                 **({"setups": s} if self.ops is not None and (s := self.ops.setups.status()) else {})}

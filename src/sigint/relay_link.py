@@ -123,17 +123,19 @@ class Outbox:
         self.store = store
         self._lock = threading.Lock()
 
-    def add(self, kind: str, data: dict[str, Any], entities: list[str], alert_id: str) -> str:
+    def add(self, kind: str, data: dict[str, Any], entities: list[str], alert_id: str, env_id: str | None = None) -> str:
+        """Queue one transition. ``env_id`` is the same when one that failed partway is queued again, so what the first
+        try left behind isn't taken for an earlier message."""
         from relay import new_id
 
-        env_id = new_id()
+        env_id = env_id or new_id()
         with self._lock:
             corr = self.store.get(f"corr/{alert_id}")
-            correlation = corr.decode() if corr else None
-            if kind == KINDS["open"] and correlation is None:
+            correlation = corr.decode() if corr and corr.decode() != env_id else None
+            if kind == KINDS["open"] and corr is None:
                 self.store.put(f"corr/{alert_id}", env_id.encode())
             last = self.store.get(f"last/{alert_id}")
-            causation = last.decode() if last and kind != KINDS["open"] else None
+            causation = last.decode() if last and last.decode() != env_id and kind != KINDS["open"] else None
             if kind == KINDS["close"]:
                 self.store.delete(f"last/{alert_id}")
             else:
@@ -228,6 +230,8 @@ class RelaySink:
         self.book = book if book is not None else AlarmBook.load()
         self.labels = labels
         self._flush_lock = threading.Lock()
+        # what the state store could not take yet, oldest first
+        self._unqueued: list[tuple[str, str, dict[str, Any], list[str], str]] = []
         self._retry: threading.Thread | None = None
         self._stop = threading.Event()
         self.retry_every = retry_every
@@ -255,20 +259,32 @@ class RelaySink:
 
     # -- alerts out ------------------------------------------------------------------------------------------
     def send(self, a: Alert) -> None:
+        from relay import new_id
+
         kind, data, entities = alert_payload(a, self.book)
-        if data.get("consequence_of") and (corr := self.outbox.correlation(data["consequence_of"])):
-            data["root_correlation"] = corr
-        self.outbox.add(kind, data, entities, a.id)
-        sent = self.flush()
-        if self.outbox.pending():
+        self._unqueued.append((new_id(), kind, data, entities, a.id))
+        try:
+            sent, left = self.flush(), self.outbox.pending()
+        except Exception:  # the state store failed: keep it here, and try again until the store is back
+            self._start_retry()
+            raise
+        if left:
             self._start_retry()
             if not sent:
                 raise ConnectionError("Relay unreachable; the alert is queued and will be sent when it is back")
+
+    def _queue(self, env_id: str, kind: str, data: dict[str, Any], entities: list[str], alert_id: str) -> None:
+        if data.get("consequence_of") and (corr := self.outbox.correlation(data["consequence_of"])):
+            data["root_correlation"] = corr
+        self.outbox.add(kind, data, entities, alert_id, env_id)
 
     def flush(self) -> int:
         """Publish what is queued, in order; stop at the first failure. Returns how many were sent."""
         n = 0
         with self._flush_lock:
+            while self._unqueued:
+                self._queue(*self._unqueued[0])
+                self._unqueued.pop(0)
             for key, msg in self.outbox.pending():
                 try:
                     self.link.run(self.link.publish(msg))
@@ -284,8 +300,13 @@ class RelaySink:
             return
 
         def body() -> None:
-            while not self._stop.wait(self.retry_every) and self.outbox.pending():
-                self.flush()
+            while not self._stop.wait(self.retry_every):
+                try:
+                    self.flush()
+                    if not self._unqueued and not self.outbox.pending():
+                        return
+                except Exception as e:
+                    log.warning("the state store failed with %d alerts to queue: %s", len(self._unqueued), e)
 
         self._retry = threading.Thread(target=body, name="sigint-relay-retry", daemon=True)
         self._retry.start()

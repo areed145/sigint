@@ -35,7 +35,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .alerts import Alert, normalize_severity, severity_of, severity_rank
+from .alerts import Alert, log, normalize_severity, severity_of, severity_rank
 from .state import StateStore, make_store
 
 LABELS = ("true", "false", "known", "consequential")
@@ -267,7 +267,7 @@ class EventLog:
                upstream: list[str] | None = None,
                time_to_threshold: float | None = None, paired: str | None = None,
                over_before: Any = None, heard: Any = None,
-               reading: dict[str, Any] | None = None) -> list[tuple[str, EventRecord]]:
+               reading: dict[str, Any] | None = None, plan: bool = False) -> Any:
         """Add one monitor's events from one run. ``through`` is the last timestamp scored: an event that reaches
         it is left open. ``upstream`` is the Lattice ids whose failure reaches this asset: an event that opens while
         one of them is alerting is marked as its consequence (:func:`root_of`). ``time_to_threshold`` is a forecast's
@@ -277,13 +277,16 @@ class EventLog:
         last reading, for an event that is carried on past it: only a newer one ends its staleness. ``reading`` is a limit's
         newest reading, when that is past it, kept on the event while it is open. Returns the transitions,
         ``("open" | "escalate" | "close", record)``, already sent to the sinks (unless ``notify`` is False: a
-        provisional monitor's events are kept but not sent)."""
+        provisional monitor's events are kept but not sent). With ``plan`` nothing is written or sent: what would be is
+        returned, for :meth:`commit`, or None when nothing would."""
         name, mid = getattr(monitor, "name", str(monitor)), getattr(monitor, "monitor_id", str(monitor))
         thr = float(threshold) if isinstance(threshold, (int, float, np.floating)) and np.isfinite(threshold) else None
         through_t, over_t = _ts(through), _ts(over_before)
         out: list[tuple[str, EventRecord]] = []
+        changed: dict[str, EventRecord] = {}
         with self._lock:
             every = self.all()
+            before_run = {r.id: r.to_dict() for r in every if r.asset == asset and r.monitor == name}
             mine = [r for r in every if r.asset == asset and r.monitor == name]
             last = max(mine, key=lambda r: _ts(r.end)) if mine else None
             rows = [] if events is None or len(events) == 0 else events.sort_values("start").to_dict("records")
@@ -316,7 +319,7 @@ class EventLog:
                 else:
                     if last is not None and last.open:  # it ended in a gap we did not see flagged
                         last.open, last.stale_since = False, None
-                        self.put(last)
+                        changed[last.id] = last
                         out.append(("close", last))
                     rec = EventRecord(id=_key(asset, name, start), asset=asset, monitor=name, monitor_id=mid,
                                       start=str(start), end=str(end), peak_score=peak,
@@ -337,16 +340,52 @@ class EventLog:
                             out.append(("close", rec))
                 if notify and out and out[-1][1] is rec:
                     rec.sent = True  # the sinks hear of it now, even if it began while its monitor was provisional
-                self.put(rec)
+                changed[rec.id] = rec
                 last = rec
             if not rows and last is not None and last.open and through_t is not None:
                 last.open, last.stale_since, last.reading = False, None, None  # a whole run without flags closes it
-                self.put(last)
+                changed[last.id] = last
                 out.append(("close", last))
-            self._prune()
-        if notify:
-            self._emit(out)
+            if plan:
+                return json.dumps({"records": [r.to_dict() for r in changed.values()],
+                                   "before": {i: before_run[i] for i in changed if i in before_run},
+                                   "send": [(tr, r.id) for tr, r in out] if notify else []}, default=str) if changed else None
+            saved: set[str] = set()
+            try:
+                for r in changed.values():
+                    self.put(r)
+                    saved.add(r.id)
+                self._prune()
+            finally:  # the next run finds what was saved and takes it as told, so tell it even when the rest fails
+                if notify:
+                    self._emit([(tr, r) for tr, r in out if r.id in saved])
         return out
+
+    def commit(self, plan: str) -> list[tuple[str, EventRecord]]:
+        """Write what :meth:`record` planned. Doing it again changes nothing, so a commit that failed partway is simply
+        repeated. Returns the transitions for :meth:`send`, once the plan is known to be done with. What a person or a
+        quiet site changed on a record since it was planned is kept."""
+        p = json.loads(plan)
+        recs = {}
+        with self._lock:
+            for d in p["records"]:
+                raw = self.store.get(d["id"])
+                if raw is not None:
+                    now, then = json.loads(raw), p["before"].get(d["id"], {})
+                    d |= {k: now.get(k) for k in ("label", "label_note", "labelled_at", "stale_since")
+                          if then and now.get(k) != then.get(k)}
+                recs[d["id"]] = rec = EventRecord.from_dict(d)
+                self.put(rec)
+        return [(tr, recs[i]) for tr, i in p["send"]]
+
+    def send(self, transitions: list[tuple[str, EventRecord]]) -> None:
+        """Tell the sinks of what :meth:`commit` wrote, and drop the oldest records beyond ``keep``. Never raises."""
+        self._emit(transitions)
+        try:
+            with self._lock:
+                self._prune()
+        except Exception as e:  # housekeeping: the next one does it
+            log.warning("could not drop old events: %s", e)
 
     def close_unwatched(self, asset: str, watching: set[str]) -> list[EventRecord]:
         """Close an asset's open events whose monitor is not in ``watching`` (the names it has now), and tell the
@@ -448,8 +487,6 @@ class EventLog:
             self.store.delete(r.id)
 
     def _emit(self, transitions: list[tuple[str, EventRecord]]) -> None:
-        from .alerts import log
-
         for tr, rec in transitions:
             a = rec.to_alert(tr)
             for sink in self.sinks:

@@ -641,11 +641,32 @@ class Monitor:
             info["online_state"] = p.detector.get_state()
         return info
 
-    def process(self, X: pd.Series | pd.DataFrame) -> DetectionResult:
+    def process(self, X: pd.Series | pd.DataFrame, owe: Any = None) -> DetectionResult:
+        """Score only the points newer than anything seen before, then persist state. ``owe`` is called with the result
+        just before that, and what it returns (text, or None) is saved in the same write, for :meth:`settle_owed`: these
+        points are never scored again, so whatever has to be done about them must not depend on a later write."""
         with self._hold():
-            return self._process(X)
+            return self._process(X, owe)
 
-    def _process(self, X: pd.Series | pd.DataFrame) -> DetectionResult:
+    @property
+    def owed(self) -> list[str]:
+        """What ``owe`` returned in :meth:`process` and :meth:`settle_owed` hasn't done yet."""
+        return list(self.state.get("owed") or [])
+
+    def settle_owed(self, commit: Any, send: Any) -> None:
+        """Do what is owed, oldest first: ``commit`` each (it must be safe to repeat), save that it is done, and only then
+        ``send`` what each commit returned. If the store fails before that, all of it is owed still and nothing was sent."""
+        if not self.owed:
+            return
+        with self._hold():
+            self._reload()
+            done = [commit(o) for o in self.owed]
+            self.state["owed"] = []
+            self.save()
+            for d in done:
+                send(d)
+
+    def _process(self, X: pd.Series | pd.DataFrame, owe: Any = None) -> DetectionResult:
         """Score only the points newer than anything seen before, then persist state."""
         st = self.state
         p = self.pipeline
@@ -724,6 +745,8 @@ class Monitor:
         if st.get("shadow") is not None and len(emit_idx):
             res.details["shadow"] = self._shadow_step(raw, emit_idx, res)
         st["tail"] = self._trim(raw, st["watermark"])
+        if owe is not None and (o := owe(res)) is not None:
+            st["owed"] = [*self.owed, o]
         self.save()
         return res
 

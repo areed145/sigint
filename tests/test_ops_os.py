@@ -1707,3 +1707,132 @@ def test_a_limit_may_only_watch_for_silence(tmp_path):
 def test_holds_must_be_true_or_false():
     with pytest.raises(ValueError, match="holds"):
         LatticeAssetConfig(url="http://x", assets=[{"entity": "a=1", "limits": {"t": {"holds": "10min"}}}])
+
+
+# -- a state store that fails (#76) --------------------------------------------------------------------------------
+class FailingWrites:
+    """Counts the state store's writes, and refuses the ``at``-th, or everything from it on."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from sigint.state import SQLiteStore
+
+        self.n, self.at, self.only = 0, 0, True
+        for name in ("put", "delete", "acquire", "release"):
+            monkeypatch.setattr(SQLiteStore, name, self._refusing(getattr(SQLiteStore, name)))
+
+    def _refusing(self, write: Any) -> Any:
+        def tried(*a: Any, **kw: Any) -> Any:
+            self.n += 1
+            if self.at and (self.n == self.at if self.only else self.n >= self.at):
+                raise OSError("database is locked")
+            return write(*a, **kw)
+
+        return tried
+
+    def set(self, at: int = 0, only: bool = True) -> None:
+        self.n, self.at, self.only = 0, at, only
+
+
+def _two_excursions(tmp_path, **limit: Any) -> tuple[Any, Any]:
+    """A tag read every 5 minutes that is past its limit twice between two runs, the second time still so."""
+    door = Door()
+    for k in range(6 * 12):
+        t = pd.Timestamp("2026-12-20", tz="UTC") + pd.Timedelta(minutes=5 * k)
+        door.says(t.strftime("%H:%M"), float(60 <= 5 * k < 90 or 5 * k >= 180))
+    run, log, la = _front_door(tmp_path, door, **limit)
+    a = la.registry.get("front-door")
+    a.watched_since = 1.0  # before the readings, so none of it was over by then
+    la.registry.put(a)
+    run("00:30")
+    return run, log
+
+
+@pytest.mark.parametrize("only", [True, False], ids=["one write", "every write from then on"])
+@pytest.mark.parametrize("holds", [False, True], ids=["limit", "limit that holds"])
+def test_no_alert_is_lost_wherever_the_store_fails(tmp_path, monkeypatch, only, holds):
+    writes = FailingWrites(monkeypatch)
+    (tmp_path / "clean").mkdir()
+    run, log = _two_excursions(tmp_path / "clean", holds=holds)
+    writes.set()
+    assert run("04:00") == ["open", "close", "open"]
+    n = writes.n
+    assert run("04:05", "05:00") == [] and n >= 5
+    events = [(e.start, e.end, e.open) for e in log.query()]
+    for at in range(1, n + 1):
+        d = tmp_path / str(at)
+        d.mkdir()
+        run, log = _two_excursions(d, holds=holds)
+        writes.set(at, only)
+        try:
+            got = run("04:00")
+        finally:
+            writes.set()
+        got += run("04:05", "05:00")
+        if holds:  # one of these may be told twice (#72), but never not at all
+            assert got.count("open") >= 2 and "close" in got and got[-1] == "open", at
+        else:
+            assert got == ["open", "close", "open"], at
+        assert [(e.start, e.end, e.open) for e in log.query()] == events, at
+
+
+def test_what_could_not_be_saved_is_sent_though_the_sensor_has_gone_quiet(tmp_path, monkeypatch):
+    run, log = _two_excursions(tmp_path, holds=False)
+    commit = EventLog.commit
+    monkeypatch.setattr(EventLog, "commit", lambda *a: 1 / 0)
+    assert run("04:00") == [] and log.query() == []
+    monkeypatch.setattr(EventLog, "commit", commit)
+    monkeypatch.setattr(Door, "read", lambda self, tags, start, end: pd.DataFrame())
+    assert run("04:05") == ["open", "close", "open"]
+    assert run("04:10") == []
+
+
+def test_a_monitor_that_keeps_failing_does_not_hold_the_reading_back(tmp_path, monkeypatch):
+    from sigint.state import Monitor
+
+    run, log = _two_excursions(tmp_path, holds=False)
+    reg = AssetRegistry.from_url(f"sqlite:///{tmp_path}/s.db")
+    before = reg.get("front-door").cursor
+    monkeypatch.setattr(Monitor, "process", lambda *a, **kw: 1 / 0)
+    run("04:00")
+    assert reg.get("front-door").cursor == before and reg.get("front-door").last_data.startswith("2026-12-20 04:00")
+    run("04:05")
+    assert reg.get("front-door").cursor.startswith("2026-12-20 04:05")
+
+
+def test_a_label_given_while_an_event_waits_to_be_saved_is_kept():
+    log = EventLog(make_store(None))
+    _open_event(log, "a", "lake/x")
+    rec = log.query()[0]
+    ev = pd.DataFrame({"start": [pd.Timestamp(rec.start)], "end": [pd.Timestamp(rec.end) + pd.Timedelta("1h")],
+                       "peak_score": [2.0]})
+    plan = log.record("a", "limits:x", ev, 0.5, through=ev["end"][0], plan=True)
+    assert log.get(rec.id).end == rec.end  # planned, not written
+    log.set_label(rec.id, "false", "a test")
+    log.set_stale("2026-12-20T05:00:00Z", lambda r: True)
+    for _ in range(2):  # doing it again changes nothing
+        assert [tr for tr, _ in log.commit(plan)] == ["escalate"]
+        got = log.get(rec.id)
+        assert (got.label, got.label_note, got.stale_since) == ("false", "a test", "2026-12-20T05:00:00Z")
+        assert got.end == str(ev["end"][0]) and got.points == log.get(rec.id).points
+
+
+@pytest.mark.parametrize("at", range(1, 5))
+def test_sink_keeps_what_the_state_store_could_not_take(book, tmp_path, monkeypatch, at):
+    pytest.importorskip("relay")
+    writes, link = FailingWrites(monkeypatch), FakeLink()
+    sink = RelaySink(link, Outbox(make_store(f"sqlite:///{tmp_path}/s.db", namespace="relay_outbox")), book,  # type: ignore[arg-type]
+                     retry_every=0.05)
+    writes.set(at, only=False)
+    with pytest.raises(OSError):
+        sink.send(_alert("open"))
+    with pytest.raises(OSError):
+        sink.send(_alert("close", end="2026-12-20 02:00:00"))
+    writes.set()
+    for _ in range(200):
+        if len({m["id"] for m in link.sent}) == 2 and not sink.outbox.pending():
+            break
+        time.sleep(0.05)
+    sent = list({m["id"]: m for m in link.sent}.values())  # Relay stores an id once
+    assert [m["kind"] for m in sent] == ["sigint.alert.opened", "sigint.alert.closed"]  # by itself, in order
+    assert sent[0]["correlation"] is None and sent[1]["correlation"] == sent[0]["id"]
+    sink.close()

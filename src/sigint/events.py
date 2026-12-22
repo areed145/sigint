@@ -266,18 +266,21 @@ class EventLog:
                entity: str | None = None, asset_name: str | None = None,
                upstream: list[str] | None = None,
                time_to_threshold: float | None = None, paired: str | None = None,
+               over_before: Any = None, heard: Any = None,
                reading: dict[str, Any] | None = None) -> list[tuple[str, EventRecord]]:
         """Add one monitor's events from one run. ``through`` is the last timestamp scored: an event that reaches
         it is left open. ``upstream`` is the Lattice ids whose failure reaches this asset: an event that opens while
         one of them is alerting is marked as its consequence (:func:`root_of`). ``time_to_threshold`` is a forecast's
         seconds left at ``through``, kept on the event while it is open. ``paired`` is the asset's other monitor of the
-        same threshold, a limit's forecast or a forecast's limit. ``reading`` is a limit's newest reading, when that is
-        past it, kept on the event while it is open. Returns the transitions,
+        same threshold, a limit's forecast or a forecast's limit. A new event that ended before ``over_before`` (when
+        the asset was first watched) is kept but not sent: nobody has to hear of what was over by then. ``heard`` is the
+        last reading, for an event that is carried on past it: only a newer one ends its staleness. ``reading`` is a limit's
+        newest reading, when that is past it, kept on the event while it is open. Returns the transitions,
         ``("open" | "escalate" | "close", record)``, already sent to the sinks (unless ``notify`` is False: a
         provisional monitor's events are kept but not sent)."""
         name, mid = getattr(monitor, "name", str(monitor)), getattr(monitor, "monitor_id", str(monitor))
         thr = float(threshold) if isinstance(threshold, (int, float, np.floating)) and np.isfinite(threshold) else None
-        through_t = _ts(through)
+        through_t, over_t = _ts(through), _ts(over_before)
         out: list[tuple[str, EventRecord]] = []
         with self._lock:
             every = self.all()
@@ -302,7 +305,7 @@ class EventLog:
                     if still:
                         rec.time_to_threshold_s = time_to_threshold
                     rec.reading = _continued(reading, rec.reading if was_open else None, start) if still else None
-                    if rec.stale_since and end > _ts(rec.stale_since):
+                    if rec.stale_since and (end if heard is None else _ts(heard)) > _ts(rec.stale_since):
                         rec.stale_since = None  # newer readings arrived, whatever the site's Relay says
                     if still and not was_open:
                         out.append(("open", rec))  # whoever was told it closed has to hear that it is back
@@ -326,9 +329,12 @@ class EventLog:
                                       reading=_continued(reading, None, start) if still else None)
                     if (root := root_of(rec, every, upstream or [], self._raised, paired)) is not None:
                         rec.consequence_of, rec.root_entity = root
-                    out.append(("open", rec))
-                    if not still:
-                        out.append(("close", rec))
+                    if not still and over_t is not None and end < over_t:
+                        rec.sent = False
+                    else:
+                        out.append(("open", rec))
+                        if not still:
+                            out.append(("close", rec))
                 if notify and out and out[-1][1] is rec:
                     rec.sent = True  # the sinks hear of it now, even if it began while its monitor was provisional
                 self.put(rec)

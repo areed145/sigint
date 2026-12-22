@@ -27,8 +27,10 @@ def _flux_str(v: str) -> str:
     return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def flux(bucket: str, tags: list[str], start: pd.Timestamp, end: pd.Timestamp, field: str = "value") -> str:
-    """The Flux query for ``tags`` between ``start`` and ``end``."""
+def flux(bucket: str, tags: list[str], start: pd.Timestamp | None, end: pd.Timestamp, field: str = "value",
+         last: bool = False) -> str:
+    """The Flux query for ``tags`` between ``start`` (``None`` for as far back as there is) and ``end``; with ``last``,
+    only the newest reading of each series."""
     conds = []
     for t in tags:
         site, ref = split_tag(t)
@@ -36,10 +38,11 @@ def flux(bucket: str, tags: list[str], start: pd.Timestamp, end: pd.Timestamp, f
         conds.append(f"({c} and r.site == {_flux_str(site)})" if site else f"({c})")
     return (
         f"from(bucket: {_flux_str(bucket)})\n"
-        f"  |> range(start: {start.isoformat()}, stop: {end.isoformat()})\n"
+        f"  |> range(start: {start.isoformat() if start is not None else 0}, stop: {end.isoformat()})\n"
         f"  |> filter(fn: (r) => r._field == {_flux_str(field)})\n"
         f"  |> filter(fn: (r) => {' or '.join(conds) or 'false'})\n"
-        f'  |> keep(columns: ["_time", "_value", "site", "ref"])'
+        + ("  |> last()\n" if last else "")
+        + '  |> keep(columns: ["_time", "_value", "site", "ref"])'
     )
 
 
@@ -88,8 +91,18 @@ class InfluxSource:
         self.name = f"influx:{self.url}/{bucket}"
 
     def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+        return self._query(flux(self.bucket, list(tags), start, end, self.field), tags)
+
+    def last(self, tags: list[str], before: pd.Timestamp, after: pd.Timestamp | None = None) -> pd.DataFrame:
+        """Each tag's newest reading before ``before``, however old, or since ``after``. A tag can have several series
+        (its unit or its Lattice entity changed), so there can be more than one row for it."""
+        if after is not None and after >= before:  # Flux refuses an empty range
+            return pd.DataFrame(columns=list(tags))
+        return self._query(flux(self.bucket, list(tags), after, before, self.field, last=True), tags)
+
+    def _query(self, query: str, tags: list[str]) -> pd.DataFrame:
         body: dict[str, Any] = {
-            "query": flux(self.bucket, list(tags), start, end, self.field),
+            "query": query,
             "type": "flux",
             "dialect": {"header": True, "annotations": [], "delimiter": ","},
         }

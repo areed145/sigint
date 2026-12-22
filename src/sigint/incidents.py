@@ -385,7 +385,7 @@ def health(registry: Any, runs: list[dict], log: EventLog | None = None, now: An
             state = "read failing"
         elif errs:
             state = "monitor errors"
-        elif lag is not None and lag > stale or row.get("stale"):
+        elif (lag is not None and lag > stale and not a.quiet_is_normal) or row.get("stale"):
             state = "stale"
         elif last_data is None:
             state = "waiting for data"

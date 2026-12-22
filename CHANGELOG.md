@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `holds: true` on a Lattice asset's limit, for a tag that reports only when it changes, such as a door or a lock: its last reading lasts until the next one, so a door left open alerts after `on_delay` though it says nothing more. One opened before Sigint's first look is found with InfluxDB's last reading, however old. An `on_delay` that isn't a duration is now refused when the file is read. Such an asset is never called stale (#65).
+- An asset's `entity` can be one tag, such as `ha_entity=lake/sensor.x`, for a device with several of a kind (#65).
 - A limit's alert carries `reading`: the value past the limit, its unit from Lattice, the limit and since when, so a page can say "57 °F, below 60" (#63).
 - `0` in the terminal console goes to another piece's, in the same browser tab, once `OPS_OS_LINKS` says where the pieces are
   (areed145/relay#193, #62). A phone's key bar has a button for it.
@@ -37,6 +39,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Adding an asset no longer pages about what was over before Sigint first looked at it: those events are kept, not sent (#65).
 - Sigint tries Lattice again a minute after it first fails to answer, also when an asset was busy for a while before that. Each sync that found an asset being run, or one that another site has, counted as a failed read, so the first real one could wait up to `refresh` (an hour) (#56).
 - A Lattice asset that a person paused stays paused until a person resumes it. The next sync, or a change to its limits, used to set it active again. One paused before this version is resumed once more, since nothing says who paused it: pause it again (#57).
 - The alerts of an asset that leaves Lattice or the config close at the next run, with the reason `monitor_removed`. They stayed open for as long as the asset was paused. One that a person paused still keeps its alerts (#53).

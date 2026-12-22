@@ -19,6 +19,7 @@ An asset is named one of three ways, so a changed register needs no change here 
 
     assets:
       - entity: af_element=northfield/GLC             # one thing: its tags are the entities ``part_of`` it
+      - entity: ha_entity=lake/sensor.outdoor_temperature   # or one tag of a thing that has several alike
       - place: ha_area=lake/bedroom                   # a room: for each limit, the one sensor there with that role
         limits: {temperature: {low: 60, on_delay: 15m}}
       - select: {kind: well, lift_gas_from: af_element=northfield/GLC}   # every entity of a kind, with these relations
@@ -34,7 +35,8 @@ A tag's role is its ``role_attribute`` in Lattice (``device_class`` unless the f
 of its entity id. Each limit becomes a
 ``limits:<role>`` range monitor that alerts as soon as the value has been outside for ``on_delay``, with no history
 to learn from. ``silent_after: 6h`` on a limit also alerts, as ``silent:<role>``, when its sensor has sent nothing for
-that long.
+that long. ``holds: true`` is for a tag that reports only when it changes, such as a door or a lock: its last reading
+lasts until the next one, so a door left open alerts after ``on_delay`` though it says nothing more.
 
 ``forecast`` watches the trend rather than the value, so a slow problem is seen while there is time to act
 (relay#114)::
@@ -131,6 +133,17 @@ class LatticeAssetConfig:
         for a in self.assets:
             forecasts_of(a)
             for role, lim in (a.get("limits") or {}).items():
+                if not isinstance((lim or {}).get("holds", False), bool):
+                    raise ValueError(f"limits.{role}.holds must be true or false, not {lim['holds']!r}")
+                if (delay := (lim or {}).get("on_delay")) is not None:
+                    try:
+                        ok = pd.Timedelta(str(delay)) >= pd.Timedelta(0)
+                        if lim.get("holds") and re.fullmatch(r"[\d.\s]*[1-9][\d.\s]*", str(delay)):
+                            ok = False  # a bare number would be read as nanoseconds
+                    except ValueError:
+                        ok = False
+                    if not ok:
+                        raise ValueError(f"limits.{role}.on_delay must be a duration such as 10min, not {delay!r}")
                 if (lim or {}).get("silent_after"):
                     try:
                         ok = pd.Timedelta(str(lim["silent_after"])) > pd.Timedelta(0)
@@ -288,14 +301,13 @@ class LatticeAssets:
             self._units[tag] = str(attrs["unit"])
 
     def tags_of(self, entity_id: str) -> tuple[dict[str, Any], dict[str, str]]:
-        """``(entity, {role: tag})``: the entity, and the tags of the entities that are part of it."""
+        """``(entity, {role: tag})``: the entity, and the tags of the entities that are part of it. One that is a tag
+        itself (a single sensor of a device that has many) is its own."""
         ent = self._api(f"/entities/{urllib.parse.quote(entity_id)}")
         nb = self._api(f"/entities/{urllib.parse.quote(entity_id)}/neighbors", type="part_of", direction="in")
         tags: dict[str, str] = {}
-        for child in nb.get("entities") or []:
-            if child.get("id") == ent.get("id"):
-                continue
-            tag = self._tag(self._api(f"/entities/{urllib.parse.quote(child['id'])}"))
+        for child in [ent, *(x for x in nb.get("entities") or [] if x.get("id") != ent.get("id"))]:
+            tag = self._tag(ent if child is ent else self._api(f"/entities/{urllib.parse.quote(child['id'])}"))
             if not tag:
                 continue
             attrs = child.get("attributes") or {}
@@ -566,6 +578,7 @@ class LatticeAssets:
             if old.tags == tags:
                 a.watched_since = old.watched_since
             a.seen = {t: at for t, at in old.seen.items() if t in tags.values()}
+            a.holding = {t: h for t, h in old.holding.items() if t in tags.values()}
             a.created, a.cursor, a.last_data, a.last_run = old.created, old.cursor, old.last_data, old.last_run
             for m in old.monitors:
                 self.store.delete(m.monitor_id)

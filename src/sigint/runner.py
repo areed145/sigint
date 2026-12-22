@@ -33,14 +33,17 @@ from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
 
-from .assets import Asset, AssetRegistry, check_silence, run_asset, runnable, upstream_first
+from .assets import Asset, AssetRegistry, check_held, check_silence, held_report, run_asset, runnable, upstream_first
 from .state import MemoryStore, StateStore, make_store
 
 log = logging.getLogger("sigint.runner")
 
 
 class DataSource(Protocol):
-    """Anything that returns a wide frame (UTC timestamps, one column per tag) for tags and a time range."""
+    """Anything that returns a wide frame (UTC timestamps, one column per tag) for tags and a time range.
+
+    One that also has ``last(tags, before, after=None)``, each tag's newest reading before a time, lets a limit that
+    ``holds`` know what a tag said before the first read. :class:`~sigint.connectors.influx.InfluxSource` has it."""
 
     name: str
 
@@ -277,7 +280,9 @@ class Runner:
     # ------------------------------------------------------------------ one asset
     def _windows(self, a: Asset, now: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
         floor = now - self.max_lookback
-        start = (pd.Timestamp(a.cursor) - self.overlap) if a.cursor else now - self.first_lookback
+        # a tag that reports only changes may have last done so days ago, and that is what it still is
+        first = self.max_lookback if a.holds() else self.first_lookback
+        start = (pd.Timestamp(a.cursor) - self.overlap) if a.cursor else now - first
         start = max(_aware(start), floor)
         out = []
         while start < now:
@@ -314,7 +319,10 @@ class Runner:
         tags = list(a.tags.values())
         row = {"asset": a.id, "status": a.status, "ran": 0, "events": 0, "alerts": 0, "errors": 0, "rows_read": 0,
                "note": ""}
-        for start, end in self._windows(a, now):
+        watched = pd.Timestamp(a.watched_since, unit="s", tz="UTC") if a.watched_since else None
+        cursor, windows, held = a.cursor, self._windows(a, now), list(dict.fromkeys(a.tags[r] for r in a.holds()))
+        heard: list[pd.DataFrame] = []  # what the tags that hold said, judged once when all of it is read
+        for start, end in windows:
             try:
                 data = self._read(tags, start, end)
             except Exception as e:
@@ -324,7 +332,9 @@ class Runner:
             if data is None or data.empty or not data.notna().any().any():
                 continue
             data = _utc(data).dropna(how="all")
-            r = run_asset(a, data, self.store, events=self.events)
+            r = run_asset(a, data, self.store, events=self.events, over_before=watched, judge_held=False)
+            if said := [t for t in held if t in data.columns]:
+                heard.append(data[said])
             row["ran"] = max(row["ran"], r["ran"])  # monitors run, not monitor-windows
             for k in ("events", "alerts", "errors"):
                 row[k] += r[k]
@@ -332,6 +342,8 @@ class Runner:
             newest = data.index.max()
             a.cursor = str(max(newest, _aware(a.cursor)) if a.cursor else newest)
             a.last_data = a.cursor
+        if held and windows and not self._judge_held(a, now, row, cursor, held, windows, heard, watched):
+            a.cursor = cursor  # so the next run reads it all again: monitors skip the rows they have seen
         if self.events is not None and not row.get("read_error"):  # a source that can't be read says nothing of its sensors
             try:
                 silent = check_silence(a, now, self.events)
@@ -351,12 +363,57 @@ class Runner:
         last = _aware(a.last_data) if a.last_data else None
         row["stale"] = bool((last is None and a.cursor is None and a.created < (now - self.stale_after).timestamp())
                             or (last is not None and now - last > self.stale_after))
+        row["stale"] = row["stale"] and not a.quiet_is_normal
         row["cursor"] = a.cursor
         latest = self.registry.get(a.id)  # keep a status change made while this asset was running
         if latest is not None:
             a.status, a.dropped, a.held = latest.status, latest.dropped, latest.held
             self.registry.put(a)
         return row
+
+    def _judge_held(self, a: Asset, now: pd.Timestamp, row: dict[str, Any], cursor: str | None, held: list[str],
+                    windows: list[Any], heard: list[pd.DataFrame], watched: pd.Timestamp | None) -> bool:
+        """Judge the limits that ``hold`` on everything this run read. Returns False when some of it has to be read
+        again. A tag may last have said something before the first window (a door opened weeks ago), so the source is
+        asked for that when nothing is known of the tag, when a gap was too long to read whole, and when another tag of
+        the asset may have moved the cursor past a reading that came late."""
+        failed: dict[str, str] = {}
+        first, last = windows[0][0], getattr(self.source, "last", None)
+        skipped = cursor is not None and _aware(cursor) < first
+        if last is not None and not row.get("read_error"):
+            for t in held:
+                known = a.holding.get(t)
+                if known and not skipped and len(a.tags) == 1:
+                    continue  # the cursor is this tag's own, so everything after it was read
+                if known and _aware(known["at"]) >= first:
+                    continue  # whatever is newer is in what was just read
+                try:
+                    before = _utc(last([t], first, _aware(known["at"]) if known else None))
+                    before = before.dropna(how="all").tail(1)  # a tag can have several series, each with its last
+                except Exception as e:
+                    failed["last reading"] = f"{type(e).__name__}: {e}"[:300]
+                    continue
+                if not before.empty:
+                    heard = [before, *heard]
+                    a.seen.setdefault(t, str(before.index.max()))
+                    if a.cursor is None:
+                        a.cursor = a.last_data = str(before.index.max())
+        data = pd.concat(heard).sort_index() if heard else None
+        if row.get("read_error"):  # what came before the failure counts, but nothing is known of the time since
+            if data is None:
+                return not skipped
+            now = data.index.max()
+        found, bad = check_held(a, now, self.events, data, watched)
+        failed |= bad
+        if data is not None:
+            row["ran"], row["events"] = row["ran"] + len(found), row["events"] + sum(found.values())
+        if failed:
+            row["errors"] += len(failed)
+            row["held_error"] = "; ".join(f"{k}: {v}" for k, v in failed.items())[:300]
+        if a.last_run is not None and (data is not None or failed):
+            a.last_run["monitors"] = (a.last_run.get("monitors") or {}) | held_report(found, bad)
+            a.last_run["errors"] = row["errors"]
+        return not failed and not (skipped and row.get("read_error"))
 
     def _start_shadows(self, a: Asset, now: pd.Timestamp) -> list[str]:
         """Start a refitted shadow for each of the asset's monitors whose drift report says ``drift``."""

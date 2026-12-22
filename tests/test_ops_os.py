@@ -1394,3 +1394,316 @@ def test_a_busy_asset_isnt_a_failed_read_of_lattice(tmp_path, monkeypatch):
     assert la.due()
     la.fetch = fetch
     assert sorted(r["result"] for r in la.sync()) == ["paused", "updated"]
+
+
+# -- limits on tags that report only changes --------------------------------------------------------------------------
+class Door:
+    """A source with only the readings it is given: a door says something when it moves, and then nothing."""
+
+    name = "fake"
+
+    def __init__(self, tag: str = "lake/binary_sensor.front") -> None:
+        self.tag, self.said, self.down = tag, {}, False
+
+    def says(self, clock: str, value: float) -> None:
+        self.said[pd.Timestamp(f"2026-12-20 {clock}", tz="UTC")] = value
+
+    def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+        if self.down:
+            raise ConnectionError("down")
+        s = pd.Series(self.said, dtype=float).sort_index()
+        return pd.DataFrame({self.tag: s[(s.index >= start) & (s.index <= end)]}) if len(s) else pd.DataFrame()
+
+    def last(self, tags: list[str], before: pd.Timestamp, after: pd.Timestamp | None = None) -> pd.DataFrame:
+        if after is not None and after >= before:
+            raise ValueError("cannot query an empty range")  # as InfluxDB does
+        return self.read(tags, after or pd.Timestamp(0, tz="UTC"), before - pd.Timedelta("1ns")).tail(1)
+
+
+def _front_door(tmp_path, source: Door, **limit: Any) -> tuple[Any, Any, LatticeAssets]:
+    from sigint.runner import Runner
+
+    fake = GraphLattice({"d": ("device", "lake/Front Door", {}, {"ha_device": "lake/d"}),
+                         "s": ("entity", "lake/front", {"device_class": "door"}, {"ha_entity": "lake/binary_sensor.front"})},
+                        [("part_of", "s", "d")])
+    la = _assets(tmp_path, fake, {"entity": "ha_device=lake/d", "id": "front-door",
+                                  "limits": {"door": {"high": 0.5, "on_delay": "10min", "holds": True} | limit}})
+    assert la.sync()[0]["status"] == "active"
+    got: list[str] = []
+
+    class Sink:
+        def send(self, al: Alert) -> None:
+            got.append(al.transition)
+
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[Sink()])
+
+    def run(*clocks: str) -> list[str]:
+        got.clear()
+        for c in clocks:  # a new runner each time, as after a restart: what it knows is in the store
+            Runner(la.registry, la.store, source, events=log, retries=0).run_once(now=pd.Timestamp(f"2026-12-20 {c}", tz="UTC"))
+        return list(got)
+
+    return run, log, la
+
+
+def test_a_door_left_open_alerts_though_it_says_nothing_more(tmp_path):
+    door = Door()
+    run, log, _ = _front_door(tmp_path, door)
+    door.says("08:00", 0)
+    door.says("09:01", 1)
+    assert run("08:05", "09:05", "09:10") == []
+    assert run("09:15", "09:20", "13:00") == ["open"]
+    [e] = log.all()
+    assert (e.monitor, e.start, e.tags) == ("limits:door", "2026-12-20 09:01:00+00:00", [door.tag])
+    door.says("13:02", 0)
+    assert run("13:05", "13:10") == ["close"]
+    assert log.all()[0].end == "2026-12-20 13:02:00+00:00"
+
+
+def test_a_door_used_all_day_alerts_never(tmp_path):
+    door = Door()
+    run, log, _ = _front_door(tmp_path, door)
+    for h in range(8, 20):
+        door.says(f"{h:02}:00", 1)
+        door.says(f"{h:02}:03", 0)
+    assert run(*(f"{h:02}:{m:02}" for h in range(8, 20) for m in (1, 5, 30))) == [] and not log.all()
+
+
+def test_a_door_that_says_open_again_has_been_open_since_the_first_time(tmp_path):
+    door = Door()  # as when Home Assistant restarts: unavailable is no reading, then it says what it is again
+    run, log, _ = _front_door(tmp_path, door)
+    door.says("09:00", 1)
+    assert run("09:05") == []
+    door.says("09:08", 1)
+    assert run("09:10") == ["open"]
+    assert log.all()[0].start == "2026-12-20 09:00:00+00:00"
+
+
+def test_a_close_that_the_historian_got_late_still_counts(tmp_path):
+    door = Door()
+    run, *_ = _front_door(tmp_path, door)
+    door.says("09:00", 1)
+    assert run("09:05", "09:30") == ["open"]
+    door.says("09:12", 0)  # written only now, and older than the last run
+    assert run("09:35") == ["close"]
+
+
+def test_a_door_opened_days_ago_is_still_open_when_sigint_starts(tmp_path):
+    door = Door()
+    door.said[pd.Timestamp("2026-12-17 09:00", tz="UTC")] = 1
+    run, *_ = _front_door(tmp_path, door)
+    assert run("09:00") == ["open"]
+
+
+def test_a_door_opened_weeks_ago_is_still_open_when_sigint_starts(tmp_path):
+    door = Door()
+    door.said[pd.Timestamp("2026-11-28 09:00", tz="UTC")] = 1  # longer ago than any first read goes back
+    run, log, la = _front_door(tmp_path, door)
+    assert run("09:00", "09:05") == ["open"]
+    assert log.all()[0].start == "2026-11-28 09:00:00+00:00"
+    assert la.registry.get("front-door").last_data == "2026-11-28 09:00:00+00:00"
+    door.says("09:07", 0)
+    assert run("09:10") == ["close"]
+
+
+def test_a_door_opened_while_sigint_was_down_for_weeks_is_still_open(tmp_path):
+    door = Door()
+    door.said[pd.Timestamp("2026-11-20 09:00", tz="UTC")] = 0
+    run, _, la = _front_door(tmp_path, door)
+    a = la.registry.get("front-door")
+    a.cursor = "2026-11-20 09:00:00+00:00"
+    a.holding = {door.tag: {"value": 0.0, "at": a.cursor, "through": a.cursor, "since": None}}
+    la.registry.put(a)
+    door.said[pd.Timestamp("2026-11-28 09:00", tz="UTC")] = 1
+    ask, door.last = door.last, lambda *a: 1 / 0  # the first time it can't be asked
+    assert run("08:55") == []
+    door.last = ask
+    assert run("09:00") == ["open"]
+
+
+def test_one_limit_that_fails_stops_nothing_and_loses_nothing(tmp_path, monkeypatch):
+    from sigint import assets
+
+    door = Door()
+    run, log, la = _front_door(tmp_path, door)
+    a = la.registry.get("front-door")
+    a.watched_since = pd.Timestamp("2026-12-20 07:00", tz="UTC").timestamp()
+    la.registry.put(a)
+    door.says("08:00", 0)
+    run("08:05")
+    door.says("09:00", 1)
+    door.says("09:30", 0)
+    with monkeypatch.context() as m:
+        m.setattr(assets, "_check_held", lambda *a: 1 / 0)
+        assert run("11:00") == []
+        assert "ZeroDivisionError" in la.registry.get("front-door").last_run["monitors"]["limits:door"]["error"]
+    assert run("11:05") == ["open", "close"]
+
+
+def test_an_opening_over_before_it_was_watched_is_not_sent_though_it_said_open_twice(tmp_path):
+    door = Door()
+    run, log, la = _front_door(tmp_path, door)
+    for clock, v in (("2026-12-18 08:00", 1), ("2026-12-18 09:30", 1), ("2026-12-19 10:00", 0)):
+        door.said[pd.Timestamp(clock, tz="UTC")] = v
+    a = la.registry.get("front-door")
+    a.watched_since = pd.Timestamp("2026-12-20 08:59", tz="UTC").timestamp()
+    la.registry.put(a)
+    assert run("09:00", "09:05") == []
+    assert [(e.sent, e.open) for e in log.all()] == [(False, False)]
+
+
+def test_an_open_door_at_a_quiet_site_stays_stale_until_it_says_something(tmp_path):
+    door = Door()
+    run, log, _ = _front_door(tmp_path, door)
+    door.says("09:00", 1)
+    run("09:15")
+    log.set_stale("2026-12-20 09:20:00+00:00", lambda r: True)
+    run("09:25")
+    assert log.all()[0].state == "stale"
+    door.says("09:27", 1)
+    run("09:30")
+    assert log.all()[0].state == "open"
+
+
+def test_on_delay_must_be_a_duration():
+    with pytest.raises(ValueError, match="on_delay"):
+        LatticeAssetConfig(url="http://x", assets=[{"entity": "a=1", "limits": {"t": {"high": 1, "on_delay": "10 minuts"}}}])
+
+
+def test_a_held_on_delay_needs_a_unit():
+    with pytest.raises(ValueError, match="on_delay"):
+        LatticeAssetConfig(url="http://x", assets=[{"entity": "a", "limits": {"t": {"high": 1, "on_delay": 10, "holds": True}}}])
+
+
+def test_only_the_newest_of_a_tags_series_is_its_last_reading(tmp_path):
+    door = Door()
+    run, log, la = _front_door(tmp_path, door)
+    a = la.registry.get("front-door")
+    a.watched_since = 0.0
+    la.registry.put(a)
+    two = pd.DataFrame({door.tag: [1.0, 0.0]}, index=pd.to_datetime(["2026-12-01", "2026-12-04"], utc=True))
+    door.last = lambda *_: two  # as when its Lattice entity changed between them
+    assert run("09:00", "09:05") == [] and not log.all()
+
+
+def test_a_late_reading_counts_though_another_tag_moved_on(tmp_path):
+    door = Door()
+    run, _, la = _front_door(tmp_path, door)
+    door.says("08:00", 0)
+    run("08:05")
+    a = la.registry.get("front-door")
+    a.tags["temperature"], a.cursor = "lake/sensor.t", "2026-12-20 11:55:00+00:00"
+    la.registry.put(a)
+    door.says("10:00", 1)  # written two hours late
+    assert run("12:00") == ["open"]
+
+
+def test_a_door_beside_another_tag_is_read_without_errors(tmp_path):
+    door = Door()
+    run, _, la = _front_door(tmp_path, door)
+    a = la.registry.get("front-door")
+    a.tags["temperature"] = "lake/sensor.t"
+    la.registry.put(a)
+    door.says("08:00", 0)
+    door.says("08:50", 1)
+    assert run("08:55", "09:00", "09:05") == ["open"]
+    door.says("09:07", 0)
+    assert run("09:10", "09:15", "12:00") == ["close"]
+    a = la.registry.get("front-door")
+    assert (a.last_run["errors"], a.cursor) == (0, "2026-12-20 09:07:00+00:00")
+
+
+def test_influx_is_asked_for_the_last_reading_however_old():
+    from sigint.connectors.influx import flux
+
+    at = pd.Timestamp("2026-12-20", tz="UTC")
+    q = flux("readings", ["lake/binary_sensor.front"], None, at, last=True)
+    assert "range(start: 0, stop: 2026-12-20T00:00:00+00:00)" in q and "|> last()\n" in q
+    assert "last()" not in flux("readings", ["x"], at, at)
+
+
+def test_a_historian_that_is_down_opens_no_door(tmp_path):
+    door = Door()
+    run, *_ = _front_door(tmp_path, door)
+    door.says("09:00", 1)
+    run("09:01")
+    door.down = True
+    assert run("09:30") == []
+    door.down = False
+    assert run("09:35") == ["open"]
+
+
+def test_a_lock_alerts_below_its_limit_and_a_quiet_one_is_not_stale(tmp_path):
+    from sigint.incidents import health
+    from sigint.runner import Runner
+
+    lock = Door()
+    run, _, la = _front_door(tmp_path, lock, high=None, low=0.5)
+    lock.says("01:00", 1)
+    assert run("01:05", "20:00") == []
+    assert Runner(la.registry, la.store, lock).run_once(now=pd.Timestamp("2026-12-20 20:00", tz="UTC")).stale == []
+    h = health(la.registry, [], None, now=pd.Timestamp("2026-12-20 20:00", tz="UTC"))
+    assert h["assets"][0]["state"] == "ok"
+    lock.says("20:01", 0)
+    assert run("20:05", "20:15") == ["open"]
+
+
+def test_a_changed_limit_keeps_what_the_door_last_said(tmp_path):
+    door = Door()
+    run, _, la = _front_door(tmp_path, door, on_delay="1h")
+    door.says("09:00", 1)
+    assert run("09:30") == []
+    la.cfg.assets[0]["limits"]["door"]["on_delay"] = "10min"
+    la.sync()
+    assert run("09:35") == ["open"]
+
+
+def test_what_was_over_before_an_asset_was_watched_is_kept_but_not_sent(tmp_path):
+    door = Door()
+    run, log, la = _front_door(tmp_path, door)
+    a = la.registry.get("front-door")
+    a.watched_since = pd.Timestamp("2026-12-20 12:00", tz="UTC").timestamp()
+    la.registry.put(a)
+    door.says("03:00", 1)
+    door.says("04:00", 0)
+    assert run("12:05") == []
+    [e] = log.all()
+    assert (e.sent, e.open) == (False, False)
+    door.says("11:30", 1)  # but one that is still going is news
+    assert run("12:10") == ["open"]
+
+
+def test_a_cold_night_before_it_was_watched_is_not_sent(tmp_path):
+    run, got, log = _silence(tmp_path, src := Historian())
+    src.value = 50.0  # below the limit all day
+    assert run(0.5)[0] == ("open", "limits:temperature")
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    run, got, log = _silence(fresh, src := Historian())
+    night = pd.to_datetime(["2026-12-19 20:00", "2026-12-19 21:00", "2026-12-19 22:00"], utc=True)
+    src.read = lambda tags, start, end: pd.DataFrame({t: [50.0, 50.0, 68.0] for t in tags}, index=night)  # type: ignore
+    assert run(0.5) == [] and [e.sent for e in log.all()] == [False]
+
+
+def test_one_sensor_of_a_device_that_has_several(tmp_path):
+    fake = _house()
+    fake.things["dew"] = _sensor("bedroom_dew_point")  # a temperature too, on the same device
+    fake.rels.append(("part_of", "dew", "d1"))
+    spec = {"entity": "ha_entity=lake/sensor.bedroom", "id": "bedroom", "limits": {"temperature": {"low": 60}}}
+    la = _assets(tmp_path, fake, spec)
+    assert la.sync()[0]["status"] == "active"
+    a = la.registry.get("bedroom")
+    assert (a.entity, a.tags) == ("t1", {"temperature": "lake/sensor.bedroom"})
+
+
+def test_a_limit_may_only_watch_for_silence(tmp_path):
+    la = _assets(tmp_path, _house(), ROOM | {"limits": {"temperature": {"silent_after": "6h"}}})
+    assert la.sync()[0]["status"] == "active"
+    r = run_asset(la.registry.get("lake-bedroom"), pd.DataFrame({"lake/sensor.bedroom": [68.0, -40.0]}, index=pd.date_range(
+        "2026-12-20", periods=2, freq="1h")), la.store)
+    assert (r["events"], r["errors"]) == (0, 0)
+
+
+def test_holds_must_be_true_or_false():
+    with pytest.raises(ValueError, match="holds"):
+        LatticeAssetConfig(url="http://x", assets=[{"entity": "a=1", "limits": {"t": {"holds": "10min"}}}])

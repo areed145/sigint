@@ -136,6 +136,7 @@ class Asset:
     upstream: list[str] = field(default_factory=list)  # Lattice ids whose failure reaches this asset, nearest first
     units: dict[str, str] = field(default_factory=dict)  # tag -> the unit its readings are in, where Lattice says
     seen: dict[str, str] = field(default_factory=dict)  # tag -> its newest reading's time (UTC)
+    holding: dict[str, dict[str, Any]] = field(default_factory=dict)  # tag -> its last reading, for a limit that ``holds``
     watched_since: float | None = None  # when it began reading the tags it has now
     dropped: bool = False  # paused because it left Lattice or the config
     held: bool = False  # a person paused it, so only a person resumes it: a sync doesn't, even if it left and came back
@@ -157,6 +158,15 @@ class Asset:
             return set()
         silent = {f"silent:{r}" for r, lim in self.setpoints.items() if isinstance(lim, dict) and lim.get("silent_after")}
         return {m.name for m in self.monitors} | silent
+
+    def holds(self) -> dict[str, dict[str, Any]]:
+        """The limits, by role, on tags that report only when they change (``holds: true``), such as a door's."""
+        return {r: lim for r, lim in self.setpoints.items() if isinstance(lim, dict) and lim.get("holds") and r in self.tags}
+
+    @property
+    def quiet_is_normal(self) -> bool:
+        """Every monitor is on a tag that reports only changes, so no data for days doesn't mean a dead source."""
+        return bool(self.monitors) and {m.name for m in self.monitors} <= {f"limits:{r}" for r in self.holds()}
 
     @property
     def partly_watched(self) -> bool:
@@ -614,10 +624,13 @@ def align_tz(data: pd.DataFrame, tz: str | None) -> pd.DataFrame:
 
 
 def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
-              registry: AssetRegistry | None = None, events: Any = None) -> dict[str, Any]:
+              registry: AssetRegistry | None = None, events: Any = None, over_before: Any = None,
+              judge_held: bool = True) -> dict[str, Any]:
     """Feed ``data`` to one asset's fitted monitors, record the run on the asset and return a summary row.
 
-    With ``events`` (an :class:`~sigint.events.EventLog`) each monitor's events are added to the log."""
+    With ``events`` (an :class:`~sigint.events.EventLog`) each monitor's events are added to the log. One that
+    was over before ``over_before`` is kept but not sent. ``judge_held=False`` leaves the limits that ``hold`` to the
+    caller, who has more to read before :func:`check_held` can tell what lasted."""
     from .templates import AssetMonitor
 
     present = [t for t in a.tags.values() if t in data.columns]
@@ -636,8 +649,13 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
     if a.template and any(m.source != "discovered" for m in a.monitors):
         am = AssetMonitor(a.id, a.template, a.tag_map, setpoints=a.setpoints, params=a.params, store=monitor_store)
         frame = am.frame(raw)
+    held = {f"limits:{r}": r for r in a.holds()}
+    if held and judge_held:
+        found, failed = check_held(a, _utc_ts(data.index.max()), events, data, over_before)
+        ran, n_events, errors = ran + len(found), n_events + sum(found.values()), errors + len(failed)
+        per |= held_report(found, failed)
     for m in a.monitors:
-        if m.status != "fitted":
+        if m.status != "fitted" or m.name in held:
             continue
         X = raw if (frame is None or m.source == "discovered") else frame
         if m.columns and set(m.columns) <= set(X.columns):
@@ -667,7 +685,8 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
                               through=res.scores.index.max(), notify=not res.details.get("provisional"),
                               entity=a.entity, asset_name=a.name, upstream=a.upstream,
                               time_to_threshold=getattr(mon.pipeline.detector, "time_to_threshold", None),
-                              paired=pairs.get(m.name), reading=_past_limit(a, m, X, res.scores.index.max()))
+                              paired=pairs.get(m.name), over_before=over_before,
+                              reading=_past_limit(a, m, X, res.scores.index.max()))
         except Exception as e:  # one failing monitor must not stop the asset
             errors += 1
             per[m.name] = {"error": f"{type(e).__name__}: {e}"[:300]}
@@ -721,6 +740,81 @@ def check_silence(a: Asset, now: Any, events: Any) -> list[str]:
         events.record(a.id, f"silent:{role}", ev, None, tags=[tag] if tag else [], through=now, entity=a.entity,
                       asset_name=a.name, upstream=a.upstream)
     return out
+
+
+def check_held(a: Asset, now: Any, events: Any, data: pd.DataFrame | None = None,
+               over_before: Any = None) -> tuple[dict[str, int], dict[str, str]]:
+    """Judge each limit that ``holds``: its tag reports only when it changes, so its last reading is taken to last until
+    the next one. A door that opened and has said nothing since is still open, and alerts once that has lasted for the
+    limit's ``on_delay``. A monitor can't see that, because it judges only the readings it gets.
+
+    ``data`` is what was just read; without it the last readings are carried on to ``now``. What was read last is kept
+    on the asset, so a restart forgets nothing and a reading that comes late still counts if it is the newest. Returns
+    the events per role, and what went wrong per role: one that fails keeps what it knew, and stops no other."""
+    out: dict[str, int] = {}
+    failed: dict[str, str] = {}
+    entries = {m.name: m for m in a.monitors if m.status == "fitted"}
+    for role, lim in a.holds().items():
+        m = entries.get(f"limits:{role}")
+        if m is None:
+            continue
+        try:
+            n = _check_held(a, role, lim, m, now, events, data, over_before)
+        except Exception as e:
+            failed[role] = f"{type(e).__name__}: {e}"[:300]
+        else:
+            if n is not None:
+                out[role] = n
+    return out, failed
+
+
+def held_report(found: dict[str, int], failed: dict[str, str]) -> dict[str, Any]:
+    """What :func:`check_held` returned, as an asset's ``last_run`` keeps it per monitor."""
+    return {f"limits:{r}": {"events": n} for r, n in found.items()} | {f"limits:{r}": {"error": e} for r, e in failed.items()}
+
+
+def _check_held(a: Asset, role: str, lim: dict[str, Any], m: Any, now: Any, events: Any, data: pd.DataFrame | None,
+                over_before: Any) -> int | None:
+    from .detectors.univariate import RangeCheck
+
+    tag = a.tags[role]
+    check = RangeCheck(low=lim.get("low"), high=lim.get("high"))
+    delay = pd.Timedelta(lim.get("on_delay") or 0)
+    st = dict(a.holding.get(tag) or {})
+    at = _utc_ts(st["at"]) if st else None
+    readings = [(at, float(st["value"]))] if at is not None else []
+    if data is not None and tag in data.columns:
+        new = data[tag].dropna()
+        readings += [(t, float(v)) for t, v in zip(map(_utc_ts, new.index), new, strict=True) if at is None or t > at]
+    if not readings:
+        return None
+    scores = check._score_series(pd.Series([v for _, v in readings]))
+    through = max(_utc_ts(now), readings[-1][0], *([_utc_ts(st["through"])] if st else []))
+    since = _utc_ts(st["since"]) if st.get("since") else None  # when it went outside, if it still was
+    runs: list[dict[str, Any]] = []
+    for i, (t, _) in enumerate(readings):
+        if scores[i] <= 0:
+            since = None
+            continue
+        until = readings[i + 1][0] if i + 1 < len(readings) else through
+        if since is None or not runs:
+            since = since or t
+            runs.append({"start": since, "end": until, "peak_score": float(scores[i]), "peak_time": t, "n_points": 0})
+        runs[-1]["end"] = until
+        runs[-1]["n_points"] += int(t != at)
+        if scores[i] > runs[-1]["peak_score"]:
+            runs[-1] |= {"peak_score": float(scores[i]), "peak_time": t}
+    holding = {"value": readings[-1][1], "at": str(readings[-1][0]), "through": str(through),
+               "since": str(since) if since is not None else None}
+    runs = [r for r in runs if r["end"] - r["start"] >= delay]
+    if events is not None:
+        if since is None:  # a run that ended with the last reading is over, not still going at ``through``
+            through += pd.Timedelta("1us")
+        events.record(a.id, m, pd.DataFrame(runs) if runs else None, 0.5, tags=[tag], through=through,
+                      entity=a.entity, asset_name=a.name, upstream=a.upstream, over_before=over_before,
+                      heard=readings[-1][0])
+    a.holding[tag] = holding  # last, so what couldn't be recorded is judged again
+    return len(runs)
 
 
 # ---------------------------------------------------------------------------- helpers

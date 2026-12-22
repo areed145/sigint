@@ -354,7 +354,7 @@ class Runner:
         row["cursor"] = a.cursor
         latest = self.registry.get(a.id)  # keep a status change made while this asset was running
         if latest is not None:
-            a.status, a.dropped = latest.status, latest.dropped
+            a.status, a.dropped, a.held = latest.status, latest.dropped, latest.held
             self.registry.put(a)
         return row
 

@@ -173,6 +173,7 @@ def forecasts_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 BUSY = "being run now"
+HELD = "paused by a person"
 
 
 class Claimed(ValueError):
@@ -253,9 +254,12 @@ class LatticeAssets:
 
     @classmethod
     def from_file(cls, path: str, state_url: str | None) -> LatticeAssets:
+        from .setups import Setups
         from .state import make_store
 
-        return cls(LatticeAssetConfig.load(path), AssetRegistry.from_url(state_url), make_store(state_url))
+        registry, store = AssetRegistry.from_url(state_url), make_store(state_url)
+        setups = Setups(state_url, registry, store)  # a setup keeps an asset only while it is there and names it
+        return cls(LatticeAssetConfig.load(path), registry, store, holder=lambda a: setups.holder(a, None))
 
     # -- Lattice reads --------------------------------------------------------------------------------------
     def _api(self, path: str, **q: Any) -> Any:
@@ -439,7 +443,7 @@ class LatticeAssets:
 
     def _holder(self, a: Asset) -> str | None:
         other = a.source.get("setup")
-        return f"{other}'s setup" if other != self.setup and other is not None and a.status != "paused" else None
+        return f"{other}'s setup" if other != self.setup and other is not None and not a.dropped else None
 
     def due(self) -> bool:
         # after a failure in a minute, then two, four ... up to ``refresh``: reading a Lattice that is down is slow
@@ -502,8 +506,14 @@ class LatticeAssets:
                     self.registry.put(old)
                 if old.status != "paused":
                     return {"asset": asset_id, "entity": eid, "result": "updated", "tags": len(tags)}
+            old = self.registry.get(asset_id) or old  # a person may have paused or resumed it meanwhile
             whole = not missing and not unread
             note = {"note": "; ".join(old.reasons)} if old.reasons else {}  # still waiting for a person: keep saying so
+            if old.held:
+                if old.dropped:  # it is back, and still paused
+                    self.registry.set_status(asset_id, "paused")
+                row = {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags)}
+                return {**row, "status": "paused", "note": "; ".join([HELD, *old.reasons])}
             if old.status == "paused" and (whole or old.dropped):
                 self.registry.set_status(asset_id, "active" if whole else "review")
                 return {"asset": asset_id, "entity": eid, "result": "resumed", "tags": len(tags), **({} if whole else note)}
@@ -584,7 +594,9 @@ class LatticeAssets:
         a.reasons += reasons
         if not a.monitors or not any(m.status == "fitted" for m in a.monitors):
             a.reasons.append("nothing could be monitored")
-        a.status = "review" if a.reasons else "active"
+        latest = self.registry.get(asset_id)  # a person may have paused or resumed it meanwhile
+        a.held = latest is not None and latest.held
+        a.status = "paused" if a.held else "review" if a.reasons else "active"
         if a.reasons and old is not None and old.status == "active":
             state = "only partly" if a.partly_watched else "no longer"
             log.warning("%s is %s watched: %s", asset_id, state, "; ".join(a.reasons))
@@ -596,5 +608,5 @@ class LatticeAssets:
             "tags": len(tags),
             "monitors": len(a.monitors),
             "status": a.status,
-            **({"note": "; ".join(a.reasons)} if a.reasons else {}),
+            **({"note": "; ".join([HELD] * a.held + a.reasons)} if a.held or a.reasons else {}),
         }

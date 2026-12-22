@@ -409,6 +409,12 @@ def test_console_goes_to_another_piece(tmp_path, monkeypatch):
         app = SigintTUI(f"sqlite:///{tmp_path}/s.db", refresh=0, splash=False)
         async with app.run_test(size=(48, 34)) as pilot:
             await pilot.pause(0.2)
+            await pilot.press("n")  # from onboarding, which has the whole screen
+            await pilot.pause(0.2)
+            await pilot.press("f9")
+            assert type(app.screen).__name__ == "Switcher"
+            await pilot.press("escape", "escape")
+            await pilot.pause(0.2)
             await pilot.press("0", "2", "1")  # 2 is this one
             await pilot.pause(0.2)
             assert opened == ["http://nuc:8110"] and len(app.screen_stack) == 1

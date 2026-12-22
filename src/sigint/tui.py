@@ -437,6 +437,8 @@ class SigintTUI(Switching):
         self.query_one("#status", Static).update(line)
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
+        if action == "switch" and not isinstance(self.screen, ModalScreen):
+            return super().check_action(action, parameters)  # from Explore and Onboard too: they are screens of their own
         if len(self.screen_stack) > 1 and action not in ("quit",):
             return False  # the main screen's keys sleep while onboarding or a dialog is open
         return super().check_action(action, parameters)

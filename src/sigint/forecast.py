@@ -14,6 +14,9 @@ for every configured setpoint. As a detector its score is the highest
 crossing probability (0..1), so ``detect`` flags "developing" excursions
 before the alarm would fire; :meth:`SetpointForecaster.forecast` returns a
 human/agent-readable status for the latest state.
+
+:class:`TrendForecaster` answers the same question with nothing to learn first: a straight line through the
+last ``window`` of readings. It is what an asset from Lattice gets when it asks for a ``forecast``.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from .base import to_seconds
+from .base import StreamingDetector, to_seconds
 from .detectors.kalman import KalmanDetector
 
 
@@ -153,3 +156,105 @@ class SetpointForecaster(KalmanDetector):
         sd = np.sqrt(p00 + 2 * hs * p01 + hs * hs * p11 + self._s_q * hs + qs * hs**3 / 3 + self._s_r)
         idx = (pd.to_datetime(self._s_t + hs, unit="s", utc=True) if self._s_t is not None else pd.RangeIndex(steps))
         return pd.DataFrame({"mean": mean, "lo90": mean - 1.645 * sd, "hi90": mean + 1.645 * sd}, index=idx)
+
+
+class TrendForecaster(StreamingDetector):
+    """Will a tag cross ``low`` or ``high`` within ``horizon``, if its recent trend goes on? Needs no history.
+
+    The trend is the median slope between the last ``window`` of readings (Theil-Sen), so an outlier or a single
+    step doesn't look like one. A forecast starts when even the slowest trend the readings support (``z`` standard
+    errors slower than the median) crosses within ``horizon``, and lasts until the median trend no longer does, so
+    noise doesn't start it or make it flicker. It never starts once the value is past the threshold, which a
+    :class:`~sigint.detectors.univariate.RangeCheck` says better, but one that started before goes on until the
+    value is back.
+
+    The score is ``horizon`` over the time left, from 1 (the whole horizon) to 4 (a quarter of it or less, or
+    already past), and 0 without a forecast.
+
+    Parameters
+    ----------
+    low, high: the thresholds (either or both).
+    horizon:   how far ahead to look.
+    window:    how much of the past makes the trend (default: a quarter of the horizon). Longer than the tag's
+               normal cycles, and long enough to hold a dozen readings or more.
+    z:         how sure to be that it is a trend.
+    """
+
+    name = "trend_forecast"
+    default_threshold = 0.5
+    _MIN_READINGS = 6
+    _MAX_POINTS = 60  # a longer window is averaged down to this many points: every pair of them is compared
+
+    def __init__(self, low: float | None = None, high: float | None = None, horizon: Any = "6h", window: Any = None,
+                 z: float = 3.0):
+        self.low = low
+        self.high = high
+        self.horizon = horizon
+        self.window = window
+        self.z = z
+        self.reset()
+
+    def reset(self) -> None:
+        self._s_buf: list = []  # [seconds, value], the last window
+        self._s_on = False
+        self._s_eta: float | None = None  # seconds left at the median trend, while a forecast is on
+        self._s_n = 0
+
+    def _seconds(self, v: Any) -> float:
+        return float(v) if isinstance(v, (int, float)) else pd.Timedelta(v).total_seconds()
+
+    def update(self, x: Any, t: Any = None) -> float:
+        y = float(x) if x is not None else math.nan
+        if not math.isfinite(y):
+            return math.nan
+        ts = to_seconds(t)
+        self._s_n += 1
+        now = ts if ts is not None else float(self._s_n)
+        horizon = self._seconds(self.horizon)
+        window = self._seconds(self.window) if self.window is not None else horizon / 4
+        self._s_buf = [p for p in self._s_buf if p[0] > now - window]
+        self._s_buf.append([now, y])
+        buf = np.asarray(self._s_buf, dtype=float)
+        if len(buf) < self._MIN_READINGS or buf[-1, 0] - buf[0, 0] < window * 2 / 3:
+            self._s_on, self._s_eta = False, None  # just started, or back from a gap: no trend to speak of
+            return 0.0
+        recent = float(np.median(buf[-3:, 1]))
+        past = (self.low is not None and recent <= self.low) or (self.high is not None and recent >= self.high)
+        if past:
+            self._s_eta = 0.0 if self._s_on else None
+            return 4.0 if self._s_on else 0.0
+        level, slope, slowest = self._trend(buf, now)
+        eta = self._eta(level, slope)
+        self._s_on = eta <= horizon if self._s_on else self._eta(level, slowest) < horizon
+        self._s_eta = eta if self._s_on else None
+        return min(4.0, max(1.0, horizon / max(eta, 1e-9))) if self._s_on else 0.0
+
+    def _trend(self, buf: np.ndarray, now: float) -> tuple[float, float, float]:
+        """``(level now, median slope, the slowest slope the readings support)``; the last is 0 if they support none."""
+        if len(buf) > self._MAX_POINTS:
+            buf = np.array([part.mean(axis=0) for part in np.array_split(buf, self._MAX_POINTS)])
+        t, y = buf[:, 0] - now, buf[:, 1]
+        i, j = np.triu_indices(len(t), 1)
+        dt = t[j] - t[i]
+        slopes = np.sort((y[j] - y[i])[dt > 0] / dt[dt > 0])
+        n, pairs = len(t), len(slopes)
+        slope = float(np.median(slopes))
+        # the confidence interval of a median slope, from the spread of Kendall's S under no trend
+        half = self.z * math.sqrt(n * (n - 1) * (2 * n + 5) / 18) / 2
+        lo = slopes[max(0, math.floor(pairs / 2 - half))]
+        hi = slopes[min(pairs - 1, math.ceil(pairs / 2 + half))]
+        slowest = float(lo) if lo > 0 else (float(hi) if hi < 0 else 0.0)
+        return float(np.median(y - slope * t)), slope, slowest
+
+    def _eta(self, level: float, slope: float) -> float:
+        """Seconds until ``level`` crosses the threshold it is heading for, or infinity."""
+        if slope < 0 and self.low is not None:
+            return max(level - self.low, 0.0) / -slope
+        if slope > 0 and self.high is not None:
+            return max(self.high - level, 0.0) / slope
+        return math.inf
+
+    @property
+    def time_to_threshold(self) -> float | None:
+        """Seconds until the threshold is crossed as of the last reading (0 when past it); None without a forecast."""
+        return self._s_eta

@@ -623,7 +623,8 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
             if X.empty:
                 continue
         try:
-            res = Monitor(m.monitor_id, store=monitor_store).process(X)
+            mon = Monitor(m.monitor_id, store=monitor_store)
+            res = mon.process(X)
             ev = res.details.get("events")
             n_ev = 0 if ev is None else len(ev)
             n_al = len(res.details.get("alerts", []))
@@ -640,7 +641,8 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
                 cols = m.columns or list(a.tags.values())
                 events.record(a.id, m, ev, res.threshold, tags=[c for c in cols if c in raw.columns] or present,
                               through=res.scores.index.max(), notify=not res.details.get("provisional"),
-                              entity=a.entity, asset_name=a.name, upstream=a.upstream)
+                              entity=a.entity, asset_name=a.name, upstream=a.upstream,
+                              time_to_threshold=getattr(mon.pipeline.detector, "time_to_threshold", None))
         except Exception as e:  # one failing monitor must not stop the asset
             errors += 1
             per[m.name] = {"error": f"{type(e).__name__}: {e}"[:300]}

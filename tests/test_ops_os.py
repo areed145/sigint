@@ -853,3 +853,106 @@ def test_a_second_excursion_soon_after_the_first_opens_again(tmp_path):
         run_asset(la.registry.get("lake-bedroom"), df, la.store, la.registry, events=log)
     assert [tr for tr, _ in got] == ["open", "close", "open", "close"]
     assert len({i for _, i in got}) == 1  # one event, opened twice
+
+
+# -- forecasts of a limit (relay#114) ----------------------------------------------------------------------------------
+WELL = {"entity": "el=GL-01", "id": "gl-01"}
+FORECAST = {"forecast": {"casing_p": {"low": 300, "horizon": "6h", "on_delay": "45min"}}}
+
+
+def _loading(hours: float = 12, start: float = 3, rate: float = 38, seed: int = 0) -> pd.Series:
+    """A well read every 5 minutes: steady near 520, then falling ``rate`` an hour from ``start`` hours in."""
+    idx = pd.date_range("2026-12-20", periods=int(hours * 12), freq="5min")
+    h = np.arange(len(idx)) / 12
+    noise = np.random.default_rng(seed).normal(0, 8, len(idx))
+    return pd.Series(520 - rate * np.clip(h - start, 0, None) + noise, index=idx)
+
+
+def _watch(tmp_path, spec: dict[str, Any], values: pd.Series, every: int = 3) -> tuple[list[Alert], EventLog, list[Any]]:
+    """Run one well over ``values``, ``every`` readings at a time; the alerts sent, the log, and when each was sent."""
+    la = _assets(tmp_path, _field(), WELL | spec, tag_scheme="scada", role_attribute="attribute")
+    assert la.sync()[0]["status"] == "active"
+    got: list[Alert] = []
+    at: list[Any] = []
+
+    class Sink:
+        book = AlarmBook([AlarmRecord(id="casing", match={"monitor": "*:casing_p"}, severity="major", response="Look",
+                                      respond_within="4h")])
+
+        def send(self, a: Alert) -> None:
+            got.append(a)
+            at.append(now)
+
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/ev.db", namespace="events"), sinks=[Sink()])
+    for i in range(0, len(values), every):
+        part = values.iloc[i:i + every]
+        now = part.index[-1]
+        run_asset(la.registry.get("gl-01"), part.to_frame("GL-01.cp"), la.store, la.registry, events=log)
+    return got, log, at
+
+
+def test_a_slow_decline_alarms_hours_before_its_limit(tmp_path, book):
+    v = _loading()
+    got, log, at = _watch(tmp_path, FORECAST | {"limits": {"casing_p": {"low": 300, "on_delay": "30min"}}}, v)
+    opened = {a.details["monitor"]: (a, t) for a, t in zip(got, at) if a.transition == "open"}
+    first, when = opened["forecast:casing_p"]
+    crossed = v.index[v.to_numpy() < 300][0]
+    assert crossed - when > pd.Timedelta(hours=3)
+    assert first.kind == "forecast" and "crosses its threshold in" in first.message
+    left = pd.Timedelta(seconds=alert_payload(first, book)[1]["time_to_threshold_s"])
+    assert abs(when + left - crossed) < pd.Timedelta(hours=1.5)
+    limit, _ = opened["limits:casing_p"]  # the same problem, not a second one
+    assert limit.details["consequence_of"] == first.id and limit.details["root_entity"] == "w1"
+    assert [e.monitor for e in log.all() if e.open and not e.consequence_of] == ["forecast:casing_p"]
+
+
+def test_a_forecast_ends_when_the_value_turns_back(tmp_path):
+    down = _loading(hours=6)
+    level = float(down.iloc[-12:].mean())
+    flat = pd.Series(level + np.random.default_rng(1).normal(0, 8, 60),
+                     index=pd.date_range(down.index[-1], periods=61, freq="5min")[1:])
+    got, *_ = _watch(tmp_path, FORECAST, pd.concat([down, flat]))
+    assert [a.transition for a in got if a.transition != "escalate"] == ["open", "close"]
+
+
+def test_steady_noise_and_a_step_are_not_a_trend(tmp_path):
+    steady = _loading(hours=24 * 7, rate=0) - 180  # a week at 340, noise of 8, threshold 300
+    step = steady.copy()
+    step.iloc[1000:] += 160
+    assert _watch(tmp_path, FORECAST, steady, every=2000)[0] == []
+    (tmp_path / "b").mkdir()
+    assert _watch(tmp_path / "b", FORECAST, step.iloc[::-1].set_axis(step.index), every=2000)[0] == []
+
+
+def test_a_sudden_loss_is_the_limits_alarm_only(tmp_path):
+    v = _loading(rate=0)
+    v.iloc[60:] = 0.0
+    got, *_ = _watch(tmp_path, FORECAST | {"limits": {"casing_p": {"low": 300, "on_delay": "30min"}}}, v)
+    assert [(a.transition, a.details["monitor"], a.details["consequence_of"]) for a in got] == [
+        ("open", "limits:casing_p", None)]
+
+
+def test_a_forecast_takes_its_limits_threshold_and_a_new_one_refits(tmp_path):
+    spec = {"limits": {"casing_p": {"low": 300}}, "forecast": {"casing_p": {"horizon": "6h"}}}
+    la = _assets(tmp_path, _field(), WELL | spec, tag_scheme="scada", role_attribute="attribute")
+    la.sync()
+    assert [m.name for m in la.registry.get("gl-01").monitors] == ["forecast:casing_p", "limits:casing_p"]
+    assert la.sync()[0]["result"] == "unchanged"
+    la.cfg.assets[0]["limits"]["casing_p"]["low"] = 320
+    assert la.sync()[0]["result"] == "updated"
+    assert la.registry.get("gl-01").source["forecast"]["casing_p"]["low"] == 320
+
+
+def test_a_place_can_have_only_a_forecast(tmp_path):
+    la = _assets(tmp_path, _house(), {k: v for k, v in ROOM.items() if k != "limits"}
+                 | {"forecast": {"temperature": {"low": 60, "horizon": "6h"}}})
+    assert la.sync()[0]["status"] == "active"
+    assert [m.name for m in la.registry.get("lake-bedroom").monitors] == ["forecast:temperature"]
+
+
+@pytest.mark.parametrize("fc, says", [({"horizon": "6h"}, "low or a high"), ({"low": 1}, "needs a horizon"),
+                                      ({"low": 1, "horizon": "soon"}, "duration"),
+                                      ({"low": 1, "horizon": "6h", "windw": "1h"}, "no windw")])
+def test_a_forecast_that_cannot_work_is_refused(fc, says):
+    with pytest.raises(ValueError, match=says):
+        LatticeAssetConfig(url="http://x", assets=[{"entity": "a=1", "forecast": {"t": fc}}])

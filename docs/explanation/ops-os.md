@@ -64,6 +64,35 @@ The sync is idempotent. A change in the asset's tags or in the limits refits its
 paused, never deleted. `sigint ops lattice-sync` runs it once and prints what changed; `sigint serve` runs it at start
 and every `refresh`, and `/health/scheduler` shows the last result.
 
+## Forecasts
+
+A limit says nothing about a slow problem until it is crossed. `forecast` watches the trend, so the alert comes while
+there is still time to act:
+
+```yaml
+limits:
+  gas_rate: {low: 300, on_delay: 30min}
+forecast:
+  gas_rate: {horizon: 6h, on_delay: 45min}
+```
+
+| Key | Meaning |
+|---|---|
+| `low`, `high` | The threshold to look ahead to. Without either, the role's thresholds in `limits` |
+| `horizon` | Alert when the trend crosses the threshold within this long. Required |
+| `window` | How much of the past makes the trend. Default: a quarter of the horizon |
+| `on_delay` | How long the forecast has to hold before it alerts. Default: at once |
+
+Each becomes a `forecast:<role>` monitor (the `trend_forecast` detector), which needs no history either. An outlier, a
+single step or noise doesn't start it. Set `window` longer than the tag's normal cycles, such as a compressor's or a
+defrost's, and long enough to hold a dozen readings or more. Set `on_delay` longer than the tag takes to settle after a
+restart.
+
+The alert carries `time_to_threshold_s`, how long is left at the current trend, and closes when the trend no longer
+gets there. It needs an alarm record of its own: match `forecast:gas_rate`, or `"*:gas_rate"` for both. A limit crossed
+while its forecast is alerting is marked as that alert's consequence, like any knock-on, so a Dispatch trigger with
+`group_by: data.root_entity` puts both on one case. Give that trigger a `window` longer than the horizon.
+
 ## Silent sensors
 
 A limit only judges the readings it gets, so a dead sensor looks the same as a quiet one. `silent_after` on a limit says

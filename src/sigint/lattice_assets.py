@@ -44,7 +44,7 @@ that long.
 
 Each becomes a ``forecast:<role>`` monitor (:class:`sigint.forecast.TrendForecaster`) that alerts when the last
 ``window`` of readings (default a quarter of the horizon) are on course to cross within ``horizon``. It needs no history
-either. A limit crossed while its forecast is alerting is marked as that alert's consequence.
+either. A limit and its forecast are one problem: whichever alerts second is marked as the other's consequence.
 
 Every alert carries the asset's Lattice id, so Dispatch's case, Conn's panel and Seer's answer all name the same thing.
 
@@ -139,7 +139,10 @@ def forecasts_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """An entry's forecasts by role, each with its thresholds (its own, else its limit's); ValueError if one can't work."""
     out: dict[str, dict[str, Any]] = {}
     for role, given in (spec.get("forecast") or {}).items():
-        fc, where = dict(given or {}), f"forecast.{role}"
+        where = f"forecast.{role}"
+        if not isinstance(given, dict):
+            raise ValueError(f"{where} needs a horizon and the like, such as {{horizon: 6h}}, not {given!r}")
+        fc = dict(given)
         unknown = sorted(set(fc) - {"low", "high", "horizon", "window", "on_delay"})
         if unknown:
             raise ValueError(f"{where} has no {', '.join(unknown)}: it takes low, high, horizon, window and on_delay")
@@ -154,7 +157,8 @@ def forecasts_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
             if fc.get(k) is None:
                 continue
             try:
-                ok = pd.Timedelta(str(fc[k])) > pd.Timedelta(0)
+                # a bare number would be read as nanoseconds
+                ok = not re.fullmatch(r"[\d.\s]+", str(fc[k])) and pd.Timedelta(str(fc[k])) > pd.Timedelta(0)
             except ValueError:
                 ok = False
             if not ok:
@@ -407,7 +411,8 @@ class LatticeAssets:
         name = str(ent.get("name") or eid).split("/", 1)[-1]
         limits = {str(r): dict(v or {}) for r, v in (spec.get("limits") or {}).items()}
         forecasts = forecasts_of(spec)
-        missing = sorted((set(limits) | set(forecasts)) - set(tags))
+        missing = sorted(set(limits) - set(tags))
+        unread = sorted(set(forecasts) - set(tags) - set(missing))
         want: dict[str, Any] = {"ref": ref, "lattice": self.cfg.namespace, "limits": limits}
         if forecasts:
             want["forecast"] = forecasts
@@ -415,7 +420,9 @@ class LatticeAssets:
             want["site"] = str(spec["site"])
         reasons = list(notes)
         if missing:
-            reasons.append(f"no tag for {', '.join(missing)} in Lattice")
+            reasons.append(f"no tag for limit(s) {', '.join(missing)} in Lattice")
+        if unread:
+            reasons.append(f"no tag for forecast(s) {', '.join(unread)} in Lattice")
         old = self.registry.get(asset_id)
         upstream = self.upstream_of(eid, old.upstream if old is not None else [])
         same = old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name
@@ -425,7 +432,7 @@ class LatticeAssets:
                 self.registry.put(old)
                 if old.status != "paused":
                     return {"asset": asset_id, "entity": eid, "result": "updated", "tags": len(tags)}
-            if old.status == "paused" and not missing:
+            if old.status == "paused" and not missing and not unread:
                 self.registry.set_status(asset_id, "active")
                 return {"asset": asset_id, "entity": eid, "result": "resumed", "tags": len(tags)}
             note = {"note": "; ".join(old.reasons)} if old.reasons else {}  # still waiting for a person: keep saying so

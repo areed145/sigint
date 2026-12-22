@@ -13,9 +13,9 @@ event and monitor:
 
 An event that opens while an alert is active on something upstream of its asset (``Asset.upstream``, read from Lattice)
 is marked as its consequence: ``consequence_of`` names the first alert of the chain and ``root_entity`` what that one is
-about. It is marked, never dropped: whoever reads the alert decides what to do with it. A limit crossed while the
-asset's own forecast of it (``forecast:<role>`` for ``limits:<role>``) is active is marked the same way: it is the
-problem the forecast was about, not a second one.
+about. It is marked, never dropped: whoever reads the alert decides what to do with it. A limit and the
+asset's own forecast of it (``limits:<role>`` and ``forecast:<role>``) are one problem, so whichever alerts second is
+marked the same way.
 
 What Sigint does not keep here, by design: who was told, who acknowledged, tickets. Those belong downstream (see
 *The boundary*); the sinks hand each opened, escalated and closed event over to them.
@@ -130,25 +130,29 @@ def _ts(v: Any) -> pd.Timestamp | None:
 
 
 def root_of(rec: EventRecord, events: list[EventRecord], upstream: list[str],
-            raised: Callable[[EventRecord], bool] = lambda e: True) -> tuple[str, str | None] | None:
+            raised: Callable[[EventRecord], bool] = lambda e: True, paired: str | None = None) -> tuple[str, str | None] | None:
     """The ``(event id, entity)`` at the root of the chain ``rec`` is a knock-on of, or None when nothing upstream of it
     was alerting when it started.
 
     Upstream alerts are compared by when they were active, not by whether they are open now, so a backlog scored in one
     go gives the same answer as live data. Of several, the latest to start is the likeliest cause (one that has been
     open for days caused nothing new), and its own mark is followed, so every alert in a chain names the first-out.
+    ``paired`` is the asset's other monitor of the same threshold (a limit's forecast, a forecast's limit): whichever
+    was sent first is the cause if the two overlap, since they are one problem.
     An event nobody was told about can't be a cause: a provisional monitor's, one a person called false, or one
     ``raised`` says no to."""
     up, start = set(upstream) - {rec.entity}, _ts(rec.start)
-    foretold = f"forecast:{rec.monitor.split(':', 1)[1]}" if rec.monitor.startswith("limits:") else None
 
     def active_at(e: EventRecord, t: pd.Timestamp) -> bool:
         began, ended = _ts(e.start), _ts(e.end)
         return began is not None and began <= t and (e.open or (ended is not None and ended >= t))
 
-    active = [e for e in events if start is not None and e.id != rec.id and e.sent
-              and (e.entity in up or (e.asset == rec.asset and e.monitor == foretold))
-              and e.label != "false" and active_at(e, start) and raised(e)]
+    def overlaps(e: EventRecord) -> bool:
+        return _ts(e.start) <= _ts(rec.end) and (e.open or _ts(e.end) >= start)
+
+    active = [e for e in events if start is not None and e.id != rec.id and e.sent and e.label != "false"
+              and ((e.entity in up and active_at(e, start))
+                   or (paired is not None and e.asset == rec.asset and e.monitor == paired and overlaps(e))) and raised(e)]
     if not active:
         return None
     cause = max(active, key=lambda e: (_ts(e.start), e.id))
@@ -236,11 +240,12 @@ class EventLog:
                tags: list[str] | None = None, through: Any = None, notify: bool = True,
                entity: str | None = None, asset_name: str | None = None,
                upstream: list[str] | None = None,
-               time_to_threshold: float | None = None) -> list[tuple[str, EventRecord]]:
+               time_to_threshold: float | None = None, paired: str | None = None) -> list[tuple[str, EventRecord]]:
         """Add one monitor's events from one run. ``through`` is the last timestamp scored: an event that reaches
         it is left open. ``upstream`` is the Lattice ids whose failure reaches this asset: an event that opens while
         one of them is alerting is marked as its consequence (:func:`root_of`). ``time_to_threshold`` is a forecast's
-        seconds left at ``through``, kept on the event while it is open. Returns the transitions,
+        seconds left at ``through``, kept on the event while it is open. ``paired`` is the asset's other monitor of the
+        same threshold, a limit's forecast or a forecast's limit. Returns the transitions,
         ``("open" | "escalate" | "close", record)``, already sent to the sinks (unless ``notify`` is False: a
         provisional monitor's events are kept but not sent)."""
         name, mid = getattr(monitor, "name", str(monitor)), getattr(monitor, "monitor_id", str(monitor))
@@ -290,7 +295,7 @@ class EventLog:
                                       points=int(e.get("n_points", 0) or 0), open=still, entity=entity,
                                       name=asset_name, sent=notify,
                                       time_to_threshold_s=time_to_threshold if still else None)
-                    if (root := root_of(rec, every, upstream or [], self._raised)) is not None:
+                    if (root := root_of(rec, every, upstream or [], self._raised, paired)) is not None:
                         rec.consequence_of, rec.root_entity = root
                     out.append(("open", rec))
                     if not still:

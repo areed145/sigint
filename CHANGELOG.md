@@ -7,7 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `forecast` on a Lattice asset: Sigint opens a `forecast:<role>` alert when a tag's recent trend crosses a threshold within a horizon, hours before the limit alarms, with `time_to_threshold_s` on the alert. A limit crossed while its forecast is alerting is marked as its consequence. The new `trend_forecast` detector behind it needs no history (areed145/relay#114).
+- `forecast` on a Lattice asset: Sigint opens a `forecast:<role>` alert when a tag's recent trend crosses a threshold within a horizon, hours before the limit alarms, with `time_to_threshold_s` on the alert. A limit and its forecast are one problem: whichever alerts second is marked as the other's consequence. The new `trend_forecast` detector behind it needs no history (areed145/relay#114).
 - `silent_after` on a Lattice asset's limit: Sigint opens a `silent:<role>` event when the sensor has sent nothing for that long, and closes it when readings return. It covers a sensor that never reported, and a place left without one (areed145/relay#154).
 - Assets from Lattice by place and by kind, not only one by one: `place` finds a room's sensor for each limit and keeps the asset when the sensor is swapped, `select` follows every entity of a kind with given relations, and `role_attribute` names the Lattice attribute a tag's role is read from (areed145/relay#101).
 - Knock-on alarms (areed145/relay#98): an alert that opens while another is active on something upstream of it, along

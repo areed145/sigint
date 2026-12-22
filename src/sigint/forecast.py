@@ -164,7 +164,7 @@ class TrendForecaster(StreamingDetector):
     The trend is the median slope between the last ``window`` of readings (Theil-Sen), so an outlier or a single
     step doesn't look like one. A forecast starts when even the slowest trend the readings support (``z`` standard
     errors slower than the median) crosses within ``horizon``, and lasts until the median trend no longer does, so
-    noise doesn't start it or make it flicker. It never starts once the value is past the threshold, which a
+    random noise doesn't start it or make it flicker. It never starts once the value is past the threshold, which a
     :class:`~sigint.detectors.univariate.RangeCheck` says better, but one that started before goes on until the
     value is back.
 
@@ -199,6 +199,9 @@ class TrendForecaster(StreamingDetector):
         self._s_on = False
         self._s_eta: float | None = None  # seconds left at the median trend, while a forecast is on
         self._s_n = 0
+        self._s_at: float | None = None  # when the trend was last worked out, and the score then
+        self._s_score = 0.0
+        self._s_held: float | None = None  # since when a forecast has gone on without enough readings to judge it
 
     def _seconds(self, v: Any) -> float:
         return float(v) if isinstance(v, (int, float)) else pd.Timedelta(v).total_seconds()
@@ -212,17 +215,34 @@ class TrendForecaster(StreamingDetector):
         now = ts if ts is not None else float(self._s_n)
         horizon = self._seconds(self.horizon)
         window = self._seconds(self.window) if self.window is not None else horizon / 4
-        self._s_buf = [p for p in self._s_buf if p[0] > now - window]
-        self._s_buf.append([now, y])
-        buf = np.asarray(self._s_buf, dtype=float)
-        if len(buf) < self._MIN_READINGS or buf[-1, 0] - buf[0, 0] < window * 2 / 3:
-            self._s_on, self._s_eta = False, None  # just started, or back from a gap: no trend to speak of
-            return 0.0
-        recent = float(np.median(buf[-3:, 1]))
-        past = (self.low is not None and recent <= self.low) or (self.high is not None and recent >= self.high)
-        if past:
+        buf = self._s_buf
+        buf.append([now, y])
+        old = 0
+        while buf[old][0] <= now - window:
+            old += 1
+        del buf[:old]
+        if self._s_at is not None and 0 <= now - self._s_at < window / (2 * self._MAX_POINTS):
+            return self._s_score  # read every second: nothing has changed since the last look
+        self._s_at = now
+        self._s_score = self._judge(now, window, horizon)
+        return self._s_score
+
+    def _judge(self, now: float, window: float, horizon: float) -> float:
+        recent = float(np.median([p[1] for p in self._s_buf[-3:]]))
+        if (self.low is not None and recent <= self.low) or (self.high is not None and recent >= self.high):
+            self._s_held = None
             self._s_eta = 0.0 if self._s_on else None
             return 4.0 if self._s_on else 0.0
+        if len(self._s_buf) < self._MIN_READINGS or self._s_buf[-1][0] - self._s_buf[0][0] < window * 2 / 3:
+            # just started, or back from a gap: too little to start a forecast on, or, for a window, to end one
+            if self._s_on and self._s_held is None:
+                self._s_held = now
+            if self._s_held is not None and now - self._s_held <= window:
+                return 1.0
+            self._s_on, self._s_eta, self._s_held = False, None, None
+            return 0.0
+        self._s_held = None
+        buf = np.asarray(self._s_buf, dtype=float)
         level, slope, slowest = self._trend(buf, now)
         eta = self._eta(level, slope)
         self._s_on = eta <= horizon if self._s_on else self._eta(level, slowest) < horizon
@@ -239,8 +259,14 @@ class TrendForecaster(StreamingDetector):
         slopes = np.sort((y[j] - y[i])[dt > 0] / dt[dt > 0])
         n, pairs = len(t), len(slopes)
         slope = float(np.median(slopes))
+        # Readings that wander (each close to the one before) say less than as many independent ones: widen by how alike
+        # neighbors are once the trend is taken out (an AR(1) correction, as for Mann-Kendall on correlated data).
+        rest = y - slope * t
+        rest = rest - rest.mean()
+        power = float(rest @ rest)
+        alike = min(max(float(rest[1:] @ rest[:-1]) / power, 0.0), 0.95) if power > 1e-12 * float(y @ y) else 0.0
         # the confidence interval of a median slope, from the spread of Kendall's S under no trend
-        half = self.z * math.sqrt(n * (n - 1) * (2 * n + 5) / 18) / 2
+        half = self.z * math.sqrt(n * (n - 1) * (2 * n + 5) / 18 * (1 + alike) / (1 - alike)) / 2
         lo = slopes[max(0, math.floor(pairs / 2 - half))]
         hi = slopes[min(pairs - 1, math.ceil(pairs / 2 + half))]
         slowest = float(lo) if lo > 0 else (float(hi) if hi < 0 else 0.0)

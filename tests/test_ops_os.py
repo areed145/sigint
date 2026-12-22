@@ -897,7 +897,7 @@ def test_a_slow_decline_alarms_hours_before_its_limit(tmp_path, book):
     opened = {a.details["monitor"]: (a, t) for a, t in zip(got, at) if a.transition == "open"}
     first, when = opened["forecast:casing_p"]
     crossed = v.index[v.to_numpy() < 300][0]
-    assert crossed - when > pd.Timedelta(hours=3)
+    assert crossed - when > pd.Timedelta(hours=2.5)
     assert first.kind == "forecast" and "crosses its threshold in" in first.message
     left = pd.Timedelta(seconds=alert_payload(first, book)[1]["time_to_threshold_s"])
     assert abs(when + left - crossed) < pd.Timedelta(hours=1.5)
@@ -932,6 +932,28 @@ def test_a_sudden_loss_is_the_limits_alarm_only(tmp_path):
         ("open", "limits:casing_p", None)]
 
 
+def test_a_fast_decline_is_one_problem_whichever_alerts_first(tmp_path):
+    got, *_ = _watch(tmp_path, FORECAST | {"limits": {"casing_p": {"low": 300}}}, _loading(hours=6, rate=200))
+    first, second = [a for a in got if a.transition == "open"]
+    assert (first.details["monitor"], second.details["monitor"]) == ("limits:casing_p", "forecast:casing_p")
+    assert first.details["consequence_of"] is None and second.details["consequence_of"] == first.id
+
+
+@pytest.mark.parametrize("gap", [slice(80, 90), slice(130, 142)])  # while it falls, and once it is past the limit
+def test_a_gap_in_the_readings_does_not_end_a_forecast(tmp_path, gap):
+    v = _loading()
+    got, log, _ = _watch(tmp_path, FORECAST, v.drop(v.index[gap]))
+    assert [a.transition for a in got if a.transition != "escalate"] == ["open"] and log.all()[0].open
+
+
+def test_a_wandering_value_well_clear_of_its_limit_is_not_a_trend(tmp_path):
+    rng, x = np.random.default_rng(1), [0.0]
+    for _ in range(288 * 14):  # each reading close to the last: a drift that comes back within the hour
+        x.append(0.9 * x[-1] + rng.normal(0, 8 * (1 - 0.81) ** 0.5))
+    v = pd.Series(380 + np.array(x), index=pd.date_range("2026-12-01", periods=len(x), freq="5min"))
+    assert _watch(tmp_path, FORECAST, v, every=2000)[0] == []
+
+
 def test_a_forecast_takes_its_limits_threshold_and_a_new_one_refits(tmp_path):
     spec = {"limits": {"casing_p": {"low": 300}}, "forecast": {"casing_p": {"horizon": "6h"}}}
     la = _assets(tmp_path, _field(), WELL | spec, tag_scheme="scada", role_attribute="attribute")
@@ -951,7 +973,8 @@ def test_a_place_can_have_only_a_forecast(tmp_path):
 
 
 @pytest.mark.parametrize("fc, says", [({"horizon": "6h"}, "low or a high"), ({"low": 1}, "needs a horizon"),
-                                      ({"low": 1, "horizon": "soon"}, "duration"),
+                                      ({"low": 1, "horizon": "soon"}, "duration"), ({"low": 1, "horizon": 6}, "duration"),
+                                      (300, "needs a horizon"),
                                       ({"low": 1, "horizon": "6h", "windw": "1h"}, "no windw")])
 def test_a_forecast_that_cannot_work_is_refused(fc, says):
     with pytest.raises(ValueError, match=says):

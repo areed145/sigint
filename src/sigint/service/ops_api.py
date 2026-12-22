@@ -207,6 +207,11 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
     def alarms():
         return ops.setups.alarms()
 
+    @r.post("/alarms/try", summary="When an alarm that isn't saved would have gone off in the past (since, up to 31D). "
+                                   "Nothing is saved or sent")
+    def try_alarm(body: AlarmBody, since: str = "7D"):
+        return guard(ops.try_alarm, body.model_dump(by_alias=True, exclude_unset=True), since=since)
+
     @r.get("/alarms/{alarm_id}", summary="One alarm, with the version to send back when changing it")
     def alarm(alarm_id: str):
         return guard(ops.setups.alarm, alarm_id)

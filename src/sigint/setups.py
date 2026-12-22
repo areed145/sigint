@@ -38,7 +38,7 @@ from .alarm_records import ALARM, AlarmBook, AlarmRecord
 from .assets import Asset, AssetRegistry
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names, ref_of
 from .single_alarms import key_of, same_news, setup_of, tidy, whose
-from .state import StateStore, make_store
+from .state import MemoryStore, StateStore, make_store
 
 log = logging.getLogger("sigint.setups")
 _SITE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -333,13 +333,12 @@ class Setups:
         if not _SITE.fullmatch(alarm_id):
             raise ValueError(f"alarm {alarm_id!r} must be lowercase letters, digits, '-' or '_'")
         sent = tidy(alarm)
-        key, lat = key_of(alarm_id), self.lattice
-        defaults = {"namespace": lat.namespace, "tag_scheme": lat.tag_scheme, "role_attribute": lat.role_attribute} if lat else {}
+        key = key_of(alarm_id)
         with self._lock:
             others = self._kept()
             old = next((s for s in others if s.site == key), None)
             last = old.version if old else int(self.gone.get(key) or 0)  # a new one never takes a version that was used
-            setup = setup_of(alarm_id, sent, defaults, old.setup["assets"][0]["id"] if old else f"alarm-{alarm_id}")
+            setup = setup_of(alarm_id, sent, self._where(), old.setup["assets"][0]["id"] if old else f"alarm-{alarm_id}")
             records = records_of(key, setup)
             if last and not (old and same_news(old.setup, setup)):
                 setup["assets"][0]["id"] = f"alarm-{alarm_id}.{last + 1}"
@@ -362,6 +361,28 @@ class Setups:
             if was is not None and was.held and new is not None and not new.held:  # a person paused it, and still wants that
                 self.registry.set_status(new.id, "paused")
             return {"changed": changed, **self.alarm(alarm_id), "warnings": warnings}
+
+    def try_alarm(self, alarm: dict[str, Any], source: Any, since: str = "7D", until: Any = None, every: str = "15min"
+                  ) -> dict[str, Any]:  # fmt: skip
+        """When an alarm that isn't saved would have gone off in the past (:mod:`sigint.tryout`). It saves nothing, here or
+        anywhere, and sends nothing."""
+        from .tryout import times_off
+
+        key, name = key_of("try"), "try"
+        setup = setup_of(name, tidy(alarm), self._where(), name)
+        [record], reader = records_of(key, setup), self._reader(key, setup)
+        self._found(reader, setup["assets"][0])
+        registry, store = AssetRegistry(MemoryStore()), MemoryStore()
+        [row] = LatticeAssets(reader.cfg, registry, store, fetch=reader.fetch, setup=key, holder=lambda a: None).sync()
+        asset = registry.get(name)
+        if asset is None or asset.status != "active":
+            raise ConnectionError(f"it couldn't be tried: {row.get('note') or row['result']}")
+        return {"class": record.cls, "priority": record.priority, **times_off(asset, store, source, since, until, every)}
+
+    def _where(self) -> dict[str, str]:
+        """Where in Lattice an alarm looks when it doesn't say: where the assets file does."""
+        lat = self.lattice
+        return {"namespace": lat.namespace, "tag_scheme": lat.tag_scheme, "role_attribute": lat.role_attribute} if lat else {}
 
     def remove_alarm(self, alarm_id: str, version: int) -> dict[str, Any]:
         """Take ``version`` of an alarm away. Its asset is paused with its history kept, and an open alert closes at the

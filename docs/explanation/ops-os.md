@@ -154,6 +154,25 @@ its alarm record; one with no `response` is an alert rather than an alarm.
 - `DELETE /ops/alarms/<id>?version=3` takes it away. Its history stays, and an open alert closes at the next run.
 - `GET /ops/alarms` lists them with their versions and whether each is being watched.
 
+### Try it on the past
+
+`POST /ops/alarms/try?since=7D` takes the same body and says when the alarm would have gone off, before it is saved:
+
+```json
+{"class": "alarm", "priority": "high", "since": "2026-12-14T06:00:00+00:00", "until": "2026-12-21T06:00:00+00:00", "every_s": 900.0,
+ "times": [{"at": "2026-12-18T01:15:00+00:00", "start": "2026-12-18T01:00:00+00:00", "end": "2026-12-18T03:00:00+00:00"}],
+ "readings": {"count": 10081, "first": "2026-12-14T06:00:00+00:00", "last": "2026-12-21T06:00:00+00:00", "unit": "°F",
+              "drawn": [["2026-12-14T06:00:00+00:00", 69.8, 70.4]]}}
+```
+
+Each of `times` is an alert Sigint would have sent: `at` is when, `start` is when the trouble began, and `end` is null when it
+is still going on. `drawn` has the lowest and highest reading of each stretch, enough for a small chart. Check
+`readings.first` before you trust a quiet result: a sensor added yesterday has no week to try.
+
+The alarm runs as it does live, at the scheduler's pace, on what the historian holds (up to 31 days). Nothing is saved,
+published or paged. A trend is tried every half hour or so over a week, because it is slow to work out. A knock-on isn't marked:
+it is one alarm on its own.
+
 Sigint doesn't say who hears about an alarm. That is Dispatch's.
 
 ## Forecasts

@@ -221,6 +221,23 @@ def test_a_failed_read_is_tried_again_soon_and_then_less_and_less(state, monkeyp
     assert reader.tries == 0 and not reader.due()
 
 
+def test_an_asset_another_site_has_isnt_a_failed_read(state, monkeypatch):
+    s = _setups(state)
+    every = {"select": {"kind": "area"}, "id": "{name}", "limits": {"temperature": {"low": 60}}}
+    s.put("lake", {"assets": [every]})
+    s.put("cabin", {"assets": [every]})
+    reader, now = s._readers["cabin"][1], time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    for _ in range(5):
+        reader.sync()
+    monkeypatch.setattr(time, "time", lambda: now + 300)
+    assert reader.tries == 0 and not reader.due()  # it isn't asked for every minute
+    reader.fetch = _down
+    reader.sync()
+    monkeypatch.setattr(time, "time", lambda: now + 361)
+    assert reader.tries == 1 and reader.due()
+
+
 def test_an_asset_that_moved_to_another_sites_select_goes_with_it(state):
     house = _house()
     house.rels += [("fed_by", "room", "d1")]

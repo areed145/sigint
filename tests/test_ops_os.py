@@ -756,3 +756,82 @@ def test_an_asset_entry_names_things_one_way(tmp_path, asset):
     p.write_text(json.dumps({"lattice": {"url": "http://x"}, "assets": [asset]}))
     with pytest.raises(ValueError, match="assets\\[0\\]"):
         LatticeAssetConfig.load(str(p))
+
+
+# -- silent sensors (relay#154) -------------------------------------------------------------------------------------
+class Historian:
+    """A source whose one tag has a reading every 10 minutes, except in ``gaps``."""
+
+    name = "fake"
+
+    def __init__(self, *gaps: tuple[str, str]) -> None:
+        self.gaps, self.down = [(pd.Timestamp(a, tz="UTC"), pd.Timestamp(b, tz="UTC")) for a, b in gaps], False
+
+    def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+        if self.down:
+            raise ConnectionError("down")
+        idx = pd.date_range(start.ceil("10min"), end, freq="10min")
+        idx = idx[[not any(a <= t < b for a, b in self.gaps) for t in idx]]
+        return pd.DataFrame({t: np.full(len(idx), 68.0) for t in tags}, index=idx)
+
+
+def _silence(tmp_path, source: Historian, fake: GraphLattice | None = None) -> tuple[Any, list[tuple[str, str]], Any]:
+    from sigint.runner import Runner
+
+    got: list[tuple[str, str]] = []
+
+    class Sink:
+        def send(self, al: Alert) -> None:
+            got.append((al.transition, al.details["monitor"]))
+
+    la = _assets(tmp_path, fake or _house(), ROOM | {"limits": {"temperature": {"low": 60, "silent_after": "6h"}}})
+    la.sync()
+    a = la.registry.get("lake-bedroom")
+    a.watched_since = pd.Timestamp("2026-12-20", tz="UTC").timestamp()
+    la.registry.put(a)
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[Sink()])
+    r = Runner(la.registry, la.store, source, events=log, retries=0)
+
+    def run(*hours: float) -> list[tuple[str, str]]:
+        got.clear()
+        for h in hours:
+            r.run_once(now=pd.Timestamp("2026-12-20", tz="UTC") + pd.Timedelta(hours=h))
+        return list(got)
+
+    return run, got, log
+
+
+def test_a_sensor_that_stops_reporting_alerts_once_and_clears_when_it_returns(tmp_path):
+    run, _, log = _silence(tmp_path, Historian(("2026-12-20 03:00", "2026-12-20 12:00")))
+    assert run(1, 2, 3, 6, 8.8) == []  # quiet for less than six hours
+    assert run(9, 10, 11) == [("open", "silent:temperature")]
+    [e] = log.all()
+    assert (e.entity, e.tags, e.start) == ("room", ["lake/sensor.bedroom"], "2026-12-20 08:50:00+00:00")
+    assert run(12.5) == [("close", "silent:temperature")]
+
+
+def test_a_sensor_that_never_reported_alerts(tmp_path):
+    run, *_ = _silence(tmp_path, Historian(("2026-11-01", "2027-01-01")))
+    assert run(5) == [] and run(7) == [("open", "silent:temperature")]
+
+
+def test_a_place_left_without_a_sensor_is_silent(tmp_path):
+    fake = _house()
+    _remove(fake, "d1", "t1", "o1")
+    run, *_ = _silence(tmp_path, Historian(), fake)
+    assert run(5) == [] and run(7, 8) == [("open", "silent:temperature")]
+
+
+def test_a_historian_that_is_down_calls_nothing_silent(tmp_path):
+    src = Historian()
+    run, *_ = _silence(tmp_path, src)
+    run(1)
+    src.down = True
+    assert run(9, 20) == []
+    src.down = False
+    assert run(21) == []  # the readings were there all along
+
+
+def test_silent_after_must_be_a_duration():
+    with pytest.raises(ValueError, match="silent_after"):
+        LatticeAssetConfig(url="http://x", assets=[{"entity": "a=1", "limits": {"t": {"silent_after": "soon"}}}])

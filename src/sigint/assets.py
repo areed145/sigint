@@ -134,6 +134,8 @@ class Asset:
     entity: str | None = None  # the Lattice id this asset is, when it came from Lattice
     name: str | None = None  # a display name (Lattice's), for alerts
     upstream: list[str] = field(default_factory=list)  # Lattice ids whose failure reaches this asset, nearest first
+    seen: dict[str, str] = field(default_factory=dict)  # tag -> its newest reading's time (UTC)
+    watched_since: float | None = None  # when it began reading the tags it has now
 
     @property
     def tag_map(self) -> dict[str, str]:
@@ -600,6 +602,10 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
     if not present or data.empty:
         return _row(a, note="no tags in this data" if not present else "no new data")
     raw = align_tz(data[present], a.tz)
+    for t in present:
+        at = data[t].last_valid_index()
+        if at is not None:
+            a.seen[t] = str(max(_utc_ts(at), _utc_ts(a.seen[t])) if t in a.seen else _utc_ts(at))
     ran = n_events = alerts = errors = 0
     per: dict[str, Any] = {}
     frame = None
@@ -645,7 +651,35 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
     return _row(a, ran, n_events, alerts, errors)
 
 
+def check_silence(a: Asset, now: Any, events: Any) -> list[str]:
+    """Open a ``silent:<role>`` event for each limit whose tag has had no reading for its ``silent_after``, and close it
+    when readings return. A limit only judges the readings it gets, so without this a dead sensor looks like a quiet
+    one (relay#154). A tag that never had a reading counts from when the asset began to watch it, and so does a limit
+    with no tag at all. Returns the roles that are silent."""
+    now, out = _utc_ts(now), []
+    for role, lim in a.setpoints.items():
+        after = lim.get("silent_after") if isinstance(lim, dict) else None
+        if not after:
+            continue
+        tag = a.tags.get(role)
+        last = a.seen.get(tag) if tag else None
+        since = _utc_ts(last) if last else pd.Timestamp(a.watched_since or a.created, unit="s", tz="UTC")
+        # it starts when the wait ran out, not at the last reading: that is when it became silent
+        start, ev = since + pd.Timedelta(after), None
+        if now >= start:
+            out.append(role)
+            ev = pd.DataFrame({"start": [start], "end": [now], "peak_score": [1.0], "peak_time": [start], "n_points": [0]})
+        events.record(a.id, f"silent:{role}", ev, None, tags=[tag] if tag else [], through=now, entity=a.entity,
+                      asset_name=a.name, upstream=a.upstream)
+    return out
+
+
 # ---------------------------------------------------------------------------- helpers
+def _utc_ts(v: Any) -> pd.Timestamp:
+    t = pd.Timestamp(v)
+    return t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+
+
 def _float(x: Any) -> float | None:
     try:
         v = float(x)

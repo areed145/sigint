@@ -64,6 +64,22 @@ The sync is idempotent. A change in the asset's tags or in the limits refits its
 paused, never deleted. `sigint ops lattice-sync` runs it once and prints what changed; `sigint serve` runs it at start
 and every `refresh`, and `/health/scheduler` shows the last result.
 
+## Silent sensors
+
+A limit only judges the readings it gets, so a dead sensor looks the same as a quiet one. `silent_after` on a limit says
+how long is too long:
+
+```yaml
+limits:
+  temperature: {low: 60, on_delay: 15min, silent_after: 6h}
+```
+
+Sigint then opens a `silent:temperature` event and closes it when readings return. It counts from the last reading, or
+from when Sigint began to watch the sensor if it never sent one, and it covers a `place` that has no sensor to read.
+Home Assistant sends a reading only when the value changes, so pick a time longer than the value can hold still. When
+the historian can't be read at all, nothing is called silent. Give it a record that matches `silent:*`, like any other
+alarm, or nobody hears of it.
+
 ## Knock-on alarms
 
 One failure sets off others: a compressor trips, the header it feeds loses pressure, and every well on the header

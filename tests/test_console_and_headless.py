@@ -125,6 +125,56 @@ def test_health_fails_when_the_scheduler_has_ended(tmp_path, site, monkeypatch):
     h.close()
 
 
+def test_health_fails_while_runs_keep_failing_and_recovers(tmp_path, site, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from sigint.headless import build
+
+    h = build(f"sqlite:///{tmp_path}/s.db", source=site["file"], every="1h", ui=True)
+    c, broken, slot, waiting = TestClient(h.app), [True], threading.Semaphore(0), threading.Semaphore(0)
+    run_once, loop = h.runner.run_once, h.runner.loop
+
+    def wait(_s):
+        waiting.release()
+        slot.acquire(timeout=30)
+
+    def next_run():
+        slot.release()
+        assert waiting.acquire(timeout=30)
+
+    monkeypatch.setattr(h.runner, "run_once", lambda **kw: 1 / 0 if broken[0] else run_once(**kw))
+    monkeypatch.setattr(h.runner, "loop", lambda **kw: loop(**kw, wait=wait))
+    h.start()
+    assert waiting.acquire(timeout=30)
+    st = c.get("/health/scheduler").json()
+    assert st["scheduler"] == "failing" and "ZeroDivisionError" in st["error"]
+    assert "scheduler failing" in c.get("/ui/").text
+    assert c.get("/healthz").status_code == 200  # one failed run may be a moment's lock: the next one tells
+    next_run()
+    r = c.get("/healthz")
+    assert r.status_code == 503 and "last 2 runs" in r.json()["detail"] and "ZeroDivisionError" in r.json()["detail"]
+    assert c.get("/health").status_code == 503
+    broken[0] = False
+    next_run()
+    assert c.get("/healthz").json() == {"ok": True}  # by itself, with no restart
+    st = c.get("/health/scheduler").json()
+    assert st["scheduler"] == "running" and st["error"] is None and st["runs"] == 1
+    h.stop.set()
+    slot.release()
+    h.close()
+
+
+def test_console_shows_that_its_scheduler_is_failing(site):
+    from types import SimpleNamespace
+
+    from sigint.tui import SigintTUI
+
+    app = SigintTUI(site["url"])
+    app.sched = {"thread": threading.current_thread(), "stop": threading.Event(), "every": "1h", "runs": 0, "last": None,
+                 "error": None, "runner": SimpleNamespace(failures=1, error="OSError: database is locked")}
+    assert "database is locked" in app._sched_text().plain
+
+
 def test_headless_without_a_source_is_just_the_api(tmp_path):
     from fastapi.testclient import TestClient
 

@@ -135,6 +135,13 @@ class LatticeAssetConfig:
             for role, lim in (a.get("limits") or {}).items():
                 if not isinstance((lim or {}).get("holds", False), bool):
                     raise ValueError(f"limits.{role}.holds must be true or false, not {lim['holds']!r}")
+                if (delay := (lim or {}).get("on_delay")) is not None:
+                    try:
+                        ok = pd.Timedelta(str(delay)) >= pd.Timedelta(0)
+                    except ValueError:
+                        ok = False
+                    if not ok:
+                        raise ValueError(f"limits.{role}.on_delay must be a duration such as 10min, not {delay!r}")
                 if (lim or {}).get("silent_after"):
                     try:
                         ok = pd.Timedelta(str(lim["silent_after"])) > pd.Timedelta(0)

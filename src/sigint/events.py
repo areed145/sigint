@@ -250,13 +250,14 @@ class EventLog:
                entity: str | None = None, asset_name: str | None = None,
                upstream: list[str] | None = None,
                time_to_threshold: float | None = None, paired: str | None = None,
-               over_before: Any = None) -> list[tuple[str, EventRecord]]:
+               over_before: Any = None, heard: Any = None) -> list[tuple[str, EventRecord]]:
         """Add one monitor's events from one run. ``through`` is the last timestamp scored: an event that reaches
         it is left open. ``upstream`` is the Lattice ids whose failure reaches this asset: an event that opens while
         one of them is alerting is marked as its consequence (:func:`root_of`). ``time_to_threshold`` is a forecast's
         seconds left at ``through``, kept on the event while it is open. ``paired`` is the asset's other monitor of the
         same threshold, a limit's forecast or a forecast's limit. A new event that ended before ``over_before`` (when
-        the asset was first watched) is kept but not sent: nobody has to hear of what was over by then. Returns the transitions,
+        the asset was first watched) is kept but not sent: nobody has to hear of what was over by then. ``heard`` is the
+        last reading, for an event that is carried on past it: only a newer one ends its staleness. Returns the transitions,
         ``("open" | "escalate" | "close", record)``, already sent to the sinks (unless ``notify`` is False: a
         provisional monitor's events are kept but not sent)."""
         name, mid = getattr(monitor, "name", str(monitor)), getattr(monitor, "monitor_id", str(monitor))
@@ -285,7 +286,7 @@ class EventLog:
                     was_open, rec.open, rec.close_reason = rec.open, still, None
                     if still:
                         rec.time_to_threshold_s = time_to_threshold
-                    if rec.stale_since and end > _ts(rec.stale_since):
+                    if rec.stale_since and (end if heard is None else _ts(heard)) > _ts(rec.stale_since):
                         rec.stale_since = None  # newer readings arrived, whatever the site's Relay says
                     if still and not was_open:
                         out.append(("open", rec))  # whoever was told it closed has to hear that it is back

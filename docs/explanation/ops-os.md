@@ -177,11 +177,13 @@ last reading lasts until the next one:
 ```
 
 Sigint judges numbers, so the historian has to hold 1 and 0. Relay's InfluxDB bridge writes them when its route says
-which word is which (its `values`). A lock has no `device_class` in Home Assistant, so its role is the last part of its
+which word is which (its `values` and `words`). A lock has no `device_class` in Home Assistant, so its role is the last part of its
 entity id.
 
 The alert opens at the first run after `on_delay` is over, starts when the door opened, and closes when it shuts. What
-the door last said is kept with the asset, so a restart of Sigint changes nothing. "Unavailable" is not a reading: a
+the door last said is kept with the asset, so a restart of Sigint changes nothing. When nothing is known of it yet, or
+Sigint was down for longer than one run reads back, Sigint asks InfluxDB for its last reading, however old, so a door
+that was opened weeks ago counts too. (Other historians are read back 7 days.) "Unavailable" is not a reading: a
 door that was shut stays shut and one that was open stays open, until it says otherwise. Because silence is normal
 here, such an asset is never called stale. To hear of a dead sensor, watch its battery, or add a long `silent_after`,
 such as `14d`.

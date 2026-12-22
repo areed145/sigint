@@ -1318,6 +1318,9 @@ class Door:
         s = pd.Series(self.said, dtype=float).sort_index()
         return pd.DataFrame({self.tag: s[(s.index >= start) & (s.index <= end)]}) if len(s) else pd.DataFrame()
 
+    def last(self, tags: list[str], before: pd.Timestamp, after: pd.Timestamp | None = None) -> pd.DataFrame:
+        return self.read(tags, after or pd.Timestamp(0, tz="UTC"), before - pd.Timedelta("1ns")).tail(1)
+
 
 def _front_door(tmp_path, source: Door, **limit: Any) -> tuple[Any, Any, LatticeAssets]:
     from sigint.runner import Runner
@@ -1392,6 +1395,90 @@ def test_a_door_opened_days_ago_is_still_open_when_sigint_starts(tmp_path):
     door.said[pd.Timestamp("2026-12-17 09:00", tz="UTC")] = 1
     run, *_ = _front_door(tmp_path, door)
     assert run("09:00") == ["open"]
+
+
+def test_a_door_opened_weeks_ago_is_still_open_when_sigint_starts(tmp_path):
+    door = Door()
+    door.said[pd.Timestamp("2026-11-28 09:00", tz="UTC")] = 1  # longer ago than any first read goes back
+    run, log, la = _front_door(tmp_path, door)
+    assert run("09:00", "09:05") == ["open"]
+    assert log.all()[0].start == "2026-11-28 09:00:00+00:00"
+    assert la.registry.get("front-door").last_data == "2026-11-28 09:00:00+00:00"
+    door.says("09:07", 0)
+    assert run("09:10") == ["close"]
+
+
+def test_a_door_opened_while_sigint_was_down_for_weeks_is_still_open(tmp_path):
+    door = Door()
+    door.said[pd.Timestamp("2026-11-20 09:00", tz="UTC")] = 0
+    run, _, la = _front_door(tmp_path, door)
+    a = la.registry.get("front-door")
+    a.cursor = "2026-11-20 09:00:00+00:00"
+    a.holding = {door.tag: {"value": 0.0, "at": a.cursor, "through": a.cursor, "since": None}}
+    la.registry.put(a)
+    door.said[pd.Timestamp("2026-11-28 09:00", tz="UTC")] = 1
+    ask, door.last = door.last, lambda *a: 1 / 0  # the first time it can't be asked
+    assert run("08:55") == []
+    door.last = ask
+    assert run("09:00") == ["open"]
+
+
+def test_one_limit_that_fails_stops_nothing_and_loses_nothing(tmp_path, monkeypatch):
+    from sigint import assets
+
+    door = Door()
+    run, log, la = _front_door(tmp_path, door)
+    a = la.registry.get("front-door")
+    a.watched_since = pd.Timestamp("2026-12-20 07:00", tz="UTC").timestamp()
+    la.registry.put(a)
+    door.says("08:00", 0)
+    run("08:05")
+    door.says("09:00", 1)
+    door.says("09:30", 0)
+    with monkeypatch.context() as m:
+        m.setattr(assets, "_check_held", lambda *a: 1 / 0)
+        assert run("11:00") == []
+        assert "ZeroDivisionError" in la.registry.get("front-door").last_run["monitors"]["limits:door"]["error"]
+    assert run("11:05") == ["open", "close"]
+
+
+def test_an_opening_over_before_it_was_watched_is_not_sent_though_it_said_open_twice(tmp_path):
+    door = Door()
+    run, log, la = _front_door(tmp_path, door)
+    for clock, v in (("2026-12-18 08:00", 1), ("2026-12-18 09:30", 1), ("2026-12-19 10:00", 0)):
+        door.said[pd.Timestamp(clock, tz="UTC")] = v
+    a = la.registry.get("front-door")
+    a.watched_since = pd.Timestamp("2026-12-20 08:59", tz="UTC").timestamp()
+    la.registry.put(a)
+    assert run("09:00", "09:05") == []
+    assert [(e.sent, e.open) for e in log.all()] == [(False, False)]
+
+
+def test_an_open_door_at_a_quiet_site_stays_stale_until_it_says_something(tmp_path):
+    door = Door()
+    run, log, _ = _front_door(tmp_path, door)
+    door.says("09:00", 1)
+    run("09:15")
+    log.set_stale("2026-12-20 09:20:00+00:00", lambda r: True)
+    run("09:25")
+    assert log.all()[0].state == "stale"
+    door.says("09:27", 1)
+    run("09:30")
+    assert log.all()[0].state == "open"
+
+
+def test_on_delay_must_be_a_duration():
+    with pytest.raises(ValueError, match="on_delay"):
+        LatticeAssetConfig(url="http://x", assets=[{"entity": "a=1", "limits": {"t": {"high": 1, "on_delay": "10 minuts"}}}])
+
+
+def test_influx_is_asked_for_the_last_reading_however_old():
+    from sigint.connectors.influx import flux
+
+    at = pd.Timestamp("2026-12-20", tz="UTC")
+    q = flux("readings", ["lake/binary_sensor.front"], None, at, last=True)
+    assert "range(start: 0, stop: 2026-12-20T00:00:00+00:00)" in q and "|> last()\n" in q
+    assert "last()" not in flux("readings", ["x"], at, at)
 
 
 def test_a_historian_that_is_down_opens_no_door(tmp_path):

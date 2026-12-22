@@ -6,7 +6,8 @@ There are two ways to run Sigint, and the `sigint` command starts either:
 |---|---|---|
 | To work with it by hand | `sigint` | The [keyboard console](console.md): onboard assets, run the scheduler, read and label alerts, chart tags, tune thresholds, map the process, test sinks |
 | To leave it running | `sigint serve` | Headless: the REST API, plus the scheduler with `--source`, plus the [diagnostics UI](console.md#headless-the-diagnostics-ui) with `--ui` |
-| To work on a server from your laptop | `sigint --connect https://host:8000` | The same console, driving a running `sigint serve` |
+| To open it in a browser, or on a phone | `http://host:8000/` on a running `sigint serve` | The same console, [in the browser](console.md#in-the-browser) |
+| To work on a server from your laptop | `sigint --url https://host:8000` | The same console, driving a running `sigint serve` |
 | To script it, or run it from cron or CI | `sigint ops <action>`, `sigint serve --source … --once`, or the `/ops` API | Any console action as one command that prints JSON; one scheduled pass with a JSON report; the same actions over HTTP |
 | To give it to an agent | `sigint mcp` | Headless: the same functions as MCP tools |
 
@@ -36,7 +37,8 @@ sigint --sink "teams+https://…" --sink jsonl:/share/sigint/alerts.jsonl
 | `--sink URL`, `--sinks FILE` | Where the console's scheduler forwards events, and what the Sinks tab tests (else `SIGINT_SINKS`) |
 | `--refresh 30` | Seconds between automatic refreshes |
 | `--no-splash` | Skip the banner at launch |
-| `--connect URL`, `--api-key KEY` | Drive a running `sigint serve` instead of a local state store (else `SIGINT_CONNECT`, `SIGINT_API_KEY`); see [Remote](#remote-the-console-on-a-server) |
+| `--tab NAME` | Open on this tab: `home`, `alerts`, `health`, `assets`, `runs`, `sinks` or `detectors` |
+| `--url URL` (or `--connect`), `--api-key KEY` | Drive a running `sigint serve` instead of a local state store (else `SIGINT_CONNECT`, `SIGINT_API_KEY`); see [Remote](#remote-the-console-on-a-server) |
 
 It needs `pip install 'sigint-ops[tui]'` ([Textual](https://textual.textualize.io)). It runs in any terminal and over
 SSH, with no server or browser. [The console](console.md) page walks through every tab and key.
@@ -47,7 +49,8 @@ SSH, with no server or browser. [The console](console.md) page walks through eve
 
 ![sigint serve](../assets/cli/serve.svg)
 
-`sigint serve` always serves the REST API (with its docs at `/docs` and a liveness check at `/health`). Two options add
+`sigint serve` always serves the REST API (with its docs at `/docs` and a liveness check at `/health`) and, with
+the `tui` extra, [the console in the browser](console.md#in-the-browser) at `/`. Two options add
 the rest of a deployment to the same process:
 
 - **`--source URL`** runs the scheduler: every `--every` (default 15 minutes, aligned to the clock) it reads each
@@ -69,6 +72,9 @@ sigint serve --source "pi+https://pi.example.com/piwebapi?auth=kerberos" --every
 | `--host`, `--port` | Where to listen (default `0.0.0.0:8000`) |
 | `--state URL` | The state store, as for the console (or `SIGINT_STATE_URL`) |
 | `--ui` | Also serve the diagnostics UI at `/ui` |
+| `--no-console` | Don't serve the console at `/`; it then goes to the diagnostics UI, or to `/docs` (or `SIGINT_CONSOLE=false`) |
+| `--no-console-sign-in` | Open the console without asking for `SIGINT_API_KEY`: anyone who can reach the port can use it, while the API still asks (or `SIGINT_CONSOLE_SIGN_IN=false`) |
+| `--consoles 8` | How many consoles can be open at once, each a process of about 120 MB (or `SIGINT_CONSOLES`) |
 | `--source URL`, `--every 15min` | Run the scheduler against this historian on this cadence |
 | `--sink URL` | Forward events (repeatable; else `SIGINT_SINKS`) |
 | `--overlap 1h` | Re-read this much before each cursor, for data that arrives late |
@@ -79,7 +85,8 @@ sigint serve --source "pi+https://pi.example.com/piwebapi?auth=kerberos" --every
 | `--lattice-assets FILE` | Read the assets named in this file from Lattice at start and every `refresh` (else `SIGINT_LATTICE_ASSETS`; see [Sigint in Ops OS](../explanation/ops-os.md)) |
 | `--once` | Make one pass, print the run report as JSON and exit: 0, or 2 if an asset failed. Needs `--source` |
 
-`SIGINT_API_KEY`, when set, protects the API (send `X-API-Key`) and the UI (open `/ui?key=…` once). The Docker image
+`SIGINT_API_KEY`, when set, protects the API (send `X-API-Key`) the UI (open `/ui?key=…` once) and the
+console at `/` (a browser is asked for it once). The Docker image
 runs `sigint serve`; see [Deployment](../how-to/deploy.md).
 
 A typical site runs one `sigint serve --source … --ui` as a service, and engineers open the console on it with

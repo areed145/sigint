@@ -4,8 +4,8 @@
 screen: what fired and why, is the runner keeping up, would a different threshold be quieter, how does the process
 hang together, and do the alerts reach anyone. It also takes an empty state all the way to live monitoring.
 
-It runs in the terminal and over SSH, with no server or browser, or from your laptop against a running server with
-`sigint --connect URL` ([Remote](cli.md#remote-the-console-on-a-server)). Install it with
+It runs in the terminal and over SSH, with no server or browser, [in the browser](#in-the-browser) from a running
+`sigint serve`, or from your laptop against that server with `sigint --url URL` ([Remote](cli.md#remote-the-console-on-a-server)). Install it with
 `pip install 'sigint-ops[tui]'` (built on [Textual](https://textual.textualize.io)). The other way to run Sigint is
 [headless](cli.md#headless), with an optional [diagnostics UI](#headless-the-diagnostics-ui) in the browser.
 
@@ -21,6 +21,25 @@ It runs in the terminal and over SSH, with no server or browser, or from your la
 | [`7` Detectors](#detectors) | What detectors are there, and how stable is each module? |
 | [`x` Explore](#explore-charts-profile-discovery-and-tuning) | What do the tags look like? How does the process hang together? Which threshold? |
 | [`n` and `p`](#starting-from-nothing) | Onboard assets, then start the scheduler |
+
+## In the browser
+
+`sigint serve` serves this same console at `/`, on its own port, so `http://<host>:8000/` opens it on a computer or a
+phone with nothing to install. It needs the `tui` extra on the server, which the Docker image has. The diagnostics UI
+stays at `/ui`, and `/web` goes there.
+
+- **Signing in.** With `SIGINT_API_KEY` set, a browser is asked for it once and remembers it for 30 days, in a cookie
+  that opens the console and nothing else. `--no-console-sign-in` opens it without asking: anyone who can reach the
+  port can then onboard, label, tune and remove assets in it.
+- **A link to a tab** is the address with its name, such as `http://<host>:8000/#alerts`.
+- **On a phone,** tap a tab, a row or a key, swipe to scroll, and use the row of keys below the screen. The lists show
+  fewer columns; the rest is in the detail below them.
+
+Each open page is one process on the server, at most `--consoles` of them. It works like `sigint --url`, so the server
+runs its own scheduler and `p` doesn't start one. The page uses `GET` and `POST /terminal/session` to sign in and the
+WebSocket `/terminal/ws` for the screen; neither is an API for other programs.
+
+![The console's Assets tab in a phone's browser](../assets/screens/console-phone.png){ width="320" }
 
 The screenshots are real runs on the simulated ESP pad, scheduled every 6 hours for three weeks. One well's feed
 went quiet the day before and one well's reads failed in the last run, so the health view has something to show.

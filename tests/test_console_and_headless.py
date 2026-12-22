@@ -257,3 +257,141 @@ def test_console_asset_actions_sinks_and_detectors(site, tmp_path):
 
     res, tab = _run(drive())
     assert [r["delivered"] for r in res] == [True] and sink.exists() and tab == "detectors"
+
+
+# ---------------------------------------------------------------------------- the console in the browser
+def _served(site, **kw):
+    from fastapi.testclient import TestClient
+
+    from sigint.headless import build, serve_console
+
+    app = build(site["url"], ui=kw.get("ui", False)).app
+    return serve_console(app, "0.0.0.0", 8098, **kw), TestClient(app)
+
+
+def test_the_root_is_the_console_and_asks_for_the_key(site, monkeypatch):
+    monkeypatch.setenv("SIGINT_API_KEY", "k3y")
+    on, c = _served(site, ui=True)
+    assert on and "terminal/static/js/textual.js" in c.get("/").text  # not the diagnostics UI's redirect
+    assert c.get("/terminal/static/js/textual.js").status_code == 200
+    assert c.get("/terminal/session").status_code == 401
+    assert c.post("/terminal/session", json={"token": "nope"}).status_code == 401
+    assert c.post("/terminal/session", json={"token": "k3y"}).status_code == 200
+    assert c.get("/terminal/session").status_code == 200
+    assert c.get("/ops/assets").status_code == 401  # the cookie opens the console, not the API
+    assert c.get("/web", follow_redirects=False).headers["location"] == "ui/"
+    assert c.get("/health").status_code == 200
+
+
+def test_the_console_can_be_open_or_off(site, monkeypatch):
+    monkeypatch.setenv("SIGINT_API_KEY", "k3y")
+    _, c = _served(site, sign_in=False)
+    assert c.get("/terminal/session").status_code == 200 and c.get("/ops/assets").status_code == 401
+    on, c = _served(site, on=False)
+    assert not on and c.get("/", follow_redirects=False).headers["location"] == "docs"
+    assert c.get("/terminal/session").status_code == 404
+
+
+def test_console_options_come_from_the_environment(monkeypatch):
+    import sigint.headless
+    from sigint.cli import main
+
+    got: dict = {}
+    monkeypatch.setattr(sigint.headless, "serve", lambda **kw: got.update(kw) or 0)
+
+    def served(*args):
+        main(["serve", *args])
+        return got["console"], got["console_sign_in"], got["consoles"]
+
+    assert served() == (True, True, 8)
+    monkeypatch.setenv("SIGINT_CONSOLE_SIGN_IN", "false")
+    monkeypatch.setenv("SIGINT_CONSOLES", "3")
+    assert served() == (True, False, 3)
+    assert served("--console-sign-in", "--no-console") == (False, True, 3)
+    monkeypatch.setenv("SIGINT_CONSOLE", "0")
+    assert served()[0] is False
+    monkeypatch.setenv("SIGINT_CONSOLE", "nope")
+    build_parser()  # the other commands still work
+    with pytest.raises(SystemExit):
+        served()
+
+
+def test_url_and_tab(monkeypatch, capsys):
+    import sigint.tui
+
+    seen = {}
+    monkeypatch.setattr(sigint.tui, "run_tui", lambda url, **kw: seen.update(kw) or 0)
+    assert main(["--url", "http://localhost:8098", "--tab", "alerts"]) == 0
+    assert seen["tab"] == "alerts" and seen["ops"].base == "http://localhost:8098"
+    assert main(["--tab", "nope"]) == 2
+
+
+@pytest.mark.parametrize("width", [48, 140])
+def test_every_tab_fits_a_phone_and_a_desk(site, width):
+    pytest.importorskip("textual")
+    from sigint.tui import COLUMNS, FOCUS, SigintTUI
+
+    async def drive():
+        app = SigintTUI(site["url"], file=site["file"], refresh=0, splash=False, tab="alerts")
+        async with app.run_test(size=(width, 34)) as pilot:
+            await pilot.pause(0.3)
+            table = app.query_one("#alerts-table")
+            assert app.query_one("#tabs").active == "alerts" and app.focused is table
+            for i, tab in enumerate(("home", "alerts", "health", "assets", "runs", "sinks", "detectors"), 1):
+                await pilot.press(str(i))
+                await pilot.pause(0.3)
+                w = app.query_one(FOCUS[tab])
+                assert app.query_one("#tabs").active == tab and w.region.width <= width and w.max_scroll_x == 0, tab
+            # turned, or the window dragged: other columns, on the same event
+            table.move_cursor(row=2)
+            before = app._current()
+            await pilot.resize_terminal(188 - width, 34)
+            await pilot.pause(0.1)
+            wide, few = COLUMNS["alerts-table"]
+            assert len(table.columns) == len(wide if width == 48 else few)
+            assert app._current() is before and table.cursor_row == 2 and table.row_count == len(app.events)
+
+    _run(drive())
+
+
+def test_brackets_in_the_data_are_only_text(tmp_path):
+    pytest.importorskip("textual")
+    from sigint.assets import Asset
+    from sigint.tui import SigintTUI
+
+    url = f"sqlite:///{tmp_path}/s.db"
+    AssetRegistry.from_url(url).put(Asset(id="[/x] pump [b", tags={"[/t] flow": "[/t] flow"}, status="active"))
+
+    async def drive():
+        app = SigintTUI(url, refresh=0, splash=False, tab="assets")
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.5)
+            assert "[/x] pump [b" in str(app.query_one("#asset-detail").render())
+            await pilot.press("delete")
+            await pilot.pause(0.2)
+            assert "[/x] pump [b" in str(app.screen.query_one("Static").render())
+
+    _run(drive())
+
+
+def test_brackets_in_a_pop_up_are_only_text():
+    """Pop-ups read markup by default, and an asset's id is anyone's text."""
+    import ast
+    from pathlib import Path
+
+    import sigint
+
+    for f in Path(sigint.__file__).parent.glob("tui*.py"):
+        for call in ast.walk(ast.parse(f.read_text())):
+            if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "notify":
+                plain = isinstance(call.args[0], ast.Constant) or any(k.arg == "markup" for k in call.keywords)
+                assert plain, f"{f.name}:{call.lineno} shows data as markup"
+
+
+def test_the_state_stores_password_is_never_shown():
+    from sigint.console import no_password
+
+    assert no_password("redis://:hunter2@redis:6379/0") == "redis://redis:6379/0"
+    assert no_password("postgresql://me:p@ss@db/sigint") == "postgresql://db/sigint"
+    assert no_password("sqlite:////data/a@b.db") == "sqlite:////data/a@b.db"
+    assert no_password("memory://") == "memory://"

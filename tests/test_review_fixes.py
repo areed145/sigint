@@ -372,6 +372,8 @@ def test_api_key_header_bearer_and_websocket_subprotocol(monkeypatch):
     with c.websocket_connect("/monitors/x/ws", subprotocols=["sigint-key.s3cret"]) as ws:
         assert ws.accepted_subprotocol == "sigint-key.s3cret"
     assert exposure_warning("0.0.0.0") is None
+    assert "no sign-in" in exposure_warning("0.0.0.0", open_console=True)
+    assert exposure_warning("127.0.0.1", open_console=True) is None
     monkeypatch.delenv("SIGINT_API_KEY")
     assert exposure_warning("127.0.0.1") is None
     assert "SIGINT_API_KEY" in exposure_warning("0.0.0.0")

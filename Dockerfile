@@ -7,7 +7,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends git gcc libc6-dev libkrb5-dev && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install --no-cache-dir ".[service,mcp,pi,kusto,redis,llm,relay]" \
+RUN pip install --no-cache-dir ".[service,mcp,tui,pi,kusto,redis,llm,relay]" \
  && useradd --create-home --uid 1000 sigint && mkdir -p /data && chown sigint /data
 
 USER sigint

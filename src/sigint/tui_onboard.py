@@ -57,9 +57,9 @@ class OnboardScreen(Screen):
     OnboardScreen {{ background: {CANVAS}; }}
     #ob-switch {{ height: 1fr; }}
     #step-source {{ padding: 1 2; }}
-    #step-source Input {{ width: 100; margin-bottom: 1; }}
+    #step-source Input {{ width: 100; max-width: 100%; margin-bottom: 1; }}
     #step-source Label {{ color: {INK}; text-style: bold; }}
-    #ob-intro {{ width: 110; margin-bottom: 1; }}
+    #ob-intro {{ width: 110; max-width: 100%; margin-bottom: 1; }}
     #ob-msg {{ height: auto; margin-top: 1; }}
     #plan-table {{ height: auto; max-height: 45%; border: round {LINE}; }}
     #plan-table:focus {{ border: round {ACCENT}; }}
@@ -245,7 +245,8 @@ class OnboardScreen(Screen):
             return
         a, registered = cur
         if registered:
-            self.notify(f"{a.id} is already registered; remove it first to onboard it again", severity="warning")
+            self.notify(f"{a.id} is already registered; remove it first to onboard it again", severity="warning",
+                        markup=False)
             return
         self.include[a.id] = not self.include.get(a.id, False)
         self._fill_plan()
@@ -262,7 +263,7 @@ class OnboardScreen(Screen):
         if auto is not None:
             opts.append("")
         if len(opts) == 1:
-            self.notify(f"{a.id}: no other template fits these attributes", severity="warning")
+            self.notify(f"{a.id}: no other template fits these attributes", severity="warning", markup=False)
             return
         now = self.override.get(a.id)
         nxt = opts[(opts.index(now) + 1) % len(opts)] if now in opts else opts[1]
@@ -272,7 +273,7 @@ class OnboardScreen(Screen):
             self.override[a.id] = nxt
         self.busy = True
         what = "discovered monitors" if nxt == "" else (nxt or "the matched template")
-        self.notify(f"{a.id}: re-planning with {what}")
+        self.notify(f"{a.id}: re-planning with {what}", markup=False)
         self._replan(a, nxt)
 
     @work(thread=True, exclusive=True, group="onboard")
@@ -288,7 +289,7 @@ class OnboardScreen(Screen):
     def _replan_done(self, new, err: str) -> None:
         self.busy = False
         if new is None:
-            self.notify(err, severity="error")
+            self.notify(err, severity="error", markup=False)
             return
         self.plan = [(new, reg) if a.id == new.id else (a, reg) for a, reg in self.plan]
         self._fill_plan()
@@ -382,7 +383,7 @@ class ScheduleScreen(ModalScreen):
 
     DEFAULT_CSS = f"""
     ScheduleScreen {{ align: center middle; background: {CANVAS} 60%; }}
-    #sched-box {{ width: 90; height: auto; padding: 1 3; background: {PANEL}; border: round {ACCENT}; }}
+    #sched-box {{ width: 90; max-width: 96%; height: auto; padding: 1 3; background: {PANEL}; border: round {ACCENT}; }}
     #sched-box Input {{ margin-bottom: 1; }}
     #sched-box Label {{ text-style: bold; }}
     #sched-msg {{ height: auto; }}

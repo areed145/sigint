@@ -86,6 +86,7 @@ STABILITY: dict[str, tuple[str, str]] = {
     "events": (BETA, "new event log; record fields may grow"),
     "incidents": (BETA, "explain, threshold sweeps and runner health; new"),
     "panels": (BETA, "terminal panels for the console and the diagnostics UI; layout may change"),
+    "terminal": (EXPERIMENTAL, "new: the console in a browser; the same file in every Ops OS piece, owned by Relay"),
     "tui": (EXPERIMENTAL, "the keyboard console, Sigint's interactive interface; keys and layout may change"),
     "tui_explore": (EXPERIMENTAL, "new: chart, profile, discover and tune screen for the console"),
     "tui_onboard": (EXPERIMENTAL, "new: onboarding and an in-console scheduler for the keyboard console"),

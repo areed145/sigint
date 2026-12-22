@@ -6,6 +6,7 @@ One process that, depending on its options:
   events, labels, health, runs, tuning, sinks and onboarding, as JSON; see :mod:`sigint.ops`), always;
 * runs the scheduler against a historian (``--source``), pulling every active asset each ``--every`` and forwarding
   events to the alert sinks (``--sink`` / ``SIGINT_SINKS``);
+* serves the keyboard console at ``/``, in the browser (:mod:`sigint.terminal`, with the ``tui`` extra);
 * serves the read-only diagnostics UI at ``/ui`` (``--ui``).
 
 ``sigint serve --source URL --once`` makes one scheduled pass and exits instead, for cron and CI.
@@ -17,6 +18,7 @@ Interactive use goes through the keyboard console (``sigint`` with no command), 
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -134,6 +136,40 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
     return h
 
 
+def serve_console(app: Any, host: str, port: int, sign_in: bool = True, limit: int = 8, on: bool = True,
+                  ui: bool = False) -> bool:
+    """Serve the console at ``/``, driving this service over its own ``/ops``. False, and ``/`` goes to the
+    diagnostics UI or the API's docs, when it is off or can't be."""
+    from fastapi.responses import RedirectResponse
+
+    def to_page():
+        return RedirectResponse("ui/" if ui else "docs")
+
+    app.add_api_route("/web", to_page, include_in_schema=False)
+    mounted = False
+    if on:
+        try:
+            from .terminal import mount
+            from .tui import FOCUS
+        except ImportError as e:
+            import logging
+
+            logging.getLogger("sigint.service").warning("the console in the browser needs the tui extra (%s)", e)
+        else:
+            key = os.environ.get("SIGINT_API_KEY")
+            at = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)
+            url = f"http://{f'[{at}]' if ':' in at else at}:{port}"
+            routes = app.router.routes
+            before = len(routes)
+            mount(app, piece="sigint", command=[sys.executable, "-m", "sigint.cli", "--url", url],
+                  env={"SIGINT_API_KEY": key} if key else {}, token=key, sign_in=sign_in, tabs=list(FOCUS), limit=limit)
+            routes[:] = routes[before:] + routes[:before]  # / is the console's, before the diagnostics UI's redirect
+            mounted = True
+    if not mounted:
+        app.add_api_route("/", to_page, include_in_schema=False)
+    return mounted
+
+
 def listen_for_labels(sinks: list, ops: Any) -> int:
     """Start each Relay sink's triage-label listener, so declined cases label their events false (Ops OS)."""
     from .relay_link import RelaySink
@@ -195,25 +231,29 @@ def once(url: str | None = None, source: str = "", sinks: list[str] | None = Non
     return 2 if rep.failed else 0
 
 
-def serve(host: str = "0.0.0.0", port: int = 8000, **kw) -> int:
+def serve(host: str = "0.0.0.0", port: int = 8000, console: bool = True, console_sign_in: bool = True, consoles: int = 8,
+          **kw) -> int:
     import uvicorn
 
-    from .console import console
+    from .console import console as con
 
     h = build(**kw)
+    served = serve_console(h.app, host, port, sign_in=console_sign_in, limit=consoles, on=console,
+                           ui=bool(kw.get("ui")))
     from .service.app import exposure_warning
 
-    warn = exposure_warning(host)
-    parts = [f"API on http://{host}:{port}/docs"]
+    warn = exposure_warning(host, open_console=served and not console_sign_in)
+    parts = [f"console on http://{host}:{port}/"] if served else []
+    parts += [f"API on http://{host}:{port}/docs"]
     if kw.get("ui"):
         parts.append(f"diagnostics UI on http://{host}:{port}/ui")
     if h.runner is not None:
         parts.append(f"scheduling every {h.every} from {h.runner.source.name}")
-    console.print("[sig.title]sigint serve[/]  " + "  ·  ".join(parts))
+    con.print("[sig.title]sigint serve[/]  " + "  ·  ".join(parts))
     h.start()
     try:
         if warn:
-            console.print(f"[sig.warn]{warn}[/]")
+            con.print(f"[sig.warn]{warn}[/]")
         uvicorn.run(h.app, host=host, port=port)
     finally:
         h.close()

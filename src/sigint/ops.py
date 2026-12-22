@@ -79,8 +79,9 @@ class Ops:
     # ------------------------------------------------------------------ records
     def info(self) -> dict[str, Any]:
         from . import __version__
+        from .console import no_password
 
-        return {"state": self.url, "version": __version__, "source": self.source,
+        return {"state": no_password(self.url), "version": __version__, "source": self.source,
                 "scheduler": self.scheduler()}
 
     def assets(self) -> list:
@@ -350,23 +351,23 @@ class Ops:
         from .console import runs_table
 
         runs = self.runs(50)
-        return runs_table(runs) if runs else Text("no runs logged yet", "sig.dim")
+        return runs_table(runs, w) if runs else Text("no runs logged yet", "sig.dim")
 
     def _view_asset(self, w: int, id: str = "", data: bool = True) -> Any:
         from rich.console import Group
 
-        from .console import asset_view
+        from .console import asset_view, only
 
         a = self.registry.get(id)
         if a is None:
             raise KeyError(f"no asset {id!r}")
-        parts = [asset_view(a)]
+        parts = [asset_view(a, w)]
         df = self._asset_recent(a) if _bool(data) else None
         if df is not None and len(df):
             from .termplot import overview_table
 
-            parts.insert(0, overview_table(df.iloc[-2000:], width=max(16, min(60, w - 60)),
-                                           title=f"{a.id}  ·  recent data"))
+            t = overview_table(df.iloc[-2000:], width=max(16, min(60, w - 60)), title=f"{a.id}  ·  recent data")
+            parts.insert(0, only(t, w, "tag", "trend", "last"))
         return Group(*parts)
 
     def _asset_recent(self, a) -> Any:
@@ -437,12 +438,12 @@ class Ops:
         from rich.console import Group
         from rich.text import Text
 
-        from .console import detectors_table, stability_table
+        from .console import detectors_table, only, stability_table
         from .registry import describe_detectors
         from .stability import stability_table as rows
 
-        return Group(detectors_table(describe_detectors()), Text(""),
-                     stability_table(rows().itertuples(index=False)))
+        return Group(only(detectors_table(describe_detectors()), w, "name", "what it does"), Text(""),
+                     only(stability_table(rows().itertuples(index=False)), w, "tier", "module"))
 
     def _view_explore(self, w: int, target: str = "file", tab: str = "chart", mode: str = "charts",
                       scores: bool = False, detector: int = 0, window: int = 0, tune: int = 0) -> Any:
@@ -701,5 +702,5 @@ def ansi(renderable: Any, width: int) -> str:
 
     buf = io.StringIO()
     Console(theme=THEME, file=buf, width=width, force_terminal=True, color_system="truecolor",
-            highlight=False).print(renderable)
+            highlight=False, markup=False).print(renderable)
     return buf.getvalue()

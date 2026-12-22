@@ -46,7 +46,7 @@ from textual.screen import ModalScreen
 from textual.theme import Theme as TextualTheme
 from textual.widgets import DataTable, Footer, Header, Static, TabbedContent, TabPane
 
-from .console import ACCENT, ACCENT_SOFT, BAD, CANVAS, DIM, GOOD, INK, LINE, PANEL, THEME, WARN
+from .console import ACCENT, ACCENT_SOFT, BAD, CANVAS, DIM, GOOD, INK, LINE, NARROW, PANEL, THEME, WARN
 
 # The shared areed145 dark tokens as a Textual theme, so Textual's own parts (the footer's keys, the tab underline,
 # inputs, buttons and scrollbars) match the rest of the screen.
@@ -66,7 +66,7 @@ def paint(renderable: Any, width: int) -> Text:
     """Render a rich renderable that uses Sigint's theme into plain styled Text that any rich host can show."""
     buf = io.StringIO()
     con = Console(theme=THEME, file=buf, width=max(40, width), force_terminal=True, color_system="truecolor",
-                  highlight=False)
+                  highlight=False, markup=False)  # brackets in a tag or an asset are only text
     con.print(renderable)
     return Text.from_ansi(buf.getvalue().rstrip("\n"))
 
@@ -141,6 +141,13 @@ class Panel(Static):
             self._paint()
 
 
+# the lists' columns, and the ones a phone's width shows, in order: the detail below has the rest
+COLUMNS = {
+    "alerts-table": (("id", "asset", "monitor", "severity", "start", "lasted", "peak / thr", "state", "label"),
+                     ("asset", "severity", "start")),
+    "assets-table": (("asset", "status", "template", "tags", "monitors", "last run", "events"),
+                     ("asset", "status", "last run", "events")),
+}
 FOCUS = {"home": "#home-scroll", "alerts": "#alerts-table", "assets": "#assets-table", "health": "#health-scroll",
          "runs": "#runs-scroll", "sinks": "#sinks-scroll", "detectors": "#detectors-scroll"}
 
@@ -178,13 +185,19 @@ Acknowledging and routing alerts happen downstream, not here.
 class HelpScreen(ModalScreen):
     DEFAULT_CSS = f"""
     HelpScreen {{ align: center middle; background: {CANVAS} 60%; }}
-    HelpScreen > Static {{ width: 72; padding: 1 3; background: {PANEL}; border: round {ACCENT}; }}
+    HelpScreen > VerticalScroll {{ width: 72; max-width: 96%; height: auto; max-height: 96%; padding: 1 3; background: {PANEL};
+                                   border: round {ACCENT}; }}
     """
 
     def compose(self) -> ComposeResult:
-        yield Static(HELP)
+        yield VerticalScroll(Static(HELP))
 
-    def on_key(self) -> None:
+    def on_key(self, event) -> None:
+        if event.key not in ("up", "down", "pageup", "pagedown"):
+            event.stop()
+            self.dismiss()
+
+    def on_click(self) -> None:
         self.dismiss()
 
 
@@ -193,10 +206,10 @@ class ConfirmScreen(ModalScreen):
 
     DEFAULT_CSS = f"""
     ConfirmScreen {{ align: center middle; background: {CANVAS} 60%; }}
-    ConfirmScreen > Static {{ width: 64; padding: 1 3; background: {PANEL}; border: round {BAD}; }}
+    ConfirmScreen > Static {{ width: 64; max-width: 96%; padding: 1 3; background: {PANEL}; border: round {BAD}; }}
     """
 
-    def __init__(self, question: str):
+    def __init__(self, question: Text):
         super().__init__()
         self.question = question
 
@@ -223,7 +236,8 @@ class SplashScreen(ModalScreen):
     def compose(self) -> ComposeResult:
         from .console import banner
 
-        yield Static(paint(banner(), 100))
+        width = self.app.size.width
+        yield Static(paint(banner(width=width), min(100, width - 8)))
 
     def on_mount(self) -> None:
         self.set_timer(self.seconds, self._close)
@@ -234,6 +248,9 @@ class SplashScreen(ModalScreen):
 
     def on_key(self, event) -> None:
         event.stop()
+        self._close()
+
+    def on_click(self) -> None:
         self._close()
 
 
@@ -286,8 +303,10 @@ class SigintTUI(App):
 
     def __init__(self, state_url: str | None = None, file: str | None = None, source: str | None = None,
                  refresh: float = 30.0, now: Any = None, splash: bool = True, sinks: list[str] | None = None,
-                 sinks_file: str | None = None, ops: Any = None):
+                 sinks_file: str | None = None, ops: Any = None, tab: str = "home"):
         super().__init__()
+        self.first_tab = tab
+        self.narrow: bool | None = None  # what the lists' columns were last laid out for
         self.register_theme(TEXTUAL_THEME)
         self.theme = TEXTUAL_THEME.name
         from .ops import Ops
@@ -316,7 +335,7 @@ class SigintTUI(App):
     # ------------------------------------------------------------------ layout
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
-        with TabbedContent(initial="home", id="tabs"):
+        with TabbedContent(initial=self.first_tab, id="tabs"):
             with TabPane("1 Home", id="home"):
                 with VerticalScroll(id="home-scroll"):
                     yield Panel(id="home-panel")
@@ -350,21 +369,52 @@ class SigintTUI(App):
             try:
                 self.ops.info()
             except Exception as e:
-                self.notify(f"can't reach {self.url}: {e}", severity="error", timeout=10)
-        self.sub_title = self.ops.name
-        at = self.query_one("#alerts-table", DataTable)
-        for c in ("id", "asset", "monitor", "severity", "start", "lasted", "peak / thr", "state", "label"):
-            at.add_column(c, key=c)
-        st = self.query_one("#assets-table", DataTable)
-        for c in ("asset", "status", "template", "tags", "monitors", "last run", "events"):
-            st.add_column(c, key=c)
+                self.notify(f"can't reach {self.url}: {e}", severity="error", timeout=10, markup=False)
+        self.sub_title = self._where()
+        self._lay_out(self.size.width)
         self.action_refresh()
         self._draw_detectors()
         if self.every:
             self.set_interval(self.every, self.action_refresh)
-        self.query_one("#home-scroll").focus()
+        self.query_one(FOCUS[self.first_tab]).focus()
         if self.splash:
-            self.push_screen(SplashScreen())
+            self.push_screen(SplashScreen(), self._splash_gone)
+
+    def _splash_gone(self, _: Any) -> None:
+        self.call_after_refresh(self.refresh_bindings)  # check_action put the footer's keys to sleep
+
+    def _where(self) -> str:
+        """The state or the server this console is on; in a browser, the address already says it."""
+        return "" if self.is_web else self.ops.name
+
+    def on_resize(self, event) -> None:
+        self._lay_out(event.size.width)
+
+    def _lay_out(self, width: int) -> None:
+        """The lists' columns for this width, with the same rows on the same place when that changes them."""
+        narrow = width < NARROW
+        if narrow == self.narrow:
+            return
+        self.narrow = narrow
+        fill = {"alerts-table": self._event_rows, "assets-table": self._asset_rows}
+        for name, (wide, few) in COLUMNS.items():
+            t = self._list(name)
+            row = t.cursor_row
+            t.clear(columns=True)
+            for c in few if narrow else wide:
+                t.add_column(c, key=c)
+            fill[name]()
+            t.move_cursor(row=row)
+
+    def _list(self, name: str) -> DataTable:
+        return self.screen_stack[0].query_one(f"#{name}", DataTable)  # also while a dialog covers it
+
+    def _row(self, name: str, cells: list, key: str) -> None:
+        """Add a row given every column's cell, keeping the columns this width shows. Text, never markup."""
+        wide, few = COLUMNS[name]
+        if self.narrow:
+            cells = [cells[wide.index(c)] for c in few]
+        self._list(name).add_row(*(Text(c) if isinstance(c, str) else c for c in cells), key=key)
 
     # ------------------------------------------------------------------ data
     def _status(self, msg: str = "") -> None:
@@ -405,22 +455,11 @@ class SigintTUI(App):
         self._status("t/f/k label  ·  e explain  ·  ? keys")
 
     def _load_alerts(self) -> None:
-        from .panels import _duration, _when
-        from .termplot import fmt_num
-
         t = self.query_one("#alerts-table", DataTable)
         keep = t.cursor_row
         self.events = self.ops.events(open_only=self.open_only, severity=self.min_sev)
         t.clear()
-        for r in self.events:
-            peak = Text(fmt_num(r.peak_score), SEV_HEX.get(r.severity, ""))
-            if r.threshold:
-                peak.append(f" / {fmt_num(r.threshold)}", DIM)
-            label = Text({"true": "real", "false": "false alarm", "known": "expected"}.get(r.label or "", "–"),
-                         LABEL_HEX.get(r.label or "", DIM))
-            t.add_row(Text(r.id[:7], ACCENT), r.asset, r.monitor, Text(f"● {r.severity}", SEV_HEX.get(r.severity, "")),
-                      _when(r.start), _duration(r.duration), peak,
-                      Text(r.state, f"bold {BAD}" if r.open else DIM), label, key=r.id)
+        self._event_rows()
         if self.events:
             t.move_cursor(row=min(keep, len(self.events) - 1))
             self._show_event(self.events[t.cursor_row])
@@ -429,22 +468,41 @@ class SigintTUI(App):
                 lambda w: Text("Nothing in the event log yet. Events appear here once the scheduler has run: press p "
                                "here, or run `sigint serve --source ...` headless.", DIM))
 
-    def _load_assets(self) -> None:
-        from .panels import _when
+    def _event_rows(self) -> None:
+        from .panels import _duration, _when
+        from .termplot import fmt_num
 
+        for r in self.events:
+            peak = Text(fmt_num(r.peak_score), SEV_HEX.get(r.severity, ""))
+            if r.threshold:
+                peak.append(f" / {fmt_num(r.threshold)}", DIM)
+            label = Text({"true": "real", "false": "false alarm", "known": "expected"}.get(r.label or "", "–"),
+                         LABEL_HEX.get(r.label or "", DIM))
+            self._row("alerts-table", [
+                Text(r.id[:7], ACCENT), r.asset, r.monitor, Text(f"● {r.severity}", SEV_HEX.get(r.severity, "")),
+                _when(r.start), _duration(r.duration), peak,
+                Text(r.state, f"bold {BAD}" if r.open else DIM), label], key=r.id)
+
+    def _load_assets(self) -> None:
         t = self.query_one("#assets-table", DataTable)
         keep = t.cursor_row
         t.clear()
         self.assets = assets = self.ops.assets()
-        for a in assets:
-            fitted = sum(m.status == "fitted" for m in a.monitors)
-            ev = (a.last_run or {}).get("events", 0)
-            t.add_row(Text(a.id, ACCENT), Text(a.status, {"active": ACCENT, "review": WARN}.get(a.status, DIM)),
-                      a.template or "generic", str(len(a.tags)), f"{fitted}/{len(a.monitors)}",
-                      _when((a.last_run or {}).get("at")), Text(str(ev), f"bold {BAD}" if ev else DIM), key=a.id)
+        self._asset_rows()
         if assets:
             t.move_cursor(row=min(keep, len(assets) - 1))
             self._show_asset(assets[t.cursor_row].id)
+
+    def _asset_rows(self) -> None:
+        from .panels import _when
+
+        for a in self.assets:
+            fitted = sum(m.status == "fitted" for m in a.monitors)
+            ev = (a.last_run or {}).get("events", 0)
+            self._row("assets-table", [
+                Text(a.id, ACCENT), Text(a.status, {"active": ACCENT, "review": WARN}.get(a.status, DIM)),
+                a.template or "generic", str(len(a.tags)), f"{fitted}/{len(a.monitors)}",
+                _when((a.last_run or {}).get("at")), Text(str(ev), f"bold {BAD}" if ev else DIM)], key=a.id)
 
     def _draw_health(self) -> None:
         self.query_one("#health-panel", Panel).fetch(self.ops, "health")
@@ -459,7 +517,7 @@ class SigintTUI(App):
         self.push_screen(OnboardScreen(source=self.last_source), lambda _r: self._back_to_main())
 
     def _back_to_main(self) -> None:
-        self.sub_title = self.ops.name
+        self.sub_title = self._where()
         self.call_after_refresh(self.action_refresh)
 
     def action_scheduler(self) -> None:
@@ -630,9 +688,9 @@ class SigintTUI(App):
                     self._status(f"can't remove {aid}: {e.args[0] if e.args else type(e).__name__}")
             self._back_to_main()
 
-        self.push_screen(ConfirmScreen(f"Remove [b]{aid}[/] and its monitors' state?\n\n"
-                                       "Its events stay in the event log. [b]y[/] remove  ·  any other key keeps it"),
-                         done)
+        self.push_screen(ConfirmScreen(Text.assemble(
+            "Remove ", (aid, "bold"), " and its monitors' state?\n\nIts events stay in the event log. ",
+            ("y", "bold"), " remove  ·  any other key keeps it")), done)
 
     def _draw_runs(self) -> None:
         self.query_one("#runs-panel", Panel).fetch(self.ops, "runs")
@@ -697,7 +755,7 @@ class SigintTUI(App):
         a = next((x for x in self.assets if x.id == asset_id), None)
         if a is None:
             return
-        self.query_one("#asset-detail", Panel).fetch(self.ops, "asset", id=asset_id, wait=asset_view(a))
+        self.query_one("#asset-detail", Panel).fetch(self.ops, "asset", id=asset_id, wait=asset_view(a, self.size.width))
 
     # ------------------------------------------------------------------ navigation
     def action_tab(self, tab: str) -> None:
@@ -714,6 +772,8 @@ class SigintTUI(App):
     def _tab_activated(self, ev: TabbedContent.TabActivated) -> None:
         pane = ev.pane.id if ev.pane is not None else None
         target = FOCUS.get(pane)
+        if self.is_web and pane:
+            self.open_url(f"#{pane}", new_tab=False)  # the page puts it in its address (static/terminal.html)
         if target and not (self.focused and ev.pane in self.focused.ancestors):
             self.query_one(target).focus()
 
@@ -730,8 +790,10 @@ class SigintTUI(App):
 
 
 def run_tui(state_url: str | None = None, file: str | None = None, source: str | None = None, refresh: float = 30.0,
-            splash: bool = True, sinks: list[str] | None = None, sinks_file: str | None = None, ops: Any = None) -> int:
+            splash: bool = True, sinks: list[str] | None = None, sinks_file: str | None = None, ops: Any = None,
+            tab: str = "home") -> int:
     """Open the console on ``state_url``, or, with ``ops`` (a :class:`sigint.ops.RemoteOps`), on a running server."""
-    SigintTUI(state_url, file=file, source=source, refresh=refresh, splash=splash, sinks=sinks,
-              sinks_file=sinks_file, ops=ops).run()
-    return 0
+    app = SigintTUI(state_url, file=file, source=source, refresh=refresh, splash=splash, sinks=sinks,
+                    sinks_file=sinks_file, ops=ops, tab=tab)
+    app.run()
+    return app.return_code or 0  # 1 when it fell over

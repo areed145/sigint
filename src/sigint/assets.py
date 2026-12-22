@@ -660,8 +660,9 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
             continue
         try:
             mon = Monitor(m.monitor_id, store=monitor_store)
-            if events is not None:  # what an earlier run found and couldn't save comes first
+            if events is not None and mon.owed:  # what an earlier run found and couldn't save comes first
                 mon.settle_owed(events.commit, events.send)
+                mon = Monitor(m.monitor_id, store=monitor_store)  # a label may have come back while it was sent
         except Exception as e:
             errors += 1
             per[m.name] = {"error": f"{type(e).__name__}: {e}"[:300]}

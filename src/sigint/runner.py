@@ -363,7 +363,9 @@ class Runner:
                 row["note"] = "a monitor failed; will read this again next run"
                 row["unread"] = end < windows[-1][1]
                 break
-            failing &= _failing(a)  # one that works again and then fails has just begun to
+            # one that works again and then fails has just begun to, but only if it scored something: a window that ends
+            # where the last run did has nothing new, and a monitor that fails on whatever is new does well on it
+            failing -= {n for n, m in ((a.last_run or {}).get("monitors") or {}).items() if m.get("points")}
             a.cursor = newest
         if self.events is not None and not row["rows_read"]:
             if owed := settle_owed(a, self.store, self.events):

@@ -284,81 +284,81 @@ class EventLog:
         through_t, over_t = _ts(through), _ts(over_before)
         out: list[tuple[str, EventRecord]] = []
         changed: dict[str, EventRecord] = {}
-        with self._lock:
-            every = self.all()
-            before_run = {r.id: r.to_dict() for r in every if r.asset == asset and r.monitor == name}
-            mine = [r for r in every if r.asset == asset and r.monitor == name]
-            last = max(mine, key=lambda r: _ts(r.end)) if mine else None
-            rows = [] if events is None or len(events) == 0 else events.sort_values("start").to_dict("records")
-            for e in rows:
-                start, end = _ts(e["start"]), _ts(e["end"])
-                peak = float(e.get("peak_score", np.nan))
-                peak = 0.0 if not np.isfinite(peak) else peak
-                still = through_t is not None and end >= through_t
-                if last is not None and (last.open or start - _ts(last.end) <= self.merge_gap) \
-                        and start >= _ts(last.start):
-                    rec, before = last, last.severity
-                    rec.end = str(max(end, _ts(rec.end)))
-                    rec.points += int(e.get("n_points", 0) or 0)
-                    if peak > rec.peak_score:
-                        rec.peak_score, rec.peak_time = peak, str(e.get("peak_time"))
-                    rec.severity = severity_of(rec.peak_score, thr if thr is not None else rec.threshold)
-                    rec.threshold = thr if thr is not None else rec.threshold
-                    was_open, rec.open, rec.close_reason = rec.open, still, None
-                    if still:
-                        rec.time_to_threshold_s = time_to_threshold
-                    rec.reading = _continued(reading, rec.reading if was_open else None, start) if still else None
-                    if rec.stale_since and (end if heard is None else _ts(heard)) > _ts(rec.stale_since):
-                        rec.stale_since = None  # newer readings arrived, whatever the site's Relay says
-                    if still and not was_open:
-                        out.append(("open", rec))  # whoever was told it closed has to hear that it is back
-                    elif severity_rank(rec.severity) > severity_rank(before):
-                        out.append(("escalate", rec))
-                    if was_open and not still:
-                        out.append(("close", rec))
-                else:
-                    if last is not None and last.open:  # it ended in a gap we did not see flagged
-                        last.open, last.stale_since = False, None
-                        changed[last.id] = last
-                        out.append(("close", last))
-                    rec = EventRecord(id=_key(asset, name, start), asset=asset, monitor=name, monitor_id=mid,
-                                      start=str(start), end=str(end), peak_score=peak,
-                                      peak_time=str(e.get("peak_time")), threshold=thr,
-                                      severity=severity_of(peak, thr), detector=getattr(monitor, "detector", None),
-                                      kind=getattr(monitor, "kind", None), tags=list(tags or []),
-                                      points=int(e.get("n_points", 0) or 0), open=still, entity=entity,
-                                      name=asset_name, sent=notify,
-                                      time_to_threshold_s=time_to_threshold if still else None,
-                                      reading=_continued(reading, None, start) if still else None)
-                    if (root := root_of(rec, every, upstream or [], self._raised, paired)) is not None:
-                        rec.consequence_of, rec.root_entity = root
-                    if not still and over_t is not None and end < over_t:
-                        rec.sent = False
-                    else:
-                        out.append(("open", rec))
-                        if not still:
+        saved: set[str] = set()
+        try:
+            with self._lock:
+                every = self.all()
+                before_run = {r.id: r.to_dict() for r in every if r.asset == asset and r.monitor == name}
+                mine = [r for r in every if r.asset == asset and r.monitor == name]
+                last = max(mine, key=lambda r: _ts(r.end)) if mine else None
+                rows = [] if events is None or len(events) == 0 else events.sort_values("start").to_dict("records")
+                for e in rows:
+                    start, end = _ts(e["start"]), _ts(e["end"])
+                    peak = float(e.get("peak_score", np.nan))
+                    peak = 0.0 if not np.isfinite(peak) else peak
+                    still = through_t is not None and end >= through_t
+                    if last is not None and (last.open or start - _ts(last.end) <= self.merge_gap) \
+                            and start >= _ts(last.start):
+                        rec, before = last, last.severity
+                        rec.end = str(max(end, _ts(rec.end)))
+                        rec.points += int(e.get("n_points", 0) or 0)
+                        if peak > rec.peak_score:
+                            rec.peak_score, rec.peak_time = peak, str(e.get("peak_time"))
+                        rec.severity = severity_of(rec.peak_score, thr if thr is not None else rec.threshold)
+                        rec.threshold = thr if thr is not None else rec.threshold
+                        was_open, rec.open, rec.close_reason = rec.open, still, None
+                        if still:
+                            rec.time_to_threshold_s = time_to_threshold
+                        rec.reading = _continued(reading, rec.reading if was_open else None, start) if still else None
+                        if rec.stale_since and (end if heard is None else _ts(heard)) > _ts(rec.stale_since):
+                            rec.stale_since = None  # newer readings arrived, whatever the site's Relay says
+                        if still and not was_open:
+                            out.append(("open", rec))  # whoever was told it closed has to hear that it is back
+                        elif severity_rank(rec.severity) > severity_rank(before):
+                            out.append(("escalate", rec))
+                        if was_open and not still:
                             out.append(("close", rec))
-                if notify and out and out[-1][1] is rec:
-                    rec.sent = True  # the sinks hear of it now, even if it began while its monitor was provisional
-                changed[rec.id] = rec
-                last = rec
-            if not rows and last is not None and last.open and through_t is not None:
-                last.open, last.stale_since, last.reading = False, None, None  # a whole run without flags closes it
-                changed[last.id] = last
-                out.append(("close", last))
-            if plan:
-                return json.dumps({"records": [r.to_dict() for r in changed.values()],
-                                   "before": {i: before_run[i] for i in changed if i in before_run},
-                                   "send": [(tr, r.id) for tr, r in out] if notify else []}, default=str) if changed else None
-            saved: set[str] = set()
-            try:
+                    else:
+                        if last is not None and last.open:  # it ended in a gap we did not see flagged
+                            last.open, last.stale_since = False, None
+                            changed[last.id] = last
+                            out.append(("close", last))
+                        rec = EventRecord(id=_key(asset, name, start), asset=asset, monitor=name, monitor_id=mid,
+                                          start=str(start), end=str(end), peak_score=peak,
+                                          peak_time=str(e.get("peak_time")), threshold=thr,
+                                          severity=severity_of(peak, thr), detector=getattr(monitor, "detector", None),
+                                          kind=getattr(monitor, "kind", None), tags=list(tags or []),
+                                          points=int(e.get("n_points", 0) or 0), open=still, entity=entity,
+                                          name=asset_name, sent=notify,
+                                          time_to_threshold_s=time_to_threshold if still else None,
+                                          reading=_continued(reading, None, start) if still else None)
+                        if (root := root_of(rec, every, upstream or [], self._raised, paired)) is not None:
+                            rec.consequence_of, rec.root_entity = root
+                        if not still and over_t is not None and end < over_t:
+                            rec.sent = False
+                        else:
+                            out.append(("open", rec))
+                            if not still:
+                                out.append(("close", rec))
+                    if notify and out and out[-1][1] is rec:
+                        rec.sent = True  # the sinks hear of it now, even if it began while its monitor was provisional
+                    changed[rec.id] = rec
+                    last = rec
+                if not rows and last is not None and last.open and through_t is not None:
+                    last.open, last.stale_since, last.reading = False, None, None  # a whole run without flags closes it
+                    changed[last.id] = last
+                    out.append(("close", last))
+                if plan:
+                    return json.dumps({"records": [r.to_dict() for r in changed.values()],
+                                       "before": {i: before_run[i] for i in changed if i in before_run},
+                                       "send": [(tr, r.id) for tr, r in out] if notify else []}, default=str) if changed else None
                 for r in changed.values():
                     self.put(r)
                     saved.add(r.id)
                 self._prune()
-            finally:  # the next run finds what was saved and takes it as told, so tell it even when the rest fails
-                if notify:
-                    self._emit([(tr, r) for tr, r in out if r.id in saved])
+        finally:  # the next run finds what was saved and takes it as told, so tell it even when the rest fails
+            if notify and saved:  # not under the lock: a sink can be slow, and may be waiting for someone who needs it
+                self._emit([(tr, r) for tr, r in out if r.id in saved])
         return out
 
     def commit(self, plan: str) -> list[tuple[str, EventRecord]]:

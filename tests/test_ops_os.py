@@ -1814,6 +1814,78 @@ def test_one_that_works_again_and_then_fails_is_read_again(tmp_path, monkeypatch
     assert run("04:00", "04:05", "04:10") == ["open", "close", "open"]  # the one that was over in a window that failed too
 
 
+def test_a_monitor_that_fails_on_whatever_is_new_does_not_hold_the_reading_back_after_a_gap(tmp_path, monkeypatch):
+    """The first window after a gap has only what was read before, so such a monitor does well on it."""
+    from sigint.runner import FrameSource, Runner
+    from sigint.state import Monitor
+
+    url, t0 = f"sqlite:///{tmp_path}/s.db", pd.Timestamp("2026-12-20", tz="UTC")
+    reg, store, got = AssetRegistry.from_url(url), make_store(url), []
+    limit = {"detector": {"name": "range", "params": {"high": 0.5}}, "threshold": 0.5}
+    for n in ("bad", "good"):
+        Monitor(n, limit, store=store).save()
+    reg.put(Asset(id="a", name="a", tags={"x": "x"}, status="active",
+                  monitors=[MonitorEntry(n, n, "template", "range", "limit", ["x"], status="fitted") for n in ("bad", "good")]))
+    process = Monitor._process
+
+    def breaks(self: Any, X: pd.DataFrame, owe: Any = None) -> Any:
+        wm = self.state["watermark"]
+        if self.series_id == "bad" and wm is not None and (X.index > wm).any():
+            raise ValueError("broken")
+        return process(self, X, owe)
+
+    monkeypatch.setattr(Monitor, "_process", breaks)
+    idx = pd.date_range(t0, periods=60 * 6, freq="10min")
+    x = pd.Series((idx >= t0 + pd.Timedelta("50h")).astype(float), index=idx)
+    x = x[(x.index <= t0 + pd.Timedelta("2h")) | (x.index > t0 + pd.Timedelta("32h"))]  # nothing for 30 hours
+
+    class Sink:
+        def send(self, al: Alert) -> None:
+            got.append(al.details["monitor"])
+
+    r = Runner(reg, store, FrameSource(pd.DataFrame({"x": x})), workers=1, events=EventLog(make_store(None), sinks=[Sink()]))
+    for h in range(2, 53):
+        r.run_once(now=t0 + pd.Timedelta(hours=h))
+    assert got == ["good"] and pd.Timestamp(reg.get("a").cursor) == t0 + pd.Timedelta("52h")
+
+
+def test_a_site_can_go_quiet_while_an_alert_is_being_sent():
+    """A silent sensor's event is sent as it is recorded. Relay's listener, which the sink waits for, needs the log too."""
+    ok: list[bool] = []
+
+    class Sink:
+        def send(self, al: Alert) -> None:
+            th = threading.Thread(target=lambda: log.set_stale("2026-12-20T05:00:00Z", lambda r: True), daemon=True)
+            th.start()
+            th.join(5)
+            ok.append(not th.is_alive())
+
+    log = EventLog(make_store(None), sinks=[Sink()])
+    _open_event(log, "a", "lake/x")
+    assert ok and all(ok) and log.query()[0].state == "stale"
+
+
+def test_a_label_given_while_what_was_owed_is_sent_reaches_the_monitor(tmp_path, monkeypatch):
+    run, log = _two_excursions(tmp_path, holds=False)
+    commit, emit = EventLog.commit, log._emit
+    monkeypatch.setattr(EventLog, "commit", lambda *a: 1 / 0)
+    run("04:00")
+    monkeypatch.setattr(EventLog, "commit", commit)
+    store, seen = make_store(f"sqlite:///{tmp_path}/s.db"), []
+
+    def label(sent: list[Any]) -> None:
+        if sent and not seen:
+            seen.append(sent[0][1])
+            log.set_label(sent[0][1].id, "false", monitor_store=store)
+        emit(sent)
+
+    monkeypatch.setattr(log, "_emit", label)
+    run("04:05", "05:00")
+    from sigint.state import Monitor
+
+    assert [x["label"] for x in Monitor(seen[0].monitor_id, store=store).state["labels"]] == ["false"]
+
+
 def test_a_label_can_be_given_while_its_alert_is_being_sent(tmp_path, monkeypatch):
     from sigint.state import Monitor
 

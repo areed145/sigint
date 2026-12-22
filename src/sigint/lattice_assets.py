@@ -11,6 +11,7 @@ so (``SIGINT_LATTICE_ASSETS``)::
     assets:
       - entity: ha_device=lake/d0f1e2a3b4c5d6e7f8091a2b3c4d5e6f      # any Lattice reference, or an lt- id
         id: lake-chest-freezer                                      # Sigint's id (default: from the Lattice name)
+        site: lake                                                  # its Relay site (default: its tags' <site>/ prefix)
         limits:
           temperature: {high: -10, on_delay: 10m}                   # role: low, high, on_delay
 
@@ -217,7 +218,9 @@ class LatticeAssets:
         asset_id = str(spec.get("id") or _slug(str(ent.get("name") or eid)))
         limits = {str(r): dict(v or {}) for r, v in (spec.get("limits") or {}).items()}
         missing = sorted(set(limits) - set(tags))
-        want = {"ref": ref, "lattice": self.cfg.namespace, "limits": limits}
+        want: dict[str, Any] = {"ref": ref, "lattice": self.cfg.namespace, "limits": limits}
+        if spec.get("site"):
+            want["site"] = str(spec["site"])
         old = self.registry.get(asset_id)
         upstream = self.upstream_of(eid, old.upstream if old is not None else [])
         if old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name:

@@ -68,6 +68,12 @@ class EventRecord:
     consequence_of: str | None = None  # the event at the root of the chain this one is a knock-on of
     root_entity: str | None = None  # the Lattice id that event is about
     sent: bool = True  # False: a provisional monitor's event, kept but not sent to the sinks
+    stale_since: str | None = None  # while open: its site has been quiet since then, so nobody knows if it still holds
+
+    @property
+    def state(self) -> str:
+        """``open``, ``stale`` (open, but its site has gone quiet, so nobody knows) or ``closed``."""
+        return ("stale" if self.stale_since else "open") if self.open else "closed"
 
     @property
     def duration(self) -> pd.Timedelta:
@@ -245,13 +251,15 @@ class EventLog:
                     rec.severity = severity_of(rec.peak_score, thr if thr is not None else rec.threshold)
                     rec.threshold = thr if thr is not None else rec.threshold
                     was_open, rec.open = rec.open, still
+                    if rec.stale_since and end > _ts(rec.stale_since):
+                        rec.stale_since = None  # newer readings arrived, whatever the site's Relay says
                     if severity_rank(rec.severity) > severity_rank(before):
                         out.append(("escalate", rec))
                     if was_open and not still:
                         out.append(("close", rec))
                 else:
                     if last is not None and last.open:  # it ended in a gap we did not see flagged
-                        last.open = False
+                        last.open, last.stale_since = False, None
                         self.put(last)
                         out.append(("close", last))
                     rec = EventRecord(id=_key(asset, name, start), asset=asset, monitor=name, monitor_id=mid,
@@ -269,12 +277,25 @@ class EventLog:
                 self.put(rec)
                 last = rec
             if not rows and last is not None and last.open and through_t is not None:
-                last.open = False  # a whole run without flags closes it
+                last.open, last.stale_since = False, None  # a whole run without flags closes it
                 self.put(last)
                 out.append(("close", last))
             self._prune()
         if notify:
             self._emit(out)
+        return out
+
+    def set_stale(self, since: str | None, at: Callable[[EventRecord], bool]) -> list[str]:
+        """Mark the open events that ``at`` picks (those at a site that went quiet) stale since then, or fresh again
+        with ``None``. Returns the ids that changed. Nothing is sent to the sinks: the behavior didn't change, only
+        how much is known about it."""
+        out = []
+        with self._lock:
+            for r in self.all():
+                if r.open and r.stale_since != since and at(r):
+                    r.stale_since = since
+                    self.put(r)
+                    out.append(r.id)
         return out
 
     def set_label(self, event_id: str, label: str | None, note: str = "", monitor_store: StateStore | None = None

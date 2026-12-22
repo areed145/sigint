@@ -197,6 +197,45 @@ def test_declined_case_labels_the_event_false(tmp_path):
     assert log.get(rec.id).label == "false"
 
 
+# -- alerts at a quiet site (relay#110) -------------------------------------------------------------------------
+def _open_event(log: EventLog, asset: str, tag: str, hours: int = 3, start: str = "2026-12-20") -> Any:
+    idx = pd.date_range(start, periods=hours, freq="h")
+    ev = pd.DataFrame({"start": [idx[0]], "end": [idx[-1]], "peak_score": [1.5], "peak_time": [idx[0]], "n_points": [hours]})
+    log.record(asset, "limits:x", ev, 0.5, tags=[tag], through=idx[-1])
+    [rec] = [r for r in log.all() if r.asset == asset]
+    assert rec.open
+    return rec
+
+
+def test_open_alerts_at_a_quiet_site_are_stale(tmp_path):
+    from sigint.assets import Asset
+    from sigint.headless import watch_sites
+    from sigint.panels import state_text
+
+    log = EventLog.from_url(f"sqlite:///{tmp_path}/s.db")
+    hewie, lake = _open_event(log, "sump", "hewie/sensor.sump"), _open_event(log, "freezer", "lake/sensor.freezer")
+    named = _open_event(log, "panel", "PANEL.mains_v")  # its tag says nothing: assets.yaml does
+    sink = RelaySink(FakeLink(), Outbox(make_store(None)), AlarmBook([]))  # type: ignore[arg-type]
+    calls: list[Any] = []
+    sink.watch_sites = calls.append  # type: ignore[method-assign]
+    log.sinks = [sink]
+    assert watch_sites(log, {"panel": Asset("panel", {"mains_v": "PANEL.mains_v"}, source={"site": "hewie"})}) == 1
+    [stale] = calls
+
+    since = "2026-12-20T03:00:00+00:00"
+    stale("hewie", since)
+    assert [log.get(e.id).stale_since for e in (hewie, named, lake)] == [since, since, None]
+    assert state_text(log.get(hewie.id)).plain == "stale" and state_text(log.get(lake.id)).plain == "open"
+    stale("hewie", None)
+    assert log.get(hewie.id).stale_since is None and log.get(hewie.id).open
+
+    stale("hewie", since)
+    _open_event(log, "sump", "hewie/sensor.sump")  # the runner reads its overlap again: nothing new
+    assert log.get(hewie.id).stale_since == since
+    _open_event(log, "sump", "hewie/sensor.sump", hours=5)  # readings arrive all the same: it is known again
+    assert log.get(hewie.id).stale_since is None and log.get(named.id).stale_since == since
+
+
 # -- the Influx historian --------------------------------------------------------------------------------------
 def test_influx_query_and_parse():
     assert split_tag("lake/sensor.x") == ("lake", "sensor.x") and split_tag("sensor.x") == (None, "sensor.x")
@@ -520,3 +559,38 @@ def test_the_sink_adds_the_roots_correlation(book, tmp_path):
     assert link.sent[1]["correlation"] is None  # its own chain of messages: only the case joins them
     r = relay.Relay("sigint", "lake", registry=relay.Registry.from_paths([kinds_path()]))
     r.check(r.envelope("sigint.alert.opened", data, entities=["lt-1"]))
+
+
+@pytest.mark.skipif(NATS is None, reason="nats-server not on PATH (set NATS_SERVER)")
+def test_relay_sink_hears_of_quiet_sites(tmp_path, monkeypatch):
+    relay = pytest.importorskip("relay")
+    try:
+        relay.Kind.parse("relay.site.quiet")
+    except ValueError:
+        pytest.skip("the installed relay-bus has no site liveness yet")
+    port = _port()
+    proc = subprocess.Popen([str(NATS), "-js", "-p", str(port), "-sd", str(tmp_path / "js")],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(0.5)
+        monkeypatch.setenv("SIGINT_STATE_URL", f"sqlite:///{tmp_path}/s.db")
+
+        async def say(streams: bool) -> None:
+            async with relay.Relay("relay", "lake", servers=f"nats://127.0.0.1:{port}") as r:
+                if streams:  # as Relay's service makes them at a hub
+                    await r.js.add_stream(name="RELAY_RELAY", subjects=["relay.lake.site.quiet", "relay.lake.site.back"])
+                quiet = await r.publish("relay.site.quiet", {"site": "hewie", "last_seen": "2026-12-20T03:00:00+00:00"})
+                await r.publish("relay.site.back", {"site": "hewie"}, correlation=quiet.id)
+
+        sink = RelaySink.from_url(f"relay+nats://127.0.0.1:{port}?site=lake&labels=off")
+        asyncio.run(say(streams=True))
+        got: list[tuple[str, str | None]] = []
+        sink.watch_sites(lambda site, since: got.append((site, since)))
+        end = time.time() + 10
+        while len(got) < 2 and time.time() < end:
+            time.sleep(0.1)
+        assert got == [("hewie", "2026-12-20T03:00:00+00:00"), ("hewie", None)]
+        sink.close()
+    finally:
+        proc.terminate()
+        proc.wait(5)

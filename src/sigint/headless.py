@@ -118,6 +118,7 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
     h.ops = Ops(url, file=file, source=source, sinks=sinks, scheduler=h.status)
     if h.runner is not None:
         listen_for_labels(h.runner.events.sinks, h.ops)
+        watch_sites(h.runner.events, h.runner.registry)
     app.state.headless = h
     app.state.ops = h.ops
     app.include_router(ops_router(h.ops, auth=_auth))
@@ -148,6 +149,36 @@ def listen_for_labels(sinks: list, ops: Any) -> int:
 
                 logging.getLogger("sigint.relay").warning("not listening for triage labels: %s", e)
     return n
+
+
+def watch_sites(events: Any, registry: Any) -> int:
+    """Mark the open events at a site stale while Relay's hub can't hear it (Ops OS, relay#110)."""
+    from .relay_link import RelaySink
+
+    def stale(site: str, since: str | None) -> None:
+        events.set_stale(since, lambda rec: site_of(rec, registry.get(rec.asset)) == site)
+
+    n = 0
+    for s in events.sinks or []:
+        if isinstance(s, RelaySink):
+            try:
+                s.watch_sites(stale)
+                n += 1
+            except Exception as e:  # not at a hub, or Relay is down at start
+                import logging
+
+                logging.getLogger("sigint.relay").info("not watching for quiet sites: %s", e)
+    return n
+
+
+def site_of(rec: Any, asset: Any = None) -> str | None:
+    """The Relay site an event's readings come from: the asset's own ``site`` (``assets.yaml``), else the one its tags
+    name (``<site>/<ref>``, as Relay's historian bridge writes them)."""
+    named = asset.source.get("site") if asset is not None else None
+    if named:
+        return str(named)
+    sites = {t.partition("/")[0] for t in rec.tags if "/" in t}
+    return sites.pop() if len(sites) == 1 else None
 
 
 def once(url: str | None = None, source: str = "", sinks: list[str] | None = None, **runner_kw) -> int:

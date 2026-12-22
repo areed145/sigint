@@ -138,6 +138,8 @@ class LatticeAssetConfig:
                 if (delay := (lim or {}).get("on_delay")) is not None:
                     try:
                         ok = pd.Timedelta(str(delay)) >= pd.Timedelta(0)
+                        if lim.get("holds") and re.fullmatch(r"[\d.\s]*[1-9][\d.\s]*", str(delay)):
+                            ok = False  # a bare number would be read as nanoseconds
                     except ValueError:
                         ok = False
                     if not ok:

@@ -1472,6 +1472,34 @@ def test_on_delay_must_be_a_duration():
         LatticeAssetConfig(url="http://x", assets=[{"entity": "a=1", "limits": {"t": {"high": 1, "on_delay": "10 minuts"}}}])
 
 
+def test_a_held_on_delay_needs_a_unit():
+    with pytest.raises(ValueError, match="on_delay"):
+        LatticeAssetConfig(url="http://x", assets=[{"entity": "a=1", "limits": {"t": {"high": 1, "on_delay": 10, "holds": True}}}])
+
+
+def test_only_the_newest_of_a_tags_series_is_its_last_reading(tmp_path):
+    door = Door()
+    run, log, la = _front_door(tmp_path, door)
+    a = la.registry.get("front-door")
+    a.watched_since = 0.0
+    la.registry.put(a)
+    two = pd.DataFrame({door.tag: [1.0, 0.0]}, index=pd.to_datetime(["2026-12-01", "2026-12-04"], utc=True))
+    door.last = lambda *_: two  # as when its Lattice entity changed between them
+    assert run("09:00", "09:05") == [] and not log.all()
+
+
+def test_a_late_reading_counts_though_another_tag_moved_on(tmp_path):
+    door = Door()
+    run, _, la = _front_door(tmp_path, door)
+    door.says("08:00", 0)
+    run("08:05")
+    a = la.registry.get("front-door")
+    a.tags["temperature"], a.cursor = "lake/sensor.t", "2026-12-20 11:55:00+00:00"
+    la.registry.put(a)
+    door.says("10:00", 1)  # written two hours late
+    assert run("12:00") == ["open"]
+
+
 def test_influx_is_asked_for_the_last_reading_however_old():
     from sigint.connectors.influx import flux
 

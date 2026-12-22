@@ -375,22 +375,25 @@ class Runner:
                     windows: list[Any], heard: list[pd.DataFrame], watched: pd.Timestamp | None) -> bool:
         """Judge the limits that ``hold`` on everything this run read. Returns False when some of it has to be read
         again. A tag may last have said something before the first window (a door opened weeks ago), so the source is
-        asked for that when nothing is known of the tag, or when a gap was too long to read whole."""
+        asked for that when nothing is known of the tag, when a gap was too long to read whole, and when another tag of
+        the asset may have moved the cursor past a reading that came late."""
         failed: dict[str, str] = {}
         first, last = windows[0][0], getattr(self.source, "last", None)
         skipped = cursor is not None and _aware(cursor) < first
         if last is not None and not row.get("read_error"):
-            new, known = [t for t in held if t not in a.holding], [t for t in held if t in a.holding]
-            for tags, after in ((new, None), (known if skipped else [], cursor and _aware(cursor))):
+            for t in held:
+                known = a.holding.get(t)
+                if known and not skipped and len(a.tags) == 1:
+                    continue  # the cursor is this tag's own, so everything after it was read
                 try:
-                    before = _utc(last(tags, first, after)).dropna(how="all") if tags else pd.DataFrame()
+                    before = _utc(last([t], first, _aware(known["at"]) if known else None))
+                    before = before.dropna(how="all").tail(1)  # a tag can have several series, each with its last
                 except Exception as e:
                     failed["last reading"] = f"{type(e).__name__}: {e}"[:300]
                     continue
                 if not before.empty:
                     heard = [before, *heard]
-                    for t in before.columns:
-                        a.seen.setdefault(t, str(before[t].last_valid_index()))
+                    a.seen.setdefault(t, str(before.index.max()))
                     if a.cursor is None:
                         a.cursor = a.last_data = str(before.index.max())
         data = pd.concat(heard).sort_index() if heard else None

@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from sigint.assets import AssetRegistry, onboard
+from sigint.events import EventLog
 from sigint.incidents import health
 from sigint.runner import FileSource, FrameSource, KustoTimeSeries, PISource, Runner, read_history, source_from_url
 from sigint.state import MemoryStore, make_store
@@ -117,6 +118,33 @@ def test_a_store_that_fails_for_one_asset_stops_nothing_else(esp, registered, mo
     monkeypatch.setattr(store, "acquire", locked)
     rep = Runner(reg, store, FrameSource(data), workers=1).run_once(now="2026-01-27")
     assert rep.failed == ["ESP-01"] and reg.get("ESP-02").cursor.startswith("2026-01-27")
+
+
+def test_an_asset_that_fails_when_saved_loses_and_repeats_no_alert(esp, monkeypatch):
+    data, _ = esp
+
+    class Sink:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, e):
+            self.sent.append((e.source, e.transition, e.start, e.message))
+
+    def sent(fail_first):
+        reg, store, sink = AssetRegistry(MemoryStore()), MemoryStore(), Sink()
+        onboard(data.loc[:"2026-01-20"], reg, store)
+        r = Runner(reg, store, FrameSource(data), workers=1, events=EventLog(MemoryStore(), sinks=[sink]), first_lookback="20D",
+                   max_lookback="30D")
+        put = reg.put
+        with monkeypatch.context() as m:
+            if fail_first:
+                m.setattr(reg, "put", lambda a: 1 / 0 if a.id == "ESP-03" else put(a))
+            assert r.run_once(now="2026-02-08").failed == (["ESP-03"] if fail_first else [])
+        assert r.run_once(now="2026-02-08 01:00").failed == []
+        return sorted(sink.sent)
+
+    clean = sent(fail_first=False)
+    assert any("ESP-03" in x[0] for x in clean) and sent(fail_first=True) == clean
 
 
 def test_loop_runs_on_cadence(esp, registered):

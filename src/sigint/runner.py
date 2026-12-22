@@ -305,8 +305,8 @@ class Runner:
         raise last  # type: ignore[misc]
 
     def run_asset(self, asset_id: str, now: pd.Timestamp) -> dict[str, Any]:
-        """Read and run one asset. Never raises: an error nothing else caught is the row's ``run_error``, and since the
-        asset isn't saved then, the next run reads the same data again."""
+        """Read and run one asset. Never raises: an error nothing else caught is the row's ``run_error``. Unless the asset
+        had been saved by then, its cursor hasn't moved and the next run reads the same data again."""
         try:
             return self._claim_and_run(asset_id, now)
         except Exception as e:  # one asset's error must not stop the others being watched

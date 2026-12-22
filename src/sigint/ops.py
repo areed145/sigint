@@ -79,8 +79,9 @@ class Ops:
     # ------------------------------------------------------------------ records
     def info(self) -> dict[str, Any]:
         from . import __version__
+        from .console import no_password
 
-        return {"state": self.url, "version": __version__, "source": self.source,
+        return {"state": no_password(self.url), "version": __version__, "source": self.source,
                 "scheduler": self.scheduler()}
 
     def assets(self) -> list:

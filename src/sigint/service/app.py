@@ -53,10 +53,15 @@ def _auth(x_api_key: str | None = Header(default=None), authorization: str | Non
         raise HTTPException(status_code=401, detail="invalid or missing X-API-Key")
 
 
-def exposure_warning(host: str | None) -> str | None:
-    """A warning when the service would listen beyond this machine with no API key, else None."""
-    if os.environ.get("SIGINT_API_KEY") or (host or "").strip("[]") in _LOOPBACK:
+def exposure_warning(host: str | None, open_console: bool = False) -> str | None:
+    """A warning when the service would listen beyond this machine with no API key, or with a console anyone can open
+    (``open_console``), else None."""
+    if (host or "").strip("[]") in _LOOPBACK:
         return None
+    if os.environ.get("SIGINT_API_KEY"):
+        return (f"sigint is listening on {host} and its console asks for no sign-in: anyone who can reach this port can "
+                "label events, tune monitors and remove assets in it. The API still asks for the key."
+                if open_console else None)
     return (f"sigint is listening on {host} with no SIGINT_API_KEY: anyone who can reach this port can read "
             "monitors and change thresholds. Set SIGINT_API_KEY, or bind to 127.0.0.1.")
 

@@ -413,7 +413,7 @@ def health_view(h: dict, width: int = 120) -> Group:
 def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest: int = 6, keys: bool = True) -> Group:
     """The console's front page: the banner, then the site at a glance (assets, runner, events) and the latest
     events. ``h`` is :func:`sigint.incidents.health`, ``recs`` the event log's records (any order)."""
-    from .console import banner, only
+    from .console import banner, no_password, only
 
     s = h["scheduler"]
     assets = h["assets"]
@@ -422,7 +422,7 @@ def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest
     g.add_column(style="sig.dim", no_wrap=True)
     g.add_column()
     if state_url:
-        g.add_row("state", Text(state_url, "sig.key"))
+        g.add_row("state", Text(no_password(state_url), "sig.key"))
     by_status: dict[str, int] = {}
     for a in assets:
         by_status[a["status"]] = by_status.get(a["status"], 0) + 1

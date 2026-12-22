@@ -242,7 +242,7 @@ def serve(host: str = "0.0.0.0", port: int = 8000, console: bool = True, console
                            ui=bool(kw.get("ui")))
     from .service.app import exposure_warning
 
-    warn = exposure_warning(host)
+    warn = exposure_warning(host, open_console=served and not console_sign_in)
     parts = [f"console on http://{host}:{port}/"] if served else []
     parts += [f"API on http://{host}:{port}/docs"]
     if kw.get("ui"):

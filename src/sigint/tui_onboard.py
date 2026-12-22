@@ -245,7 +245,8 @@ class OnboardScreen(Screen):
             return
         a, registered = cur
         if registered:
-            self.notify(f"{a.id} is already registered; remove it first to onboard it again", severity="warning")
+            self.notify(f"{a.id} is already registered; remove it first to onboard it again", severity="warning",
+                        markup=False)
             return
         self.include[a.id] = not self.include.get(a.id, False)
         self._fill_plan()
@@ -262,7 +263,7 @@ class OnboardScreen(Screen):
         if auto is not None:
             opts.append("")
         if len(opts) == 1:
-            self.notify(f"{a.id}: no other template fits these attributes", severity="warning")
+            self.notify(f"{a.id}: no other template fits these attributes", severity="warning", markup=False)
             return
         now = self.override.get(a.id)
         nxt = opts[(opts.index(now) + 1) % len(opts)] if now in opts else opts[1]
@@ -272,7 +273,7 @@ class OnboardScreen(Screen):
             self.override[a.id] = nxt
         self.busy = True
         what = "discovered monitors" if nxt == "" else (nxt or "the matched template")
-        self.notify(f"{a.id}: re-planning with {what}")
+        self.notify(f"{a.id}: re-planning with {what}", markup=False)
         self._replan(a, nxt)
 
     @work(thread=True, exclusive=True, group="onboard")
@@ -288,7 +289,7 @@ class OnboardScreen(Screen):
     def _replan_done(self, new, err: str) -> None:
         self.busy = False
         if new is None:
-            self.notify(err, severity="error")
+            self.notify(err, severity="error", markup=False)
             return
         self.plan = [(new, reg) if a.id == new.id else (a, reg) for a, reg in self.plan]
         self._fill_plan()

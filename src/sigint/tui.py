@@ -369,7 +369,7 @@ class SigintTUI(App):
             try:
                 self.ops.info()
             except Exception as e:
-                self.notify(f"can't reach {self.url}: {e}", severity="error", timeout=10)
+                self.notify(f"can't reach {self.url}: {e}", severity="error", timeout=10, markup=False)
         self.sub_title = self._where()
         self._lay_out(self.size.width)
         self.action_refresh()

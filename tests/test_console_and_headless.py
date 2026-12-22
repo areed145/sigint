@@ -293,16 +293,27 @@ def test_the_console_can_be_open_or_off(site, monkeypatch):
 
 
 def test_console_options_come_from_the_environment(monkeypatch):
-    a = build_parser().parse_args(["serve"])
-    assert (a.console, a.console_sign_in, a.consoles) == (True, True, 8)
+    import sigint.headless
+    from sigint.cli import main
+
+    got: dict = {}
+    monkeypatch.setattr(sigint.headless, "serve", lambda **kw: got.update(kw) or 0)
+
+    def served(*args):
+        main(["serve", *args])
+        return got["console"], got["console_sign_in"], got["consoles"]
+
+    assert served() == (True, True, 8)
     monkeypatch.setenv("SIGINT_CONSOLE_SIGN_IN", "false")
     monkeypatch.setenv("SIGINT_CONSOLES", "3")
-    a = build_parser().parse_args(["serve"])
-    assert (a.console, a.console_sign_in, a.consoles) == (True, False, 3)
-    assert build_parser().parse_args(["serve", "--console-sign-in"]).console_sign_in
+    assert served() == (True, False, 3)
+    assert served("--console-sign-in", "--no-console") == (False, True, 3)
+    monkeypatch.setenv("SIGINT_CONSOLE", "0")
+    assert served()[0] is False
     monkeypatch.setenv("SIGINT_CONSOLE", "nope")
+    build_parser()  # the other commands still work
     with pytest.raises(SystemExit):
-        build_parser()
+        served()
 
 
 def test_url_and_tab(monkeypatch, capsys):
@@ -361,3 +372,26 @@ def test_brackets_in_the_data_are_only_text(tmp_path):
             assert "[/x] pump [b" in str(app.screen.query_one("Static").render())
 
     _run(drive())
+
+
+def test_brackets_in_a_pop_up_are_only_text():
+    """Pop-ups read markup by default, and an asset's id is anyone's text."""
+    import ast
+    from pathlib import Path
+
+    import sigint
+
+    for f in Path(sigint.__file__).parent.glob("tui*.py"):
+        for call in ast.walk(ast.parse(f.read_text())):
+            if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "notify":
+                plain = isinstance(call.args[0], ast.Constant) or any(k.arg == "markup" for k in call.keywords)
+                assert plain, f"{f.name}:{call.lineno} shows data as markup"
+
+
+def test_the_state_stores_password_is_never_shown():
+    from sigint.console import no_password
+
+    assert no_password("redis://:hunter2@redis:6379/0") == "redis://redis:6379/0"
+    assert no_password("postgresql://me:p@ss@db/sigint") == "postgresql://db/sigint"
+    assert no_password("sqlite:////data/a@b.db") == "sqlite:////data/a@b.db"
+    assert no_password("memory://") == "memory://"

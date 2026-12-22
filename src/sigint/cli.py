@@ -45,11 +45,14 @@ SINK_HELP = ("forward opened, escalated and closed events: log, jsonl:PATH, http
 
 
 def _env_flag(name: str) -> bool:
-    """An environment variable that turns something off: true unless it says false."""
+    """An environment variable that turns something off: true unless it says false. Read only by the command that uses
+    it, so that a typo stops ``sigint serve`` and nothing else."""
     v = os.environ.get(name, "").strip().lower()
-    if v not in ("", "true", "false"):
-        raise SystemExit(f"{name}: true or false, not {v!r}")
-    return v != "false"
+    if v in ("false", "0", "no", "off"):
+        return False
+    if v in ("", "true", "1", "yes", "on"):
+        return True
+    raise SystemExit(f"{name}: true or false, not {v!r}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -91,9 +94,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--state", default=None, help=STATE_HELP)
     s.add_argument("--ui", action="store_true", help="also serve the diagnostics UI at /ui")
     sw = s.add_argument_group("the console in the browser, at / (with the tui extra)")
-    sw.add_argument("--console", action=argparse.BooleanOptionalAction, default=_env_flag("SIGINT_CONSOLE"),
+    sw.add_argument("--console", action=argparse.BooleanOptionalAction, default=None,
                     help="serve it (default on, env SIGINT_CONSOLE)")
-    sw.add_argument("--console-sign-in", action=argparse.BooleanOptionalAction, default=_env_flag("SIGINT_CONSOLE_SIGN_IN"),
+    sw.add_argument("--console-sign-in", action=argparse.BooleanOptionalAction, default=None,
                     help="ask a browser for SIGINT_API_KEY first, when it is set (default on, env SIGINT_CONSOLE_SIGN_IN). "
                          "Off: anyone who can reach the port can use the console")
     sw.add_argument("--consoles", type=int, default=os.environ.get("SIGINT_CONSOLES", "8"), metavar="N",
@@ -153,7 +156,9 @@ def main(argv: list[str] | None = None) -> int:
                 ap.error("serve --once needs --source")
             return once(url=a.state, source=a.source, sinks=a.sink, **kw)
         return serve(host=a.host, port=a.port, url=a.state, source=a.source, every=a.every, ui=a.ui, sinks=a.sink,
-                     lattice_assets=a.lattice_assets, console=a.console, console_sign_in=a.console_sign_in,
+                     lattice_assets=a.lattice_assets,
+                     console=_env_flag("SIGINT_CONSOLE") if a.console is None else a.console,
+                     console_sign_in=_env_flag("SIGINT_CONSOLE_SIGN_IN") if a.console_sign_in is None else a.console_sign_in,
                      consoles=a.consoles, **kw)
 
     if a.cmd == "ops":

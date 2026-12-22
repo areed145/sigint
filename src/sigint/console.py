@@ -171,6 +171,13 @@ def detectors_table(dets: list[dict]) -> Table:
     return t
 
 
+def no_password(url: str) -> str:
+    """A state store's URL safe to show: ``redis://:secret@host`` becomes ``redis://host``."""
+    scheme, sep, rest = url.partition("://")
+    host, slash, path = rest.partition("/")
+    return f"{scheme}{sep}{host.rpartition('@')[2]}{slash}{path}" if sep else url
+
+
 def only(t: Table, width: int, *names: str) -> Table:
     """``t`` with only the columns called ``names`` when ``width`` is a phone's; as it is otherwise."""
     if width < NARROW:

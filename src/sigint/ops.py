@@ -139,6 +139,16 @@ class Ops:
 
         return health(self.registry, self.runs(40), self.event_log, now=self.now, stale_after=stale_after)
 
+    def try_alarm(self, alarm: dict[str, Any], since: str = "7D") -> dict[str, Any]:
+        """When an alarm would have gone off in the past ``since``, at the pace the scheduler runs."""
+        if not self.source:
+            raise LookupError("this Sigint reads no historian, so there is no past to try an alarm on")
+        from .runner import source_from_url
+
+        every = str((self.scheduler() or {}).get("every") or "15min")
+        source = source_from_url(self.source) if isinstance(self.source, str) else self.source
+        return self.setups.try_alarm(alarm, source, since=since, until=self.now, every=every)
+
     def scheduler(self) -> dict | None:
         return self.scheduler_status() if callable(self.scheduler_status) else None
 

@@ -58,6 +58,7 @@ STABILITY: dict[str, tuple[str, str]] = {
     "relay_link": (EXPERIMENTAL, "new: alerts on Relay and triage labels back (Ops OS)"),
     "lattice_assets": (EXPERIMENTAL, "new: assets read from Lattice (Ops OS)"),
     "single_alarms": (EXPERIMENTAL, "new: one alarm added or changed on its own (Ops OS)"),
+    "tryout": (EXPERIMENTAL, "new: when an alarm would have gone off in the past (Ops OS)"),
     "setups": (EXPERIMENTAL, "new: a site's assets and alarm records over the API (Ops OS)"),
     "alarm_floods": (BETA, "simulator-validated"),
     "loops": (BETA, "simulator-validated"),

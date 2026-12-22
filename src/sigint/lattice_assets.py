@@ -103,7 +103,11 @@ class LatticeAssetConfig:
         url = os.path.expandvars(str(lat.get("url") or os.environ.get("LATTICE_URL") or ""))
         if not url:
             raise ValueError(f"{path}: lattice.url (or LATTICE_URL) is needed")
-        token = os.environ.get(str(lat.get("token_env") or "LATTICE_TOKEN"))
+        return cls.parse(raw, path, url, os.environ.get(str(lat.get("token_env") or "LATTICE_TOKEN")), lat.get("namespace"))
+
+    @classmethod
+    def parse(cls, raw: dict[str, Any], path: str, url: str, token: str | None, namespace: Any = None) -> LatticeAssetConfig:
+        """What to watch, from a file or a site's setup (``path`` names it in errors), read from the Lattice at ``url``."""
         assets = raw.get("assets") or []
         for i, a in enumerate(assets):
             if not isinstance(a, dict) or sum(bool(a.get(k)) for k in ("entity", "place", "select")) != 1:
@@ -114,7 +118,7 @@ class LatticeAssetConfig:
                 raise ValueError(f"{path}: assets[{i}].id needs {{name}}: one id can't name every entity selected")
         return cls(
             url=url.rstrip("/"),
-            namespace=str(lat.get("namespace") or "home"),
+            namespace=str(namespace or "home"),
             token=token,
             tag_scheme=str(raw.get("tag_scheme") or "ha_entity"),
             role_attribute=str(raw.get("role_attribute") or "device_class"),
@@ -209,10 +213,12 @@ class LatticeAssets:
     """Reads the configured assets from Lattice and keeps Sigint's registry in step with them."""
 
     def __init__(
-        self, cfg: LatticeAssetConfig, registry: AssetRegistry, monitor_store: StateStore, fetch: Fetch | None = None
+        self, cfg: LatticeAssetConfig, registry: AssetRegistry, monitor_store: StateStore, fetch: Fetch | None = None,
+        setup: str | None = None,
     ) -> None:
         self.cfg, self.registry, self.store = cfg, registry, monitor_store
         self.fetch = fetch or http_fetch(cfg.token)
+        self.setup = setup  # the site whose setup these came with, or None for the assets file's
         self.last_sync: float | None = None
         self.last: list[dict[str, Any]] = []
 
@@ -369,7 +375,7 @@ class LatticeAssets:
                 except Exception as e:  # one asset that can't be read must not stop the rest
                     rows.append({"entity": str(eid) if sel else ref, "result": "error", "note": f"{type(e).__name__}: {e}"[:300]})
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
-            if a.source.get("lattice") == self.cfg.namespace and a.id not in seen and a.status != "paused":
+            if self._mine(a) and a.id not in seen and a.status != "paused":
                 errored = any(r.get("result") == "error" for r in rows)
                 if not errored:
                     self.registry.set_status(a.id, "paused")
@@ -378,6 +384,12 @@ class LatticeAssets:
                     )
         self.last_sync, self.last = time.time(), rows
         return rows
+
+    def _mine(self, a: Asset) -> bool:
+        """Whether this reader registered an asset, so may pause it: a setup's are its own, whatever their namespace."""
+        if self.setup is not None or a.source.get("setup") is not None:
+            return bool(a.source.get("setup") == self.setup)
+        return bool(a.source.get("lattice") == self.cfg.namespace)
 
     def due(self) -> bool:
         return self.last_sync is None or time.time() - self.last_sync >= self.cfg.refresh
@@ -418,12 +430,17 @@ class LatticeAssets:
             want["forecast"] = forecasts
         if spec.get("site"):
             want["site"] = str(spec["site"])
+        if self.setup is not None:
+            want["setup"] = self.setup
         reasons = list(notes)
         if missing:
             reasons.append(f"no tag for limit(s) {', '.join(missing)} in Lattice")
         if unread:
             reasons.append(f"no tag for forecast(s) {', '.join(unread)} in Lattice")
         old = self.registry.get(asset_id)
+        if old is not None and old.status != "paused" and old.source.get("setup") != self.setup:
+            had = f"{old.source['setup']}'s setup" if old.source.get("setup") else "this Sigint's own assets"
+            raise ValueError(f"asset id {asset_id!r} is already in {had}")
         upstream = self.upstream_of(eid, old.upstream if old is not None else [])
         same = old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name
         if old is not None and same and old.reasons[: len(reasons)] == reasons:

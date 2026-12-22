@@ -64,6 +64,38 @@ The sync is idempotent. A change in the asset's tags or in the limits refits its
 paused, never deleted. `sigint ops lattice-sync` runs it once and prints what changed; `sigint serve` runs it at start
 and every `refresh`, and `/health/scheduler` shows the last result.
 
+## A site's setup over the API
+
+A running Sigint takes a site's assets and alarm records over its API, with no file to place and no restart:
+
+```bash
+curl -X PUT http://sigint:8000/ops/setups/lake -H "X-API-Key: $SIGINT_API_KEY" \
+  -H "Content-Type: application/json" -d @lake.json
+```
+
+```json
+{"namespace": "home",
+ "assets": [{"entity": "ha_device=lake/d0f1e2a3", "id": "lake-chest-freezer",
+             "limits": {"temperature": {"high": -10, "on_delay": "10min"}}}],
+ "records": [{"id": "freezer-warm", "match": {"monitor": "limits:temperature"}, "severity": "major",
+              "response": "Check the door is shut and the freezer has power", "respond_within": "2h"}]}
+```
+
+`assets` and `records` have the shapes of the two files on this page. Sigint checks the whole setup, keeps it in its
+state store, reads the assets from Lattice at once and answers with what became of each; `warnings` says what is still
+missing, such as a limit with no tag. `?dry_run=true` checks the setup and changes nothing.
+
+- **A site has one setup, and sending it replaces the last one whole.** An asset left out is paused, never deleted.
+  Sending the same setup twice changes nothing, so a script can send it every time.
+- **The files keep working.** An asset id or a record id belongs to the files or to one site; a second claim is refused.
+- **A setup's records judge only that site's own assets**, after the records file has had its say. The KPI targets stay
+  in the records file.
+- **Where Lattice is stays with the node**: the assets file's `lattice`, else `LATTICE_URL` and `LATTICE_TOKEN`.
+- `DELETE /ops/setups/<site>` takes a setup away: its records go and its assets are paused with their history.
+
+[Onboard a site](https://areed145.github.io/relay/how-to/onboard-a-site/) sends this along with what the other pieces
+need.
+
 ## Forecasts
 
 A limit says nothing about a slow problem until it is crossed. `forecast` watches the trend, so the alert comes while

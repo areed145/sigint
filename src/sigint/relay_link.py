@@ -243,10 +243,12 @@ class RelaySink:
             user=u.username or os.environ.get("SIGINT_NATS_USER"),
             password=u.password or os.environ.get("SIGINT_NATS_PASSWORD"),
         )
+        from .setups import alarm_book
         from .state import make_store
 
-        store = make_store(os.environ.get("SIGINT_STATE_URL", "sqlite:///sigint_state.db"), namespace="relay_outbox")
-        return cls(link, Outbox(store), AlarmBook.load(q.get("alarms")), labels=q.get("labels", "on") != "off")
+        state = os.environ.get("SIGINT_STATE_URL", "sqlite:///sigint_state.db")
+        store = make_store(state, namespace="relay_outbox")
+        return cls(link, Outbox(store), alarm_book(state, q.get("alarms")), labels=q.get("labels", "on") != "off")
 
     # -- alerts out ------------------------------------------------------------------------------------------
     def send(self, a: Alert) -> None:

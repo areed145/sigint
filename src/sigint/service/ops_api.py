@@ -12,7 +12,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..ops import Ops, ansi, jsonable
 
@@ -50,6 +50,19 @@ class ReplanBody(BaseModel):
 class FitBody(BaseModel):
     only: list[str] | None = None
     templates: dict[str, str] | None = None
+
+
+class SetupBody(BaseModel):
+    """What one site adds: the assets to watch, as in the assets file, and their alarm records, as in the records file."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    namespace: str = Field("home", description="The Lattice namespace its assets are in")
+    tag_scheme: str = Field("ha_entity", description="The identifier that names a tag in the historian")
+    role_attribute: str = Field("device_class", description="The Lattice attribute that names a tag's role")
+    refresh: str = Field("1h", description="How often its assets are read from Lattice again")
+    assets: list[dict[str, Any]] = Field(default_factory=list)
+    records: list[dict[str, Any]] = Field(default_factory=list)
 
 
 def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
@@ -121,6 +134,23 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
     @r.get("/events/{event_id}/explain", summary="Why an event fired: what moved, score breakdown, similar events")
     def explain(event_id: str):
         return guard(ops.explain, event_id)
+
+    @r.get("/setups", summary="What each site adds: its assets and alarm records")
+    def setups():
+        return [s.to_dict() for s in ops.setups.all()]
+
+    @r.get("/setups/{site}", summary="What one site adds")
+    def setup(site: str):
+        return guard(ops.setups.get, site).to_dict()
+
+    @r.put("/setups/{site}", summary="Set a site up: replace its assets and alarm records, and read the assets from "
+                                     "Lattice (dry_run only checks)")
+    def set_up(site: str, body: SetupBody, dry_run: bool = False):
+        return guard(ops.setups.put, site, body.model_dump(), dry_run=dry_run)
+
+    @r.delete("/setups/{site}", summary="Take a site's setup away; its assets are paused and keep their history")
+    def take_down(site: str):
+        return guard(ops.setups.remove, site).to_dict()
 
     @r.get("/runs", summary="The run log, newest first")
     def runs(n: Annotated[int, Query(ge=1, le=1000)] = 50):

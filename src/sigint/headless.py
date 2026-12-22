@@ -17,6 +17,7 @@ Interactive use goes through the keyboard console (``sigint`` with no command), 
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import threading
@@ -46,14 +47,18 @@ class Headless:
     lattice: Any = None  # a LatticeAssets, when assets come from Lattice (Ops OS)
 
     def sync_assets(self, due_only: bool = False) -> list[dict] | None:
-        """Bring the Lattice assets in (no-op without them). Never raises: the scheduler keeps the last good set."""
+        """Bring the Lattice assets in, the file's and each setup's (no-op without them). Never raises: the scheduler
+        keeps the last good set."""
+        if self.ops is not None:
+            for site, rows in self.ops.setups.sync(due_only=due_only).items():
+                for r in rows:
+                    if r["result"] == "error":
+                        logging.getLogger("sigint.lattice").warning("%s's setup: %s: %s", site, r["entity"], r["note"])
         if self.lattice is None or (due_only and not self.lattice.due()):
             return None
         try:
             return self.lattice.sync()
         except Exception as e:  # Lattice down: keep running what is registered, try again next time
-            import logging
-
             logging.getLogger("sigint.lattice").warning("lattice asset sync failed: %s", e)
             self.lattice.last_sync = time.time()
             return None
@@ -91,7 +96,8 @@ class Headless:
                 "source": getattr(getattr(self.runner, "source", None), "name", None), "every": self.every,
                 "runs": self.runs, "last": self.last, "error": self.error,
                 **({"lattice": {"last_sync": self.lattice.last_sync, "assets": self.lattice.last}}
-                   if self.lattice is not None else {})}
+                   if self.lattice is not None else {}),
+                **({"setups": s} if self.ops is not None and (s := self.ops.setups.status()) else {})}
 
 
 def build(url: str | None = None, source: str | None = None, every: str = "15min", ui: bool = False,
@@ -118,7 +124,10 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
 
         h.lattice = LatticeAssets.from_file(lattice_assets, url)
     h.ops = Ops(url, file=file, source=source, sinks=sinks, scheduler=h.status)
+    h.ops.setups.lattice = h.lattice.cfg if h.lattice is not None else None
     if h.runner is not None:
+        h.ops.setups.books = h.runner.events.books()
+        h.ops.setups.refresh()
         listen_for_labels(h.runner.events.sinks, h.ops)
         watch_sites(h.runner.events, h.runner.registry)
     app.state.headless = h

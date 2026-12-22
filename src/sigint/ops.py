@@ -56,6 +56,7 @@ class Ops:
                  scheduler: Any = None):
         from .assets import AssetRegistry
         from .events import EventLog
+        from .setups import Setups
         from .state import make_store
 
         self.url = state_url(url)
@@ -63,6 +64,7 @@ class Ops:
         self.sink_urls, self.sinks_file = list(sinks or []), sinks_file
         self.registry, self.store = AssetRegistry.from_url(self.url), make_store(self.url)
         self.event_log = EventLog.from_url(self.url)
+        self.setups = Setups(self.url, self.registry, self.store)
         self.scheduler_status = scheduler
         self.sink_results: list[dict] | None = None
         self._lock = threading.Lock()

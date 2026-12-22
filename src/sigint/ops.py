@@ -151,9 +151,9 @@ class Ops:
     def _trials(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if ids := [r["asset"] for r in rows if r["stage"] == "trial"]:
             times: dict[str, list[dict[str, Any]]] = {}
-            began = {i: a.watched_since for i in ids if (a := self.registry.get(i)) is not None}
+            began = {i: a.created for i in ids if (a := self.registry.get(i)) is not None}
             for e in self.event_log.query(asset=ids):
-                if not e.open and began.get(e.asset) and pd.Timestamp(e.end).timestamp() < began[e.asset]:
+                if not e.open and e.asset in began and pd.Timestamp(e.end).timestamp() < began[e.asset]:
                     continue  # over before the trial began: an alarm that is on says nothing of those either
                 times.setdefault(e.asset, []).append({"event": e.id, "start": e.start, "end": None if e.open else e.end})
             for r in rows:

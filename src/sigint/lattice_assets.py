@@ -560,6 +560,9 @@ class LatticeAssets:
             since = str(pd.Timestamp(old.watched_since or old.created, unit="s", tz="UTC"))
             if new is not None and (know := {t: old.seen.get(t, since) for t in new.tags.values() if t in old.tags.values()}):
                 new.seen = know | new.seen
+                only_silence = not new.source.get("forecast") and all(set(lim) <= {"silent_after"} for lim in new.setpoints.values())
+                if only_silence and new.tags == old.tags and new.cursor is None:  # what it says must be since then: read on
+                    new.cursor = old.cursor
                 self.registry.put(new)
 
     @contextmanager

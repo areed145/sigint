@@ -67,6 +67,23 @@ def test_a_sensor_dead_for_days_is_news_as_soon_as_it_is_on(state):  # noqa: F81
     assert heard == [("open", "alarm-hot.2")]
 
 
+def test_a_slow_sensor_is_not_called_silent_after_a_paused_trial(state):  # noqa: F811
+    s = _setups(state)
+    alarm = DAMP | {"limit": None, "silent_after": "2D"}
+    s.put_alarm("hot", alarm | {"stage": "trial", "trial_until": soon()})
+    r, heard = _run(s, state)
+    now = pd.Timestamp.now(tz="UTC").floor("min")
+    r.run_once(now=now)
+    s.registry.set_status("alarm-hot", "paused")
+    later, said = now + pd.Timedelta("4D"), now + pd.Timedelta("4D") - pd.Timedelta("30h")
+    r.source.read = lambda tags, start, end: (
+        pd.DataFrame(dict.fromkeys(tags, 60.0), index=[said]) if start <= said < end else pd.DataFrame()
+    )
+    s.put_alarm("hot", alarm, version=1)
+    r.run_once(now=later)
+    assert heard == []
+
+
 def test_turning_on_a_paused_trial_starts_it(state):  # noqa: F811
     s = _setups(state)
     s.put_alarm("hot", DAMP | {"stage": "trial", "trial_until": soon()})

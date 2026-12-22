@@ -197,8 +197,27 @@ def test_nothing_is_paused_while_lattice_cant_be_read(state):
     assert {a.status for a in s.registry.all()} <= {"active", "review"}
     s.fetch = _house()
     s._readers.clear()
-    s.sync(due_only=True)  # due at once, not in an hour
+    s.sync()
     assert {a.status for a in s.registry.all()} == {"paused"}
+
+
+def test_a_failed_read_is_tried_again_soon_and_then_less_and_less(state, monkeypatch):
+    s = _setups(state, _down)
+    s.put("lake", {"assets": [ROOM], "refresh": "10min"})
+    reader, clock = s._readers["lake"][1], [time.time()]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    waits = []
+    for _ in range(6):
+        minutes = 0
+        while not reader.due():
+            clock[0] += 60
+            minutes += 1
+        waits.append(minutes)
+        reader.sync()
+    assert waits == [1, 2, 4, 8, 10, 10]  # never longer than its refresh
+    s.fetch = reader.fetch = _house()
+    reader.sync()
+    assert reader.tries == 0 and not reader.due()
 
 
 def test_an_asset_that_moved_to_another_sites_select_goes_with_it(state):
@@ -213,7 +232,7 @@ def test_an_asset_that_moved_to_another_sites_select_goes_with_it(state):
     assert a.source["setup"] == "lake"
     house.rels[-1] = ("fed_by", "room", "d2")
     s.sync()
-    s.sync(due_only=True)
+    s.sync()
     [a] = s.registry.all()
     assert a.source["setup"] == "cabin" and a.status != "paused"
 

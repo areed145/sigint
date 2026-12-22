@@ -92,7 +92,8 @@ missing, such as a limit with no tag. `?dry_run=true` checks the setup and chang
   never taken over.
 - **A change waits for a run in progress**, up to 20 seconds. If an asset is still being run, a warning says so, and it is
   changed at the next sync, or when you send the setup again.
-- **Nothing is paused while Lattice can't be read.** Sigint tries again at its next run. An asset that Lattice moves from
+- **Nothing is paused while Lattice can't be read.** Sigint tries again after a minute, then two, then
+  four, up to `refresh`. An asset that Lattice moves from
   one site's `select` to another's goes with it.
 - **A setup's records judge only that site's own assets**, after the records file has had its say. The KPI targets stay
   in the records file.

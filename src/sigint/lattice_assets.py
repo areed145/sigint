@@ -246,7 +246,8 @@ class LatticeAssets:
         self.holder = holder or self._holder  # who else an asset belongs to, in words, or None when it is free
         self.wait = 20.0  # seconds a sync waits, in all, for assets that are being run
         self._until = 0.0
-        self.again = False  # a change was left to the next sync, which is then due at once
+        self.again = False  # something was left to do, so the next sync is due before ``refresh``
+        self.tries = 0  # syncs in a row that couldn't read an entry: each waits longer than the last to try again
         self.last_sync: float | None = None
         self.last: list[dict[str, Any]] = []
 
@@ -383,6 +384,7 @@ class LatticeAssets:
         """Bring the registry in step with Lattice. Returns one row per configured asset: what happened."""
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
+        retry = False
         failed = False  # an entry couldn't be read, so nobody can say what is gone
         self.again = False
         self._until = time.monotonic() + self.wait
@@ -394,7 +396,7 @@ class LatticeAssets:
                 found = [e for e in self.select(sel) if e not in listed] if sel else [self.resolve(ref)]
             except Exception as e:
                 rows.append({"entity": ref, "result": "error", "note": f"{type(e).__name__}: {e}"[:300]})
-                failed = self.again = True
+                failed = True
                 continue
             if not found or found[0] is None:
                 note = "Lattice has nothing that fits" if sel else "Lattice has no single entity for it"
@@ -416,13 +418,16 @@ class LatticeAssets:
                         }
                     )
                     if not isinstance(e, Claimed):
-                        failed = self.again = True
-                    elif sel:  # it may have moved here from another site's select, which hasn't let go of it yet
+                        failed = True
+                    if busy:
                         self.again = True
+                    elif sel:  # it may have moved here from another site's select, which hasn't let go of it
+                        retry = True
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
             if self._mine(a) and a.id not in seen and a.status != "paused" and not failed:
                 self.registry.set_status(a.id, "paused")
                 rows.append({"asset": a.id, "entity": a.entity, "result": "paused", "note": "no longer in Lattice or the config"})
+        self.tries = self.tries + 1 if failed or retry else 0
         self.last_sync, self.last = time.time(), rows
         return rows
 
@@ -437,7 +442,9 @@ class LatticeAssets:
         return f"{other}'s setup" if other != self.setup and other is not None and a.status != "paused" else None
 
     def due(self) -> bool:
-        return self.again or self.last_sync is None or time.time() - self.last_sync >= self.cfg.refresh
+        # after a failure in a minute, then two, four ... up to ``refresh``: reading a Lattice that is down is slow
+        wait = min(self.cfg.refresh, 60.0 * 2 ** min(self.tries - 1, 20)) if self.tries else self.cfg.refresh
+        return self.again or self.last_sync is None or time.time() - self.last_sync >= wait
 
     def _read(self, spec: dict[str, Any], ref: str, eid: str, taken: set[str]) -> dict[str, Any]:
         """Read one asset from Lattice and apply it."""

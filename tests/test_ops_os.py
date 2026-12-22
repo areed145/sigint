@@ -19,7 +19,7 @@ import pytest
 
 from sigint.alarm_records import AlarmBook, AlarmRecord, priority_of
 from sigint.alerts import Alert
-from sigint.assets import AssetRegistry, run_asset, run_assets
+from sigint.assets import Asset, AssetRegistry, MonitorEntry, _past_limit, run_asset, run_assets
 from sigint.connectors.influx import flux, parse_csv, split_tag
 from sigint.events import EventLog
 from sigint.lattice_assets import LatticeAssetConfig, LatticeAssets
@@ -112,9 +112,10 @@ def test_payloads_match_the_registered_kinds(book):
     from sigint.relay_link import kinds_path
 
     r = relay.Relay("sigint", "lake", registry=relay.Registry.from_paths([kinds_path()]))
-    reading = {"value": 57.2, "at": "2026-12-20T01:15:00+00:00", "side": "below", "limit": 60.0, "unit": "°F"}
+    reading = {"value": 57.2, "at": "2026-12-20T01:15:00+00:00", "side": "below", "limit": 60.0, "unit": "°F",
+               "since": "2026-12-20T01:00:00+00:00"}
     kind, data, _ = alert_payload(_alert(details={**_alert().details, "reading": reading}), book)
-    assert data["reading"]["since"] == "2026-12-20T01:00:00+00:00"
+    assert data["reading"] == reading
     r.check(r.envelope(kind, data))
     for tr in ("open", "escalate", "close"):
         kind, data, entities = alert_payload(_alert(tr, end="2026-12-20 02:00:00" if tr == "close" else None), book)
@@ -379,9 +380,43 @@ def test_only_a_limit_past_it_has_a_reading(tmp_path):
     log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[_Keep(got)])
     t = pd.Timestamp("2026-12-22 11:00")
     ev = pd.DataFrame({"start": [t], "end": [t + pd.Timedelta("20min")], "peak_score": [1.2], "peak_time": [t], "n_points": [5]})
-    reading = {"value": 57.0, "at": str(t), "side": "below", "limit": 60.0}
+    reading = {"value": 57.0, "at": str(t), "side": "below", "limit": 60.0, "since": str(t), "whole": True}
     log.record("a", "limits:x", ev, 0.5, through=t + pd.Timedelta("1h"), reading=reading)
     assert [(al.transition, al.details["reading"]) for al in got] == [("open", None), ("close", None)]
+
+
+@pytest.mark.parametrize(("runs", "since", "side"), [
+    # past the limit across three runs: since the first of them, though the third run sees only its own readings
+    ([[68, 57, 57], [57, 57], [57, 57]], 1, "below"),
+    # back inside for a while, which is still the same alert (EventLog.merge_gap): since it went out again
+    ([[68, 57, 57], [68, 68, 57, 57]], 5, "below"),
+    ([[68, 57, 57], [68, 68], [57, 57]], 5, "below"),
+    # out one side, then the other
+    ([[68, 90, 90], [68, 57, 57]], 4, "below"),
+    ([[68, 57, 57], [90, 90]], 3, "above"),
+])
+def test_since_when_is_this_time_and_not_an_earlier_one(tmp_path, runs, since, side):
+    la = _assets(tmp_path, _house(), {**ROOM, "limits": {"temperature": {"low": 60, "high": 85}}})
+    la.sync()
+    a = la.registry.get("lake-bedroom")
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"))
+    idx = pd.date_range("2026-12-22 11:00", periods=sum(map(len, runs)), freq="1min")
+    at = 0
+    for r in runs:
+        run_asset(a, pd.DataFrame({a.tags["temperature"]: [float(x) for x in r]}, index=idx[at:at + len(r)]), la.store,
+                  la.registry, events=log)
+        at += len(r)
+    [reading] = [e.reading for e in log.all() if e.open]
+    assert (reading["since"], reading["side"]) == (f"2026-12-22T11:{since:02d}:00+00:00", side) and "whole" not in reading
+
+
+def test_a_reading_that_isnt_a_number_doesnt_cost_the_alert():
+    a = Asset(id="a", tags={"x": "t"}, setpoints={"x": {"low": 60}})
+    m = MonitorEntry(name="limits:x", monitor_id="a:limits:x", source="limits", detector="range", kind="univariate",
+                     columns=["t"])
+    t = pd.DatetimeIndex(["2026-12-22 11:01", "2026-12-22 11:00", "2026-12-22 11:01", "2026-12-22 11:02"])
+    r = _past_limit(a, m, pd.DataFrame({"t": [57.0, 68.0, 56.0, "bad"]}, index=t), t[-1])
+    assert r is not None and (r["value"], r["since"]) == (56.0, "2026-12-22T11:01:00+00:00")
 
 
 def test_a_unit_that_changes_in_lattice_refits_nothing(tmp_path):

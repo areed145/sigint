@@ -152,8 +152,8 @@ A limit's alert carries the reading that is past it, so whoever is told doesn't 
             "side": "below", "limit": 60, "since": "2026-12-22T10:50:00+00:00"}
 ```
 
-It is the newest reading when the alert was sent; `since` is when the readings went past the limit, before any
-`on_delay`. `unit` comes from the `unit` attribute of the tag's entity in Lattice, and is left out when it has none.
+It is the newest reading when the alert was sent; `since` is the first of the readings past it in a row, before any
+`on_delay`, even when Sigint counts an earlier dip within the hour as the same alert. `unit` comes from the `unit` attribute of the tag's entity in Lattice, and is left out when it has none.
 A forecast, a silent sensor and a learned monitor have no `reading`.
 
 ## Silent sensors

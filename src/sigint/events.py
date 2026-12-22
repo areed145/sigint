@@ -130,6 +130,20 @@ def _key(asset: str, monitor: str, start: Any) -> str:
     return hashlib.sha1(f"{asset}|{monitor}|{start}".encode()).hexdigest()[:10]
 
 
+def _continued(reading: dict[str, Any] | None, before: dict[str, Any] | None, start: pd.Timestamp) -> dict[str, Any] | None:
+    """A limit's reading, with since when it has been past the limit. When all of this run's readings are, that is since
+    ``before`` (the last run's, if it ended past the same side), or since the event began."""
+    if reading is None:
+        return None
+    out = {k: v for k, v in reading.items() if k != "whole"}
+    if reading.get("whole"):
+        if before:  # past the other side, it has crossed over between the runs
+            out["since"] = before["since"] if before["side"] == out["side"] else out["since"]
+        else:
+            out["since"] = min(pd.Timestamp(out["since"]), start).isoformat()
+    return out
+
+
 def _ts(v: Any) -> pd.Timestamp | None:
     if v is None or (isinstance(v, float) and np.isnan(v)):
         return None
@@ -287,7 +301,7 @@ class EventLog:
                     was_open, rec.open, rec.close_reason = rec.open, still, None
                     if still:
                         rec.time_to_threshold_s = time_to_threshold
-                        rec.reading = reading
+                    rec.reading = _continued(reading, rec.reading if was_open else None, start) if still else None
                     if rec.stale_since and end > _ts(rec.stale_since):
                         rec.stale_since = None  # newer readings arrived, whatever the site's Relay says
                     if still and not was_open:
@@ -309,7 +323,7 @@ class EventLog:
                                       points=int(e.get("n_points", 0) or 0), open=still, entity=entity,
                                       name=asset_name, sent=notify,
                                       time_to_threshold_s=time_to_threshold if still else None,
-                                      reading=reading if still else None)
+                                      reading=_continued(reading, None, start) if still else None)
                     if (root := root_of(rec, every, upstream or [], self._raised, paired)) is not None:
                         rec.consequence_of, rec.root_entity = root
                     out.append(("open", rec))

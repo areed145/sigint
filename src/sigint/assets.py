@@ -680,20 +680,24 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
 
 def _past_limit(a: Asset, m: MonitorEntry, X: pd.DataFrame, through: Any) -> dict[str, Any] | None:
     """The newest reading a limit scored, when it is past the limit: what is wrong now, in the tag's own numbers. A
-    score doesn't say that to a person. None for any other monitor, whose score isn't about one reading."""
+    score doesn't say that to a person. ``since`` is the first of the readings past it in a row, and ``whole`` that all
+    of this run's are, so it may have begun before. None for any other monitor, whose score isn't about one reading."""
     if m.source != "limits" or not m.columns or m.columns[0] not in X.columns:
         return None
     tag, lim = m.columns[0], a.setpoints.get(m.name.split(":", 1)[-1]) or {}
-    got = X[tag].loc[:through].dropna()
+    got = pd.to_numeric(X[tag], errors="coerce").dropna()
+    got = got[got.index <= through].sort_index(kind="stable")
     if got.empty:
         return None
     value, low, high = float(got.iloc[-1]), _float(lim.get("low")), _float(lim.get("high"))
     side, limit = ("below", low) if low is not None and value < low else ("above", high)
     if limit is None or (side == "above" and value <= limit):
         return None
+    past = [bool(v < limit if side == "below" else v > limit) for v in got]
+    first = len(past) - past[::-1].index(False) if False in past else 0
     unit = a.units.get(tag)
     return {"value": value, "at": _utc_ts(got.index[-1]).isoformat(), "side": side, "limit": limit,
-            **({"unit": unit} if unit else {})}
+            "since": _utc_ts(got.index[first]).isoformat(), "whole": all(past), **({"unit": unit} if unit else {})}
 
 
 def check_silence(a: Asset, now: Any, events: Any) -> list[str]:

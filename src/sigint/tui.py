@@ -420,7 +420,7 @@ class SigintTUI(App):
                          LABEL_HEX.get(r.label or "", DIM))
             t.add_row(Text(r.id[:7], ACCENT), r.asset, r.monitor, Text(f"● {r.severity}", SEV_HEX.get(r.severity, "")),
                       _when(r.start), _duration(r.duration), peak,
-                      Text("open", f"bold {BAD}") if r.open else Text("closed", DIM), label, key=r.id)
+                      Text(r.state, f"bold {BAD}" if r.open else DIM), label, key=r.id)
         if self.events:
             t.move_cursor(row=min(keep, len(self.events) - 1))
             self._show_event(self.events[t.cursor_row])

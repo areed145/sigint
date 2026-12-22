@@ -19,6 +19,10 @@ Dispatch's triage comes back the other way: ``work.<site>.case.triaged`` names t
 decision's label (``true``, ``false``, ``consequential``) is put on the event, so the alarm's thresholds and KPIs learn
 from every triage. Sigint reads the label; it never asks Dispatch anything.
 
+At a hub, Relay also says when a site goes quiet and when it is back (``relay.<hub>.site.quiet`` and ``.back``). The
+open alerts at a quiet site are marked stale: no readings are coming, so an alert that is still open there says what
+was true when the site was last heard, not what is true now.
+
 As a sink URL (``--sink`` or ``SIGINT_SINKS``)::
 
     relay+nats://hub:4222?site=lake                   # user and password from SIGINT_NATS_USER / SIGINT_NATS_PASSWORD
@@ -47,6 +51,7 @@ log = logging.getLogger("sigint.relay")
 
 KINDS = {"open": "sigint.alert.opened", "escalate": "sigint.alert.updated", "close": "sigint.alert.closed"}
 TRIAGED = "work.*.case.triaged"
+SITES = "relay.*.site.*"
 
 
 def kinds_path() -> str:
@@ -273,6 +278,20 @@ class RelaySink:
             apply_triage(env.data if isinstance(env.data, dict) else {}, label)
 
         self.link.run(self.link.consume(TRIAGED, f"sigint-labels-{self.link.site}", on))
+
+    # -- sites -----------------------------------------------------------------------------------------------
+    def watch_sites(self, stale: Callable[[str, str | None], Any]) -> None:
+        """Call ``stale(site, since)`` when Relay's hub stops hearing a site, and ``stale(site, None)`` when it is back.
+        Only a hub says so: elsewhere there is no such stream, and this raises."""
+
+        async def on(env: Any) -> None:
+            data = env.data if isinstance(env.data, dict) else {}
+            if env.kind == "relay.site.quiet":
+                stale(str(data["site"]), str(data["last_seen"]))
+            elif env.kind == "relay.site.back":
+                stale(str(data["site"]), None)
+
+        self.link.run(self.link.consume(SITES, f"sigint-sites-{self.link.site}", on))
 
     def close(self) -> None:
         self._stop.set()

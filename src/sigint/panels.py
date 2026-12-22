@@ -122,6 +122,10 @@ def _rank(s: str) -> int:
     return {"info": 0, "warning": 1, "critical": 2}.get(s, 0)
 
 
+def state_text(r) -> Text:
+    return Text(r.state, {"open": "sig.alert", "stale": "sig.warn"}.get(r.state, "sig.dim"))
+
+
 def alerts_view(recs: list, width: int = 120, title: str = "Alerts", total: int | None = None,
                 show_timeline: bool = True, max_rows: int | None = 40, selected: str | None = None) -> Group:
     """The alert list: a summary line, an asset × time strip of what fired, and the events table."""
@@ -165,7 +169,7 @@ def alerts_view(recs: list, width: int = 120, title: str = "Alerts", total: int 
         peak = Text(tp.fmt_num(r.peak_score), SEV_STYLE.get(r.severity, ""))
         if r.threshold:
             peak.append(f" / {tp.fmt_num(r.threshold)}", "sig.dim")
-        state = Text("open", "sig.alert") if r.open else Text("closed", "sig.dim")
+        state = state_text(r)
         t.add_row(Text(r.id[:7], "reverse sig.accent" if selected and r.id.startswith(selected) else "sig.accent"),
                   r.asset, r.monitor, severity(r.severity),
                   _when(r.start, year=len(years) > 1), _duration(dur) if dur > pd.Timedelta(0) else "1 pt", peak,
@@ -180,7 +184,9 @@ def alerts_view(recs: list, width: int = 120, title: str = "Alerts", total: int 
 def event_header(rec) -> Text:
     head = Text.assemble((rec.id[:7], "bold sig.accent"), "  ", (rec.asset, "sig.title"), (" / ", "sig.dim"),
                          (rec.monitor, "sig.key"), "  ", severity(rec.severity), "  ",
-                         ("open" if rec.open else "closed", "sig.alert" if rec.open else "sig.dim"))
+                         state_text(rec))
+    if rec.open and rec.stale_since:
+        head.append(f"\n  its site went quiet: no news since {_when(rec.stale_since, True)}", "sig.warn")
     head.append(f"\n  {_when(rec.start, True)} → {_when(rec.end, True)}  ·  lasted {_duration(rec.duration)}"
                 f"  ·  peak {tp.fmt_num(rec.peak_score)}", "sig.dim")
     if rec.threshold:
@@ -466,7 +472,7 @@ def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest
             t.add_column(c, no_wrap=True)
         for r in newest:
             t.add_row(Text(r.id[:7], "sig.accent"), r.asset, r.monitor, severity(r.severity), _when(r.start),
-                      _duration(r.duration), Text("open", "sig.alert") if r.open else Text("closed", "sig.dim"),
+                      _duration(r.duration), state_text(r),
                       label_text(r.label))
         parts.append(t)
     if keys:

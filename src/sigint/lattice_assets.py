@@ -439,7 +439,7 @@ class LatticeAssets:
 
     def _holder(self, a: Asset) -> str | None:
         other = a.source.get("setup")
-        return f"{other}'s setup" if other != self.setup and other is not None and a.status != "paused" else None
+        return f"{other}'s setup" if other != self.setup and other is not None and not a.dropped else None
 
     def due(self) -> bool:
         # after a failure in a minute, then two, four ... up to ``refresh``: reading a Lattice that is down is slow
@@ -504,6 +504,10 @@ class LatticeAssets:
                     return {"asset": asset_id, "entity": eid, "result": "updated", "tags": len(tags)}
             whole = not missing and not unread
             note = {"note": "; ".join(old.reasons)} if old.reasons else {}  # still waiting for a person: keep saying so
+            if old.held:
+                if old.dropped:  # it is back, and still paused
+                    self.registry.set_status(asset_id, "paused")
+                return {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags), "status": "paused"}
             if old.status == "paused" and (whole or old.dropped):
                 self.registry.set_status(asset_id, "active" if whole else "review")
                 return {"asset": asset_id, "entity": eid, "result": "resumed", "tags": len(tags), **({} if whole else note)}
@@ -584,7 +588,8 @@ class LatticeAssets:
         a.reasons += reasons
         if not a.monitors or not any(m.status == "fitted" for m in a.monitors):
             a.reasons.append("nothing could be monitored")
-        a.status = "review" if a.reasons else "active"
+        a.held = old is not None and old.held
+        a.status = "paused" if a.held else "review" if a.reasons else "active"
         if a.reasons and old is not None and old.status == "active":
             state = "only partly" if a.partly_watched else "no longer"
             log.warning("%s is %s watched: %s", asset_id, state, "; ".join(a.reasons))

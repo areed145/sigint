@@ -1115,6 +1115,47 @@ def test_an_onboarded_asset_in_review_waits_for_a_person():
     assert runnable(a)
 
 
+def test_an_asset_that_a_person_paused_stays_paused(tmp_path):
+    la, run, *_ = _cold_room(tmp_path)
+    run(1)
+
+    def status() -> str:
+        return la.registry.get("lake-bedroom").status
+
+    la.registry.set_status("lake-bedroom", "paused")
+    assert la.sync()[0]["result"] == "unchanged" and status() == "paused"
+    la.cfg.assets[0]["limits"] = {"temperature": {"low": 71}}  # a new limit is taken in, and waits too
+    assert la.sync()[0]["status"] == "paused" and status() == "paused"
+    assert la.registry.get("lake-bedroom").setpoints == {"temperature": {"low": 71}}
+    assert run(2) == []
+    spec = la.cfg.assets.pop()
+    la.sync()
+    la.cfg.assets.append(spec)  # it left, and came back
+    la.sync()
+    la.sync()
+    assert status() == "paused"
+    la.registry.set_status("lake-bedroom", "active")
+    la.sync()
+    assert status() == "active"
+    before = la.registry.get("lake-bedroom").cursor
+    assert run(5) == []  # the same alert, open all along
+    assert la.registry.get("lake-bedroom").cursor > before
+
+
+def test_a_pause_during_a_run_is_kept(tmp_path):
+    class Pausing(Historian):
+        def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+            if end.hour == 2:
+                la.registry.set_status("lake-bedroom", "paused")
+            return super().read(tags, start, end)
+
+    la, run, *_ = _cold_room(tmp_path, source=Pausing())
+    run(1)
+    run(2)
+    la.sync()
+    assert la.registry.get("lake-bedroom").status == "paused"
+
+
 def test_a_drop_during_a_run_is_kept(tmp_path):
     class Dropping(Historian):
         def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:

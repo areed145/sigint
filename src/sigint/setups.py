@@ -199,7 +199,7 @@ class Setups:
             return None
         if other is not None:
             entries = [e for s in self.all() if s.site == other for e in s.setup.get("assets") or []]
-            if a.status == "paused":  # its select no longer finds it: it may have moved to another site's
+            if a.dropped:  # its select no longer finds it: it may have moved to another site's
                 entries = [e for e in entries if not e.get("select")]
             named = names(entries, a)
             return f"{other}'s setup" if named else None

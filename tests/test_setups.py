@@ -326,3 +326,14 @@ def test_the_routes(state, monkeypatch):
     assert c.put("/ops/setups/lake", json={"records": [{"id": "r"}]}).status_code == 422
     assert c.delete("/ops/setups/lake").status_code == 200
     assert c.get("/ops/setups/lake").status_code == 404
+
+
+def test_an_asset_that_a_person_paused_stays_with_its_site(state):
+    s = _setups(state)
+    every = {"select": {"kind": "area"}, "id": "{name}", "limits": {"temperature": {"low": 60}}}
+    s.put("lake", {"assets": [every]})
+    s.registry.set_status("bedroom", "paused")
+    got = s.put("cabin", {"assets": [every]})  # both sites' selects find it
+    assert {r["result"] for r in got["assets"]} == {"error"}
+    a = s.registry.get("bedroom")
+    assert a.source["setup"] == "lake" and a.status == "paused"

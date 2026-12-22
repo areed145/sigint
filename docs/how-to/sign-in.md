@@ -31,8 +31,11 @@ caller whose variable is empty can't get in, and the log says so.
 | `[work, setup]` | Also start a trial, turn an alarm on, change or remove one that runs, onboard and remove assets, change what a site adds, and open a file on the server (`file:` in the console) |
 
 - **An agent can't have `setup`**; Sigint doesn't start with a file that gives it. So an agent proposes an alarm as a draft and a
-  person turns it on. It can't pause an asset, change its thresholds or send a test alert either. It can still label events and
-  work the [monitors API](../reference/rest.md); give it `may: []` to only read.
+  person turns it on. It can't pause an asset, change its thresholds or send a test alert either. It can still label events, and
+  use the [monitors API](../reference/rest.md) for monitors of its own, but not for those of a registered asset. Give it `may: []`
+  to only read.
+- **The [MCP server](deploy.md#mcp-server-for-agents) checks nobody yet**, so whoever reaches it can change any monitor. Run it over
+  stdio, or where only those you trust can reach it.
 - **A caller with its own token is only itself.** Naming someone else in `by` is refused with 403.
 - **Anyone with `work` who isn't an agent can pause what is watched**, a single alarm's asset too, as in the console.
 - **Conn keeps using the shared key**, which lets it say who is at the screen. A token of its own would make everything a person

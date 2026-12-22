@@ -25,16 +25,18 @@ import os
 from importlib import resources
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import __version__
+from ..assets import AssetRegistry
+from ..state import make_store
 from . import core
 from .api_docs import API_DESCRIPTION, TAGS, route
-from .callers import Access, Door, May, NoKeys, SignInError, asking, bearer, working
+from .callers import Access, Actor, ActorKind, Denied, Door, May, NoKeys, SignInError, Worker, asking, bearer
 
 log = logging.getLogger("sigint.service")
 _LOOPBACK = {"127.0.0.1", "localhost", "::1", ""}
@@ -53,15 +55,38 @@ def exposure_warning(host: str | None, open_console: bool = False) -> str | None
             "monitors and change thresholds. Set SIGINT_API_KEY, or bind to 127.0.0.1.")
 
 
+def _spare_assets(who: Actor, app: FastAPI, series_id: str) -> None:
+    """Refuse an agent a monitor of a registered asset. What watches a site is a person's to change, and a monitor refitted
+    or removed here would leave an alarm that says it is on and never goes off."""
+    if who.name is None or ActorKind.of(who.name) is not ActorKind.AGENT:
+        return
+    ops = getattr(app.state, "ops", None)
+    registry = ops.registry if ops is not None else AssetRegistry(make_store(os.environ.get("SIGINT_STATE_URL"), "assets"))
+    parts = series_id.split(":")
+    if any(":".join(parts[:i]) in registry for i in range(1, len(parts))):
+        raise Denied(f"{who.name} is an agent, and {series_id!r} watches a registered asset, which is a person's to change")
+
+
+def _changing(request: Request, who: Worker) -> Actor:
+    """Someone who may change the monitor that the path names."""
+    try:
+        _spare_assets(who, request.app, request.path_params["series_id"])
+    except Denied as e:
+        raise HTTPException(403, str(e)) from e
+    return who
+
+
 def ws_key_ok(ws: WebSocket) -> tuple[bool, str | None]:
-    """Check a WebSocket's key or token, whose caller has to be one who may change a monitor. Returns (ok, subprotocol to
+    """Check a WebSocket's key or token, whose caller has to be one who may change this monitor. Returns (ok, subprotocol to
     accept with)."""
     door: Door = ws.app.state.door
 
     def good(*given: str | None) -> bool:
         try:
             who = door.who(*given)
-        except (SignInError, NoKeys):
+            if who is not None:
+                _spare_assets(who, ws.app, ws.path_params["series_id"])
+        except (SignInError, NoKeys, Denied):
             return False
         return who is not None and May.WORK in who.may
 
@@ -267,7 +292,7 @@ def create_app(service: core.MonitorService | None = None, access: Access | None
     svc = service or core.MonitorService()
     app.state.monitors = svc
     app.state.door = Door(access if access is not None else Access.load())
-    deps, work = [Depends(asking)], [Depends(working)]
+    deps, work = [Depends(asking)], [Depends(_changing)]
 
     def guard(fn, *a, **kw):
         try:
@@ -378,8 +403,12 @@ def create_app(service: core.MonitorService | None = None, access: Access | None
     def list_monitors():
         return svc.list()
 
-    @app.post("/monitors", dependencies=work, status_code=201, **route("POST /monitors"))
-    def create_monitor(req: MonitorCreate):
+    @app.post("/monitors", dependencies=deps, status_code=201, **route("POST /monitors"))
+    def create_monitor(who: Worker, req: MonitorCreate):
+        try:
+            _spare_assets(who, app, req.series_id)
+        except Denied as e:
+            raise HTTPException(403, str(e)) from e
         return guard(svc.create, req.series_id, req.pipeline, req.fit_data, req.lookback, req.replace)
 
     @app.get("/monitors/{series_id:path}/info", dependencies=deps, **route("GET /monitors/{series_id}/info"))

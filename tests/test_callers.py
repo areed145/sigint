@@ -19,6 +19,7 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from jwt.algorithms import RSAAlgorithm  # noqa: E402
 
+from sigint.console import no_password  # noqa: E402
 from sigint.ops import Ops  # noqa: E402
 from sigint.service.app import create_app, exposure_warning  # noqa: E402
 from sigint.service.callers import Access, Door, NoKeys, SignInError  # noqa: E402
@@ -115,6 +116,30 @@ def test_a_socket_needs_someone_who_may_change_a_monitor(client):
     for token in ("w4ll", "shared", "junk"):
         with pytest.raises(WebSocketDisconnect), c.websocket_connect("/monitors/x/ws", headers=bear(token)):
             pass
+
+
+def test_an_agent_cant_quiet_an_alarm_by_its_monitor(client):
+    c, seer = client(), bear("s33r")
+    c.put("/ops/alarms/hot", json=DAMP, headers=bear("c0nn"))
+    [m] = [m["monitor_id"] for m in c.get("/ops/assets/alarm-hot", headers=seer).json()["monitors"]]
+    flat = {"pipeline": {"detector": "robust_z"}, "replace": True}
+    c.app.state.ops = None  # an API-only instance finds the assets by itself
+    assert c.post("/monitors", json=flat | {"series_id": m}, headers=seer).status_code == 403
+    assert c.post("/monitors", json=flat | {"series_id": "alarm-hot:new"}, headers=seer).status_code == 403
+    for ask in (f"/monitors/{m}/fit", f"/monitors/{m}/process", f"/monitors/{m}/tune", f"/monitors/{m}/shadow"):
+        assert c.post(ask, json={"data": {}}, headers=seer).status_code == 403
+    assert c.delete(f"/monitors/{m}", headers=seer).status_code == 403
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect), c.websocket_connect(f"/monitors/{m}/ws", headers=seer):
+        pass
+    assert c.post("/monitors", json=flat | {"series_id": "seer:mine"}, headers=seer).status_code == 201
+    assert c.delete("/monitors/seer:mine", headers=seer).status_code == 204
+    assert c.delete(f"/monitors/{m}", headers=bear("c0nn")).status_code == 204
+
+
+def test_a_source_is_shown_without_its_secrets():
+    assert no_password("influx+http://me:pw@db:8086/x?org=a&token=abc&q=1") == "influx+http://db:8086/x?org=a&token=…&q=1"
 
 
 def test_a_name_that_is_only_given(client):

@@ -163,7 +163,9 @@ class Actor:
             raise Denied("the shared key may only read once sign-in is on: sign in, or use your own token")
         if right is May.SETUP and May.WORK in self.may:
             raise Denied(f"{self.name} may not change what is watched: that takes a caller with "
-                         "may: [setup], or a role in sign_in.setup")
+                         "may: [work, setup], or a role in sign_in.setup")
+        if self.may:
+            raise Denied(f"{self.name} may only set sites up: this takes a caller with may: [work, setup]")
         raise Denied(f"{self.name} may only read")
 
 

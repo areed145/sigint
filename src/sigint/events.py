@@ -137,7 +137,7 @@ def _continued(reading: dict[str, Any] | None, before: dict[str, Any] | None, st
         return None
     out = {k: v for k, v in reading.items() if k != "whole"}
     if reading.get("whole"):
-        if before:  # past the other side, it has crossed over between the runs
+        if before and before.get("since"):  # past the other side, it has crossed over between the runs
             out["since"] = before["since"] if before["side"] == out["side"] else out["since"]
         else:
             out["since"] = min(pd.Timestamp(out["since"]), start).isoformat()
@@ -334,7 +334,7 @@ class EventLog:
                 self.put(rec)
                 last = rec
             if not rows and last is not None and last.open and through_t is not None:
-                last.open, last.stale_since = False, None  # a whole run without flags closes it
+                last.open, last.stale_since, last.reading = False, None, None  # a whole run without flags closes it
                 self.put(last)
                 out.append(("close", last))
             self._prune()

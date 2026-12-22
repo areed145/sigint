@@ -69,7 +69,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -171,6 +172,13 @@ def forecasts_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
+BUSY = "being run now"
+
+
+class Claimed(ValueError):
+    """An asset id someone else has: another entry, another site, or this Sigint itself."""
+
+
 def ref_of(spec: dict[str, Any]) -> str:
     """What an entry names in Lattice, in one string: it is kept on the assets that come of it."""
     sel = spec.get("select") or {}
@@ -236,7 +244,8 @@ class LatticeAssets:
         self.fetch = fetch or http_fetch(cfg.token)
         self.setup = setup  # the site whose setup these came with, or None for the assets file's
         self.holder = holder or self._holder  # who else an asset belongs to, in words, or None when it is free
-        self.wait = 20.0  # seconds to wait for an asset that is being run before leaving its change to the next sync
+        self.wait = 20.0  # seconds a sync waits, in all, for assets that are being run
+        self._until = 0.0
         self.again = False  # a change was left to the next sync, which is then due at once
         self.last_sync: float | None = None
         self.last: list[dict[str, Any]] = []
@@ -374,8 +383,9 @@ class LatticeAssets:
         """Bring the registry in step with Lattice. Returns one row per configured asset: what happened."""
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
-        failed: list[dict[str, Any]] = []  # entries that couldn't be read: what came of them is left as it is
+        failed = False  # an entry couldn't be read, so nobody can say what is gone
         self.again = False
+        self._until = time.monotonic() + self.wait
         listed: set[str] = set()  # entities named on their own: a select leaves them to their own entry
         for spec in sorted(self.cfg.assets, key=lambda s: bool(s.get("select"))):
             sel = spec.get("select")
@@ -384,7 +394,7 @@ class LatticeAssets:
                 found = [e for e in self.select(sel) if e not in listed] if sel else [self.resolve(ref)]
             except Exception as e:
                 rows.append({"entity": ref, "result": "error", "note": f"{type(e).__name__}: {e}"[:300]})
-                failed.append(spec)
+                failed = self.again = True
                 continue
             if not found or found[0] is None:
                 note = "Lattice has nothing that fits" if sel else "Lattice has no single entity for it"
@@ -397,10 +407,20 @@ class LatticeAssets:
                     seen.add(row["asset"])
                     listed.add(row["entity"])
                 except Exception as e:  # one asset that can't be read must not stop the rest
-                    rows.append({"entity": str(eid) if sel else ref, "result": "error", "note": f"{type(e).__name__}: {e}"[:300]})
-                    failed.append(spec)
+                    busy = isinstance(e, TimeoutError) and str(e).startswith(BUSY)
+                    rows.append(
+                        {
+                            "entity": str(eid) if sel else ref,
+                            "result": "waiting" if busy else "error",
+                            "note": f"{type(e).__name__}: {e}"[:300],
+                        }
+                    )
+                    if not isinstance(e, Claimed):
+                        failed = self.again = True
+                    elif sel:  # it may have moved here from another site's select, which hasn't let go of it yet
+                        self.again = True
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
-            if self._mine(a) and a.id not in seen and a.status != "paused" and not names(failed, a):
+            if self._mine(a) and a.id not in seen and a.status != "paused" and not failed:
                 self.registry.set_status(a.id, "paused")
                 rows.append({"asset": a.id, "entity": a.entity, "result": "paused", "note": "no longer in Lattice or the config"})
         self.last_sync, self.last = time.time(), rows
@@ -429,7 +449,7 @@ class LatticeAssets:
             else:
                 got = str(spec.get("id") or _slug(full))
             if got in taken:
-                raise ValueError(f"asset id {got!r} is already used by another entry")
+                raise Claimed(f"asset id {got!r} is already used by another entry")
             return got
 
         notes: list[str] = []
@@ -464,13 +484,15 @@ class LatticeAssets:
             reasons.append(f"no tag for forecast(s) {', '.join(unread)} in Lattice")
         old = self.registry.get(asset_id)
         if old is not None and (had := self.holder(old)):
-            raise ValueError(f"asset id {asset_id!r} is already in {had}")
+            raise Claimed(f"asset id {asset_id!r} is already in {had}")
         upstream = self.upstream_of(eid, old.upstream if old is not None else [])
         same = old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name
         if old is not None and same and old.reasons[: len(reasons)] == reasons:
             if old.upstream != upstream:  # what is upstream changes no monitor: keep their state
-                old.upstream = upstream
-                self.registry.put(old)
+                with self._alone(asset_id):
+                    old = self.registry.get(asset_id) or old
+                    old.upstream = upstream
+                    self.registry.put(old)
                 if old.status != "paused":
                     return {"asset": asset_id, "entity": eid, "result": "updated", "tags": len(tags)}
             if old.status == "paused" and not missing and not unread:
@@ -479,15 +501,19 @@ class LatticeAssets:
             note = {"note": "; ".join(old.reasons)} if old.reasons else {}  # still waiting for a person: keep saying so
             return {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags), **note}
         a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream)
-        # a run in progress holds the asset and writes it back when it ends, so a change made meanwhile would be lost
-        end = time.monotonic() + self.wait
+        with self._alone(asset_id):
+            return self._register(a, limits, forecasts, reasons, missing, unread)
+
+    @contextmanager
+    def _alone(self, asset_id: str) -> Iterator[None]:
+        """While nothing runs an asset: a run writes it back when it ends, so a change made meanwhile would be lost."""
         while True:
             with self.store.lease(f"asset/{asset_id}") as ok:
                 if ok:
-                    return self._register(a, limits, forecasts, reasons, missing, unread)
-            if time.monotonic() >= end:
-                self.again = True
-                raise TimeoutError(f"{asset_id} is being run; the change is made at the next sync")
+                    yield
+                    return
+            if time.monotonic() >= self._until:
+                raise TimeoutError(f"{BUSY}: {asset_id} is changed at the next sync, or when this is sent again")
             time.sleep(0.2)
 
     def _register(

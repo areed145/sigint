@@ -90,8 +90,10 @@ missing, such as a limit with no tag. `?dry_run=true` checks the setup and chang
 - **The files keep working.** An asset id or a record id belongs to the files or to one site; a second claim is refused.
   To move an asset from the file to a setup, take it out of the file and restart first. An asset you onboarded yourself is
   never taken over.
-- **A change waits for a run in progress**, up to 20 seconds. If the asset is still being run, a warning says so, and the
-  change is made at the next sync.
+- **A change waits for a run in progress**, up to 20 seconds. If an asset is still being run, a warning says so, and it is
+  changed at the next sync, or when you send the setup again.
+- **Nothing is paused while Lattice can't be read.** Sigint tries again at its next run. An asset that Lattice moves from
+  one site's `select` to another's goes with it.
 - **A setup's records judge only that site's own assets**, after the records file has had its say. The KPI targets stay
   in the records file.
 - **Where Lattice is stays with the node**: the assets file's `lattice`, else `LATTICE_URL` and `LATTICE_TOKEN`.

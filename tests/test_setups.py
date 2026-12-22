@@ -23,6 +23,10 @@ COLD = {"id": "room-cold", "match": {"monitor": "limits:temperature"}, "severity
         "response": "Check the heating"}  # fmt: skip
 
 
+def _down(url: str) -> Any:
+    raise ConnectionError("down")
+
+
 class _Reading:
     """A historian that lets something happen while it is being read."""
 
@@ -144,6 +148,11 @@ def test_the_files_records_come_first(state, tmp_path):
         {"records": [COLD | {"summary": "{asset.x}"}]},
         {"records": [COLD | {"summary": 5}]},
         {"records": [COLD | {"respond_within": "nan"}]},
+        {"records": [COLD | {"respond_within": 7200}]},
+        {"records": [COLD | {"match": {"monitr": "limits:temperature"}}]},
+        {"refresh": "3600"},
+        {"assets": [ROOM | {"limits": {"temperature": {"low": 60, "on_delay": 10}}}]},
+        {"assets": [ROOM | {"limits": {"temperature": {"low": 60, "silent_after": 600}}}]},
         {"assets": [ROOM, GUEST | {"id": "bedroom"}]},
         {"assets": [ROOM | {"limits": {"temperature": {"low": "60"}}}]},
         {"assets": [ROOM | {"limits": {"temperature": {"lo": 60}}}]},
@@ -171,28 +180,49 @@ def test_lattice_down_at_one_site_does_not_stop_the_others(state):
     s = _setups(state)
     s.put("lake", {"assets": [ROOM]})
 
-    def down(url: str) -> Any:
-        raise ConnectionError("down")
-
-    s.fetch = down
+    s.fetch = _down
     s._readers.clear()
     assert s.sync()["lake"][0]["result"] == "error"
     assert s.registry.get("bedroom").status == "active"
 
 
-def test_an_entry_that_cant_be_read_keeps_only_its_own_asset(state):
+def test_nothing_is_paused_while_lattice_cant_be_read(state):
     s = _setups(state)
-    s.put("lake", {"assets": [ROOM, GUEST]})
+    everything = {"select": {"kind": "area"}, "limits": {"temperature": {"low": 60}}}
+    s.put("lake", {"assets": [everything]})
+    assert len(s.registry.all()) == 2
+    s.fetch = _down
+    upstairs = everything | {"select": {"kind": "area", "located_in": "ha_area=lake/bedroom"}}
+    s.put("lake", {"assets": [upstairs]})  # nobody can say which of the two it still finds
+    assert {a.status for a in s.registry.all()} <= {"active", "review"}
+    s.fetch = _house()
+    s._readers.clear()
+    s.sync(due_only=True)  # due at once, not in an hour
+    assert {a.status for a in s.registry.all()} == {"paused"}
+
+
+def test_an_asset_that_moved_to_another_sites_select_goes_with_it(state):
     house = _house()
+    house.rels += [("fed_by", "room", "d1")]
+    house.things["d1"][3]["x"] = "a"
+    house.things["d2"][3]["x"] = "b"
+    s = _setups(state, house)
+    for site, x in (("lake", "a"), ("cabin", "b")):
+        s.put(site, {"assets": [{"select": {"kind": "area", "fed_by": f"x={x}"}, "limits": {"temperature": {"low": 60}}}]})
+    [a] = s.registry.all()
+    assert a.source["setup"] == "lake"
+    house.rels[-1] = ("fed_by", "room", "d2")
+    s.sync()
+    s.sync(due_only=True)
+    [a] = s.registry.all()
+    assert a.source["setup"] == "cabin" and a.status != "paused"
 
-    def half(url: str) -> Any:
-        if "guest" in url:
-            raise ConnectionError("down")
-        return house(url)
 
-    s.fetch = half
-    s.put("lake", {"assets": [GUEST]})
-    assert {a.id: a.status for a in s.registry.all()} == {"bedroom": "paused", "guest": "active"}
+def test_a_second_claim_is_refused_before_lattice_has_been_read(state):
+    s = _setups(state, _down)
+    s.put("lake", {"assets": [ROOM]})
+    with pytest.raises(LookupError, match="already in lake's setup"):
+        s.put("cabin", {"assets": [ROOM]}, dry_run=True)
 
 
 def test_a_persons_own_asset_is_never_taken_paused_or_not(state):
@@ -235,7 +265,11 @@ def test_a_change_that_waited_too_long_is_made_at_the_next_sync(state):
     with pytest.MonkeyPatch.context() as m, s.monitors.lease("asset/bedroom", owner="a run"):
         m.setattr(LatticeAssets, "__init__", soon)
         got = s.put("lake", {"assets": [ROOM | {"limits": {"temperature": {"low": 65}}}]})
-    assert "is being run" in got["warnings"][0] and s.registry.get("bedroom").status == "active"
+    assert (
+        got["assets"][0]["result"] == "waiting"
+        and "being run now" in got["warnings"][0]
+        and s.registry.get("bedroom").status == "active"
+    )
     assert s.sync(due_only=True)["lake"][0]["result"] == "updated"
 
 

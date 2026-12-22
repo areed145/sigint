@@ -37,6 +37,7 @@ from .state import StateStore, make_store
 
 log = logging.getLogger("sigint.setups")
 _SITE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_MATCH = ("asset", "monitor", "entity", "kind", "name")  # what an alarm record can match on, and its summary name
 _RECORD_KEYS = {f.name for f in fields(AlarmRecord)} - {"klass", "setup"} | {"class"}
 
 
@@ -65,15 +66,16 @@ def records_of(site: str, setup: dict[str, Any]) -> list[AlarmRecord]:
         what, match = f"alarm record {r['id']!r}", r.get("match")
         if not isinstance(match, dict) or not match or not all(isinstance(v, str) and v for v in match.values()):
             raise ValueError(f"{what} needs a match, such as {{monitor: 'limits:temperature'}}")
+        if unknown := sorted(set(match) - set(_MATCH)):
+            raise ValueError(f"{what} can't match on {', '.join(unknown)}: it takes {', '.join(_MATCH)}")
         for k in ("summary", "cause", "consequence", "response"):
             if not isinstance(r.get(k) or "", str):
                 raise ValueError(f"{what}: {k} must be text, not {r[k]!r}")
         rec = AlarmRecord.from_dict(r)
-        within = rec.respond_within_s
-        if within is not None and not (math.isfinite(within) and within > 0):
-            raise ValueError(f"{what}: respond_within must be a duration such as 2h, not {r['respond_within']!r}")
+        if r.get("respond_within") is not None:
+            _duration(f"{what}: respond_within", r["respond_within"])
         try:
-            rec.describe(dict.fromkeys(("asset", "monitor", "entity", "kind", "name"), "x"))
+            rec.describe(dict.fromkeys(_MATCH, "x"))
         except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
             raise ValueError(f"{what}: summary can't be filled in: {e}") from e
         rec.setup = site
@@ -84,9 +86,24 @@ def records_of(site: str, setup: dict[str, Any]) -> list[AlarmRecord]:
     return out
 
 
+def _ids(assets: list[dict[str, Any]]) -> list[str]:
+    """The asset ids that entries give outright; a select's is a pattern."""
+    return [a["id"] for a in assets if a.get("id") and not a.get("select")]
+
+
+def _duration(what: str, given: Any, least: float = 1e-3) -> None:
+    """Refuse a duration that isn't one. A bare number would be read as nanoseconds."""
+    try:
+        ok = not re.fullmatch(r"[\d.\s]+", str(given)) and pd.Timedelta(str(given)).total_seconds() >= least
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValueError(f"{what} must be a duration such as 10min, not {given!r}")
+
+
 def _check_assets(assets: list[dict[str, Any]]) -> None:
     """What Sigint finds out only once it fits the monitors, which is too late: the old ones are gone by then."""
-    ids = [a["id"] for a in assets if a.get("id") and not a.get("select")]
+    ids = _ids(assets)
     if bad := [i for i in ids if not isinstance(i, str)]:
         raise ValueError(f"an asset's id must be text, not {bad[0]!r}")
     if len(ids) != len(set(ids)):
@@ -102,12 +119,9 @@ def _check_assets(assets: list[dict[str, Any]]) -> None:
                     if v is not None and (isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v)):
                         raise ValueError(f"{where}.{k} must be a number, not {v!r}")
                 if lim.get("on_delay"):
-                    try:
-                        ok = pd.Timedelta(str(lim["on_delay"])) >= pd.Timedelta(0)
-                    except ValueError:
-                        ok = False
-                    if not ok:
-                        raise ValueError(f"{where}.on_delay must be a duration such as 10min, not {lim['on_delay']!r}")
+                    _duration(f"{where}.on_delay", lim["on_delay"], least=0)
+                if lim.get("silent_after"):
+                    _duration(f"{where}.silent_after", lim["silent_after"])
 
 
 def _stored(store: StateStore) -> list[Setup]:
@@ -170,6 +184,8 @@ class Setups:
             except (AttributeError, TypeError) as e:  # something in it is not the shape it should be
                 raise ValueError(f"{site}'s setup has the wrong shape: {e}") from e
             _check_assets(cfg.assets)
+            if setup.get("refresh"):
+                _duration("refresh", setup["refresh"])
             reader = LatticeAssets(cfg, self.registry, self.monitors, fetch=self.fetch, setup=site,
                                    holder=lambda a: self._holder(a, site))  # fmt: skip
             kept = (setup, reader)
@@ -182,7 +198,10 @@ class Setups:
         if other == site:
             return None
         if other is not None:
-            named = any(names(s.setup.get("assets") or [], a) for s in self.all() if s.site == other)
+            entries = [e for s in self.all() if s.site == other for e in s.setup.get("assets") or []]
+            if a.status == "paused":  # its select no longer finds it: it may have moved to another site's
+                entries = [e for e in entries if not e.get("select")]
+            named = names(entries, a)
             return f"{other}'s setup" if named else None
         if a.source.get("lattice") and not (self.lattice and names(self.lattice.assets, a)):
             return None  # from an assets file that no longer names it
@@ -190,13 +209,15 @@ class Setups:
 
     def _taken(self, site: str, setup: dict[str, Any], records: list[AlarmRecord], others: list[Setup]) -> None:
         """Refuse an id that someone else has: ``LookupError`` says who."""
-        for a in setup.get("assets") or []:
-            old = self.registry.get(a["id"]) if a.get("id") and not a.get("select") else None
-            if old is not None and (had := self._holder(old, site)):
-                raise LookupError(f"asset {old.id!r} is already in {had}")
+        ids = {i: "this Sigint's own assets" for i in _ids(self.lattice.assets if self.lattice else [])}
+        ids |= {i: f"{s.site}'s setup" for s in others if s.site != site for i in _ids(s.setup.get("assets") or [])}
+        for i in _ids(setup.get("assets") or []):
+            old = self.registry.get(i)
+            if had := ids.get(i) or (self._holder(old, site) if old is not None else None):
+                raise LookupError(f"asset {i!r} is already in {had}")
         try:
             books = self.books() or [AlarmBook.load()]
-        except OSError as e:
+        except Exception as e:  # not there, or not YAML
             raise LookupError(f"this Sigint can't read its alarm records file: {e}") from e
         taken = {r.id: "the alarm records file" for b in books for r in b.records if not r.setup}
         taken |= {r["id"]: f"{s.site}'s setup" for s in others if s.site != site for r in s.setup.get("records") or []}

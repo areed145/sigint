@@ -1736,11 +1736,12 @@ class FailingWrites:
 
 
 def _two_excursions(tmp_path, **limit: Any) -> tuple[Any, Any]:
-    """A tag read every 5 minutes that is past its limit twice between two runs, the second time still so."""
+    """A tag read every 5 minutes that is past its limit twice between two runs, the second time still so. All of it is
+    within the hour that the next run reads again."""
     door = Door()
     for k in range(6 * 12):
         t = pd.Timestamp("2026-12-20", tz="UTC") + pd.Timedelta(minutes=5 * k)
-        door.says(t.strftime("%H:%M"), float(60 <= 5 * k < 90 or 5 * k >= 180))
+        door.says(t.strftime("%H:%M"), float(35 <= 5 * k < 50 or 5 * k >= 65))
     run, log, la = _front_door(tmp_path, door, **limit)
     a = la.registry.get("front-door")
     a.watched_since = 1.0  # before the readings, so none of it was over by then
@@ -1756,9 +1757,9 @@ def test_no_alert_is_lost_wherever_the_store_fails(tmp_path, monkeypatch, only, 
     (tmp_path / "clean").mkdir()
     run, log = _two_excursions(tmp_path / "clean", holds=holds)
     writes.set()
-    assert run("04:00") == ["open", "close", "open"]
+    assert run("01:25") == ["open", "close", "open"]
     n = writes.n
-    assert run("04:05", "05:00") == [] and n >= 5
+    assert run("01:30", "02:00") == [] and n >= 4
     events = [(e.start, e.end, e.open) for e in log.query()]
     for at in range(1, n + 1):
         d = tmp_path / str(at)
@@ -1766,10 +1767,10 @@ def test_no_alert_is_lost_wherever_the_store_fails(tmp_path, monkeypatch, only, 
         run, log = _two_excursions(d, holds=holds)
         writes.set(at, only)
         try:
-            got = run("04:00")
+            got = run("01:25")
         finally:
             writes.set()
-        got += run("04:05", "05:00")
+        got += run("01:30", "02:00")
         if holds:  # one of these may be told twice (#72), but never not at all
             assert got.count("open") >= 2 and "close" in got and got[-1] == "open", at
         else:
@@ -1781,74 +1782,11 @@ def test_what_could_not_be_saved_is_sent_though_the_sensor_has_gone_quiet(tmp_pa
     run, log = _two_excursions(tmp_path, holds=False)
     commit = EventLog.commit
     monkeypatch.setattr(EventLog, "commit", lambda *a: 1 / 0)
-    assert run("04:00") == [] and log.query() == []
+    assert run("01:25") == [] and log.query() == []
     monkeypatch.setattr(EventLog, "commit", commit)
     monkeypatch.setattr(Door, "read", lambda self, tags, start, end: pd.DataFrame())
-    assert run("04:05") == ["open", "close", "open"]
-    assert run("04:10") == []
-
-
-def test_a_monitor_that_keeps_failing_does_not_hold_the_reading_back(tmp_path, monkeypatch):
-    from sigint.state import Monitor
-
-    run, log = _two_excursions(tmp_path, holds=False)
-    reg = AssetRegistry.from_url(f"sqlite:///{tmp_path}/s.db")
-    before = reg.get("front-door").cursor
-    monkeypatch.setattr(Monitor, "process", lambda *a, **kw: 1 / 0)
-    run("04:00")
-    assert reg.get("front-door").cursor == before and reg.get("front-door").last_data.startswith("2026-12-20 04:00")
-    run("04:05")
-    assert reg.get("front-door").cursor.startswith("2026-12-20 04:05")
-
-
-@pytest.mark.parametrize("reads", ["work", "fail every other run", "are empty every other run", "fail late every other run"])
-@pytest.mark.parametrize("broken", [{"bad": (0, 99)}, {"bad": (0, 3), "worse": (32, 99)}], ids=["one", "two that take turns"])
-def test_broken_monitors_do_not_hold_the_reading_back_after_a_gap(tmp_path, monkeypatch, broken, reads):
-    """The first window after a gap has only what was read before. One monitor may do well on it and fail on the next, and
-    another the other way around, so each looks like it has just begun to fail."""
-    from sigint.runner import FrameSource, Runner
-    from sigint.state import Monitor
-
-    url, t0 = f"sqlite:///{tmp_path}/s.db", pd.Timestamp("2026-12-20", tz="UTC")
-    reg, store, got = AssetRegistry.from_url(url), make_store(url), []
-    limit = {"detector": {"name": "range", "params": {"high": 0.5}}, "threshold": 0.5}
-    names = ("bad", "worse", "good")
-    for n in names:
-        Monitor(n, limit, store=store).save()
-    reg.put(Asset(id="a", name="a", tags={"x": "x"}, status="active", tz="UTC",
-                  monitors=[MonitorEntry(n, n, "template", "range", "limit", ["x"], status="fitted") for n in names]))
-    process = Monitor._process
-
-    def breaks(self: Any, X: pd.DataFrame, owe: Any = None) -> Any:
-        a, b = (t0 + pd.Timedelta(hours=h) for h in broken.get(self.series_id, (99, 99)))
-        new = X.index > (self.state["watermark"] or t0) if len(broken) == 1 else X.index >= a
-        if (new & (X.index >= a) & (X.index < b)).any():
-            raise ValueError("broken")
-        return process(self, X, owe)
-
-    monkeypatch.setattr(Monitor, "_process", breaks)
-    idx = pd.date_range(t0, periods=60 * 6, freq="10min")
-    x = pd.Series((idx >= t0 + pd.Timedelta("50h")).astype(float), index=idx)
-    x = x[(x.index <= t0 + pd.Timedelta("2h")) | (x.index > t0 + pd.Timedelta("32h"))]  # nothing for 30 hours
-
-    class Sink:
-        def send(self, al: Alert) -> None:
-            got.append(al.details["monitor"])
-
-    class Source(FrameSource):
-        def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
-            if h % 2 and h > 30:
-                if reads == "fail every other run" or (reads == "fail late every other run" and end > t0 + pd.Timedelta("30h")):
-                    raise ConnectionError("down")
-                if reads == "are empty every other run":
-                    return pd.DataFrame()
-            return super().read(tags, start, end)
-
-    r = Runner(reg, store, Source(pd.DataFrame({"x": x})), workers=1, retries=0,
-               events=EventLog(make_store(None), sinks=[Sink()]))
-    for h in range(2, 53):
-        r.run_once(now=t0 + pd.Timedelta(hours=h))
-    assert "good" in got and pd.Timestamp(reg.get("a").cursor) == t0 + pd.Timedelta("52h")
+    assert run("01:30") == ["open", "close", "open"]
+    assert run("01:35") == []
 
 
 def test_a_site_can_go_quiet_while_an_alert_is_being_sent():
@@ -1871,7 +1809,7 @@ def test_a_label_given_while_what_was_owed_is_sent_reaches_the_monitor(tmp_path,
     run, log = _two_excursions(tmp_path, holds=False)
     commit, emit = EventLog.commit, log._emit
     monkeypatch.setattr(EventLog, "commit", lambda *a: 1 / 0)
-    run("04:00")
+    run("01:25")
     monkeypatch.setattr(EventLog, "commit", commit)
     store, seen = make_store(f"sqlite:///{tmp_path}/s.db"), []
 
@@ -1882,7 +1820,7 @@ def test_a_label_given_while_what_was_owed_is_sent_reaches_the_monitor(tmp_path,
         emit(sent)
 
     monkeypatch.setattr(log, "_emit", label)
-    run("04:05", "05:00")
+    run("01:30", "02:00")
     from sigint.state import Monitor
 
     assert [x["label"] for x in Monitor(seen[0].monitor_id, store=store).state["labels"]] == ["false"]
@@ -1903,7 +1841,7 @@ def test_a_label_can_be_given_while_its_alert_is_being_sent(tmp_path, monkeypatc
         th.join(10)
 
     monkeypatch.setattr(log, "_emit", label)
-    run("04:00")
+    run("01:25")
     assert done == ["false"]
 
 

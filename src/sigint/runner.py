@@ -336,7 +336,6 @@ class Runner:
                "note": ""}
         watched = pd.Timestamp(a.watched_since, unit="s", tz="UTC") if a.watched_since else None
         cursor, windows, held = a.cursor, self._windows(a, now), list(dict.fromkeys(a.tags[r] for r in a.holds()))
-        failing, waited = _failing(a), bool((a.last_run or {}).get("read_again"))
         heard: list[pd.DataFrame] = []  # what the tags that hold said, judged once when all of it is read
         for start, end in windows:
             try:
@@ -344,8 +343,6 @@ class Runner:
             except Exception as e:
                 row["read_error"] = f"{type(e).__name__}: {e}"[:300]
                 row["note"] = "read failed; will retry next run"
-                if waited and a.last_run is not None:
-                    a.last_run["read_again"] = True  # it still has to be, so nothing may ask for it anew
                 break
             if data is None or data.empty or not data.notna().any().any():
                 continue
@@ -357,24 +354,16 @@ class Runner:
             for k in ("events", "alerts", "errors"):
                 row[k] += r[k]
             row["rows_read"] += len(data)
-            newest = str(max(data.index.max(), _aware(a.cursor)) if a.cursor else data.index.max())
-            a.last_data = newest
-            if r["errors"] and not waited and _failing(a) - failing and a.last_run is not None:
-                # one that has just begun to fail may have saved nothing of this data, so read it once more, and nothing
-                # after it, which would make this too late to score. Not anew before a run has read to the end, whichever
-                # monitor it is: the asset's other monitors are waiting. (Scoring a window replaces ``last_run``.)
-                a.last_run["read_again"] = True
-                row["note"] = "a monitor failed; will read this again next run"
-                row["unread"] = end < windows[-1][1]
-                break
-            a.cursor = newest
+            newest = data.index.max()
+            a.cursor = str(max(newest, _aware(a.cursor)) if a.cursor else newest)
+            a.last_data = a.cursor
         if self.events is not None and not row["rows_read"]:
             if owed := settle_owed(a, self.store, self.events):
                 row["errors"] += len(owed)
                 row["owed_error"] = "; ".join(f"{k}: {v}" for k, v in owed.items())[:300]
         if held and windows and not self._judge_held(a, now, row, cursor, held, windows, heard, watched):
             a.cursor = cursor  # so the next run reads it all again: monitors skip the rows they have seen
-        if self.events is not None and not _cut_short(row):  # a source that can't be read says nothing of its sensors
+        if self.events is not None and not row.get("read_error"):  # a source that can't be read says nothing of its sensors
             try:
                 silent = check_silence(a, now, self.events)
                 if silent:
@@ -410,7 +399,7 @@ class Runner:
         failed: dict[str, str] = {}
         first, last = windows[0][0], getattr(self.source, "last", None)
         skipped = cursor is not None and _aware(cursor) < first
-        if last is not None and not _cut_short(row):
+        if last is not None and not row.get("read_error"):
             for t in held:
                 known = a.holding.get(t)
                 if known and not skipped and len(a.tags) == 1:
@@ -429,7 +418,7 @@ class Runner:
                     if a.cursor is None:
                         a.cursor = a.last_data = str(before.index.max())
         data = pd.concat(heard).sort_index() if heard else None
-        if _cut_short(row):  # what came before the failure counts, but nothing is known of the time since
+        if row.get("read_error"):  # what came before the failure counts, but nothing is known of the time since
             if data is None:
                 return not skipped
             now = data.index.max()
@@ -443,7 +432,7 @@ class Runner:
         if a.last_run is not None and (data is not None or failed):
             a.last_run["monitors"] = (a.last_run.get("monitors") or {}) | held_report(found, bad)
             a.last_run["errors"] = row["errors"]
-        return not failed and not (skipped and _cut_short(row))
+        return not failed and not (skipped and row.get("read_error"))
 
     def _start_shadows(self, a: Asset, now: pd.Timestamp) -> list[str]:
         """Start a refitted shadow for each of the asset's monitors whose drift report says ``drift``."""
@@ -565,16 +554,6 @@ class Runner:
             nxt = now.floor(step) + step
             wait(max(0.0, (nxt - now).total_seconds()))
         return n
-
-
-def _failing(a: Asset) -> set[str]:
-    """The asset's monitors that failed in its last run."""
-    return {n for n, m in ((a.last_run or {}).get("monitors") or {}).items() if m.get("error")}
-
-
-def _cut_short(row: dict[str, Any]) -> bool:
-    """Whether a run stopped before it had read up to now, so silence and what still holds can't be judged up to now."""
-    return bool(row.get("read_error") or row.get("unread"))
 
 
 def read_history(source: DataSource, tags: list[str], since: str = "30D", until: Any = None,

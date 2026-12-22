@@ -421,8 +421,11 @@ class Setups:
             held = self.registry.get(had) if had else None
             warnings = self._read_now(reader)["warnings"]
             new = self.registry.get(setup["assets"][0]["id"])
-            if held is not None and held.held and new is not None and not new.held:  # a person paused it, and still wants that
-                self.registry.set_status(new.id, "paused")
+            if held is not None and new is not None and new.id != held.id:
+                reader.carry_seen(held, new.id)
+                # a person who paused it still wants that, unless it was a trial and they now turn it on
+                if held.held and not new.held and held.trial == new.trial:
+                    self.registry.set_status(new.id, "paused")
             return {"changed": changed, **self.alarm(alarm_id), "warnings": warnings}
 
     def try_alarm(self, alarm: dict[str, Any], source: Any, since: str = "7D", until: Any = None, every: str = "15min"

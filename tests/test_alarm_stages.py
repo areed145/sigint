@@ -47,9 +47,49 @@ def test_a_trial_tells_nobody_and_turning_it_on_does(state, wrong):  # noqa: F81
     [e] = r.events.query(open_only=True)
     assert e.asset == "alarm-hot" and not e.sent and heard == []
     assert s.put_alarm("hot", alarm, version=1)["stage"] == "on"
-    r.run_once(now=now + pd.Timedelta("8h" if wrong == "silent" else "5min"))
+    r.run_once(now=now + pd.Timedelta("5min"))
     assert heard == [("open", "alarm-hot.2")]  # what is wrong now is news, and the trial's own end isn't
     assert [e.asset for e in r.events.query(open_only=True)] == ["alarm-hot.2"]
+
+
+def test_a_sensor_dead_for_days_is_news_as_soon_as_it_is_on(state):  # noqa: F811
+    s = _setups(state)
+    alarm = DAMP | WRONG["silent"]
+    s.put_alarm("hot", alarm | {"stage": "trial", "trial_until": soon()})
+    r, heard = _run(s, state)
+    now = pd.Timestamp.now(tz="UTC").floor("min")
+    r.run_once(now=now)  # its last reading
+    r.source.read = lambda tags, start, end: pd.DataFrame()
+    r.run_once(now=now + pd.Timedelta("8D"))
+    assert r.events.query(open_only=True) and heard == []
+    s.put_alarm("hot", alarm, version=1)
+    r.run_once(now=now + pd.Timedelta("8D5min"))
+    assert heard == [("open", "alarm-hot.2")]
+
+
+def test_turning_on_a_paused_trial_starts_it(state):  # noqa: F811
+    s = _setups(state)
+    s.put_alarm("hot", DAMP | {"stage": "trial", "trial_until": soon()})
+    s.registry.set_status("alarm-hot", "paused")
+    assert s.put_alarm("hot", DAMP, version=1)["status"] == "active"
+
+
+def test_a_trial_lists_nothing_from_before_it_began(state):  # noqa: F811
+    from sigint.ops import Ops
+
+    s = _setups(state)
+    s.put_alarm("hot", DAMP | {"stage": "trial", "trial_until": soon()})
+    now = pd.Timestamp.now(tz="UTC").floor("min")
+    r, _ = _run(s, state)
+
+    def read(tags: list[str], start: Any, end: Any) -> pd.DataFrame:
+        idx = pd.date_range(start, end, freq="1min")
+        hot = (idx > now - pd.Timedelta("9h")) & (idx < now - pd.Timedelta("8h"))
+        return pd.DataFrame(dict.fromkeys(tags, pd.Series(60.0, idx).mask(hot, 90.0)))
+
+    r.source.read = read
+    r.run_once(now=now)
+    assert len(r.events.query()) == 1 and Ops(state).alarm("hot")["times"] == []
 
 
 def test_a_trial_that_clears_or_is_dropped_says_nothing(state):  # noqa: F811

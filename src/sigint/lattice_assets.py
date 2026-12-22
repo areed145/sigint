@@ -552,6 +552,16 @@ class LatticeAssets:
         with self._alone(asset_id):
             return self._register(a, limits, forecasts, reasons, missing, unread)
 
+    def carry_seen(self, old: Asset, new_id: str) -> None:
+        """Tell an alarm's new asset when its readings were last heard, as the one before it knew. A sensor that has been dead
+        for days would count as silent only from now otherwise."""
+        with self._alone(new_id):
+            new = self.registry.get(new_id)
+            since = str(pd.Timestamp(old.watched_since or old.created, unit="s", tz="UTC"))
+            if new is not None and (know := {t: old.seen.get(t, since) for t in new.tags.values() if t in old.tags.values()}):
+                new.seen = know | new.seen
+                self.registry.put(new)
+
     @contextmanager
     def _alone(self, asset_id: str) -> Iterator[None]:
         """While nothing runs an asset: a run writes it back when it ends, so a change made meanwhile would be lost."""

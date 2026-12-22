@@ -62,5 +62,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   where its own tags have a value, so a limit's `on_delay` is met by a sparse SCADA poll instead of never.
 ### Changed
 
-- The alarm KPIs leave out events that nobody was told about: a trial's, and those of a monitor that was still learning (areed145/relay#221).
+- The alarm KPIs leave out events that nobody was told about: a trial's, those of a monitor that
+  was still learning, and what was over before its asset was watched (areed145/relay#221).
 

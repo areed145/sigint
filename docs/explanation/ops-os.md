@@ -169,7 +169,8 @@ An alarm is on as soon as it is saved, unless it says `stage`:
 - **It never turns itself on.** After `trial_until` it goes on quietly with `over: true` until a person sends the alarm
   without a `stage`, gives it a later `trial_until`, or takes it away.
 - **Turning it on makes what is wrong now news.** The alarm gets a new asset, so an alert opens at the next run even if the
-  trial had one open.
+  trial had one open. A sensor that has been silent for days still counts from its last reading. A limit is judged on the
+  last day of readings at first, so one with a longer `on_delay` waits for the rest of it.
 - **An alarm that is on can't become a draft or a trial.** It would fall silent and nobody would see why. Pause it or take it
   away.
 - **Before going back to an older Sigint, take drafts and trials away.** It doesn't know `stage`, and would send a trial's

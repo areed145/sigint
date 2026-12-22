@@ -383,6 +383,8 @@ def health(registry: Any, runs: list[dict], log: EventLog | None = None, now: An
             state = "paused"
         elif row.get("read_error"):
             state = "read failing"
+        elif row.get("run_error"):
+            state = "run failing"
         elif errs:
             state = "monitor errors"
         elif (lag is not None and lag > stale and not a.quiet_is_normal) or row.get("stale"):
@@ -394,7 +396,8 @@ def health(registry: Any, runs: list[dict], log: EventLog | None = None, now: An
         assets.append({"asset": a.id, "status": a.status, "state": state, "last_data": last_data, "lag": lag,
                        "last_run": (a.last_run or {}).get("at"), "cursor": a.cursor,
                        "monitors": len(a.monitors), "fitted": sum(m.status == "fitted" for m in a.monitors),
-                       "errors": errs, "read_error": row.get("read_error"), "rows_read": row.get("rows_read"),
+                       "errors": errs, "read_error": row.get("read_error"),
+                       "run_error": row.get("run_error"), "rows_read": row.get("rows_read"),
                        "open_events": open_by.get(a.id, 0), "events_24h": day_by.get(a.id, 0)})
     counts: dict[str, int] = {}
     for x in assets:

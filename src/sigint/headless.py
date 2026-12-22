@@ -84,7 +84,8 @@ class Headless:
             try:
                 self.sync_assets()
                 self.runner.loop(every=self.every, max_runs=max_runs, stop=self.stop, on_run=report)
-            except Exception as e:  # keep serving the API; /health and the UI show the error
+            except BaseException as e:  # keep serving the API; the health check fails, and it and the UI show the error
+                logging.getLogger("sigint.runner").exception("the scheduler has ended: nothing is watched until a restart")
                 self.error = f"{type(e).__name__}: {e}"
 
         self.thread = threading.Thread(target=body, name="sigint-scheduler", daemon=True)
@@ -94,6 +95,11 @@ class Headless:
         self.stop.set()
         if self.thread is not None:
             self.thread.join(timeout=10)
+
+    def failure(self) -> str | None:
+        """Why the scheduler has ended, when it wasn't told to: the process answers, but watches nothing."""
+        s = self.status()
+        return f"the scheduler has ended ({s['error']}): restart Sigint" if s["scheduler"] == "failed" else None
 
     def status(self) -> dict[str, Any]:
         running = self.thread is not None and self.thread.is_alive() and not self.stop.is_set()

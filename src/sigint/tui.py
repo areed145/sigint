@@ -59,7 +59,7 @@ TEXTUAL_THEME = TextualTheme(
 )
 SEV_HEX = {"critical": f"bold {BAD}", "warning": WARN, "info": ACCENT}
 LABEL_HEX = {"true": f"bold {BAD}", "false": INK, "known": DIM}
-STATE_HEX = {"ok": GOOD, "stale": WARN, "read failing": BAD, "monitor errors": BAD,
+STATE_HEX = {"ok": GOOD, "stale": WARN, "read failing": BAD, "run failing": BAD, "monitor errors": BAD,
              "paused": DIM, "waiting for data": DIM}
 
 

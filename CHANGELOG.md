@@ -39,6 +39,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An unexpected error on one asset no longer ends the scheduler for all of them. It is logged and shown on that asset (`run failing`), the others carry on, and the next run tries it again. If the scheduler itself ends, `/health` and `/healthz` answer 503 with the reason, where they kept saying ok (#68).
 - Adding an asset no longer pages about what was over before Sigint first looked at it: those events are kept, not sent (#65).
 - Sigint tries Lattice again a minute after it first fails to answer, also when an asset was busy for a while before that. Each sync that found an asset being run, or one that another site has, counted as a failed read, so the first real one could wait up to `refresh` (an hour) (#56).
 - A Lattice asset that a person paused stays paused until a person resumes it. The next sync, or a change to its limits, used to set it active again. One paused before this version is resumed once more, since nothing says who paused it: pause it again (#57).

@@ -26,7 +26,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import __version__
@@ -287,13 +287,23 @@ def create_app(service: core.MonitorService | None = None) -> FastAPI:
         except RuntimeError as e:
             raise HTTPException(400, str(e)) from e
 
+    def ended() -> str | None:
+        """Why this process's scheduler has ended (``sigint serve --source``), or None."""
+        h = getattr(app.state, "headless", None)
+        return h.failure() if h is not None else None
+
     @app.get("/health", **route("GET /health"))
     def health():
+        if why := ended():
+            return JSONResponse({"status": "failed", "version": __version__, "detail": why}, status_code=503)
         return {"status": "ok", "version": __version__}
 
     @app.get("/healthz", include_in_schema=False)
     def healthz():
-        """The same question every Ops OS piece answers, for Conn and for health checks."""
+        """The same question every Ops OS piece answers, for Conn and for health checks. 503 once the scheduler has ended: only a
+        restart brings it back."""
+        if why := ended():
+            return JSONResponse({"ok": False, "detail": why}, status_code=503)
         return {"ok": True}
 
     @app.get("/detectors", dependencies=deps, **route("GET /detectors"))

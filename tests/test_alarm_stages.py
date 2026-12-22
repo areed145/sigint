@@ -52,6 +52,29 @@ def test_a_trial_tells_nobody_and_turning_it_on_does(state, wrong):  # noqa: F81
     assert [e.asset for e in r.events.query(open_only=True)] == ["alarm-hot.2"]
 
 
+@pytest.mark.parametrize("then_on", [False, True])
+def test_what_a_trial_owes_the_event_log_is_never_sent(state, monkeypatch, then_on):  # noqa: F811
+    s = _setups(state)
+    s.put_alarm("hot", DAMP | {"stage": "trial", "trial_until": soon()})
+    r, heard = _run(s, state)
+    now = pd.Timestamp.now(tz="UTC").floor("min")
+
+    def down(plan: str) -> None:
+        raise OSError("the event store is down")
+
+    with monkeypatch.context() as m:
+        m.setattr(r.events, "commit", down)
+        r.run_once(now=now)
+    assert r.events.query() == [] and heard == []
+    if then_on:
+        s.put_alarm("hot", DAMP, version=1)
+    r.run_once(now=now + pd.Timedelta("5min"))
+    r.run_once(now=now + pd.Timedelta("10min"))
+    assert heard == ([("open", "alarm-hot.2")] if then_on else [])
+    going = [(e.asset, e.sent) for e in r.events.query(open_only=True)]
+    assert going == [("alarm-hot.2", True) if then_on else ("alarm-hot", False)]
+
+
 def test_a_sensor_dead_for_days_is_news_as_soon_as_it_is_on(state):  # noqa: F811
     s = _setups(state)
     alarm = DAMP | WRONG["silent"]

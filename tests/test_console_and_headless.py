@@ -257,3 +257,107 @@ def test_console_asset_actions_sinks_and_detectors(site, tmp_path):
 
     res, tab = _run(drive())
     assert [r["delivered"] for r in res] == [True] and sink.exists() and tab == "detectors"
+
+
+# ---------------------------------------------------------------------------- the console in the browser
+def _served(site, **kw):
+    from fastapi.testclient import TestClient
+
+    from sigint.headless import build, serve_console
+
+    app = build(site["url"], ui=kw.get("ui", False)).app
+    return serve_console(app, "0.0.0.0", 8098, **kw), TestClient(app)
+
+
+def test_the_root_is_the_console_and_asks_for_the_key(site, monkeypatch):
+    monkeypatch.setenv("SIGINT_API_KEY", "k3y")
+    on, c = _served(site, ui=True)
+    assert on and "terminal/static/js/textual.js" in c.get("/").text  # not the diagnostics UI's redirect
+    assert c.get("/terminal/static/js/textual.js").status_code == 200
+    assert c.get("/terminal/session").status_code == 401
+    assert c.post("/terminal/session", json={"token": "nope"}).status_code == 401
+    assert c.post("/terminal/session", json={"token": "k3y"}).status_code == 200
+    assert c.get("/terminal/session").status_code == 200
+    assert c.get("/ops/assets").status_code == 401  # the cookie opens the console, not the API
+    assert c.get("/web", follow_redirects=False).headers["location"] == "ui/"
+    assert c.get("/health").status_code == 200
+
+
+def test_the_console_can_be_open_or_off(site, monkeypatch):
+    monkeypatch.setenv("SIGINT_API_KEY", "k3y")
+    _, c = _served(site, sign_in=False)
+    assert c.get("/terminal/session").status_code == 200 and c.get("/ops/assets").status_code == 401
+    on, c = _served(site, on=False)
+    assert not on and c.get("/", follow_redirects=False).headers["location"] == "docs"
+    assert c.get("/terminal/session").status_code == 404
+
+
+def test_console_options_come_from_the_environment(monkeypatch):
+    a = build_parser().parse_args(["serve"])
+    assert (a.console, a.console_sign_in, a.consoles) == (True, True, 8)
+    monkeypatch.setenv("SIGINT_CONSOLE_SIGN_IN", "false")
+    monkeypatch.setenv("SIGINT_CONSOLES", "3")
+    a = build_parser().parse_args(["serve"])
+    assert (a.console, a.console_sign_in, a.consoles) == (True, False, 3)
+    assert build_parser().parse_args(["serve", "--console-sign-in"]).console_sign_in
+    monkeypatch.setenv("SIGINT_CONSOLE", "nope")
+    with pytest.raises(SystemExit):
+        build_parser()
+
+
+def test_url_and_tab(monkeypatch, capsys):
+    import sigint.tui
+
+    seen = {}
+    monkeypatch.setattr(sigint.tui, "run_tui", lambda url, **kw: seen.update(kw) or 0)
+    assert main(["--url", "http://localhost:8098", "--tab", "alerts"]) == 0
+    assert seen["tab"] == "alerts" and seen["ops"].base == "http://localhost:8098"
+    assert main(["--tab", "nope"]) == 2
+
+
+@pytest.mark.parametrize("width", [48, 140])
+def test_every_tab_fits_a_phone_and_a_desk(site, width):
+    pytest.importorskip("textual")
+    from sigint.tui import COLUMNS, FOCUS, SigintTUI
+
+    async def drive():
+        app = SigintTUI(site["url"], file=site["file"], refresh=0, splash=False, tab="alerts")
+        async with app.run_test(size=(width, 34)) as pilot:
+            await pilot.pause(0.3)
+            table = app.query_one("#alerts-table")
+            assert app.query_one("#tabs").active == "alerts" and app.focused is table
+            for i, tab in enumerate(("home", "alerts", "health", "assets", "runs", "sinks", "detectors"), 1):
+                await pilot.press(str(i))
+                await pilot.pause(0.3)
+                w = app.query_one(FOCUS[tab])
+                assert app.query_one("#tabs").active == tab and w.region.width <= width and w.max_scroll_x == 0, tab
+            # turned, or the window dragged: other columns, on the same event
+            table.move_cursor(row=2)
+            before = app._current()
+            await pilot.resize_terminal(188 - width, 34)
+            await pilot.pause(0.1)
+            wide, few = COLUMNS["alerts-table"]
+            assert len(table.columns) == len(wide if width == 48 else few)
+            assert app._current() is before and table.cursor_row == 2 and table.row_count == len(app.events)
+
+    _run(drive())
+
+
+def test_brackets_in_the_data_are_only_text(tmp_path):
+    pytest.importorskip("textual")
+    from sigint.assets import Asset
+    from sigint.tui import SigintTUI
+
+    url = f"sqlite:///{tmp_path}/s.db"
+    AssetRegistry.from_url(url).put(Asset(id="[/x] pump [b", tags={"[/t] flow": "[/t] flow"}, status="active"))
+
+    async def drive():
+        app = SigintTUI(url, refresh=0, splash=False, tab="assets")
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.5)
+            assert "[/x] pump [b" in str(app.query_one("#asset-detail").render())
+            await pilot.press("delete")
+            await pilot.pause(0.2)
+            assert "[/x] pump [b" in str(app.screen.query_one("Static").render())
+
+    _run(drive())

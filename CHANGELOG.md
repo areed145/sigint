@@ -26,6 +26,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   scale (`low`, `normal`, `high`, `urgent`), so an alert opens a case without mapping.
 - Assets from Lattice: `sigint ops lattice-sync` and `sigint serve --lattice-assets` read assets and their tags from
   Lattice and watch their limits; alerts carry the Lattice id (#78).
+- The console in the browser: `sigint serve` serves it at `/` with textual-serve, on a computer or a phone, and `/web` goes to the diagnostics UI. `--console`, `--console-sign-in` and `--consoles` (or `SIGINT_CONSOLE`, `SIGINT_CONSOLE_SIGN_IN`, `SIGINT_CONSOLES`) set how. `sigint --url` is another name for `--connect`, `--tab NAME` opens on a tab, and the console fits 48 columns (#47).
 - An InfluxDB 2 source, `influx+http://`, for the home historian Relay writes (#38).
 
 ### Fixed

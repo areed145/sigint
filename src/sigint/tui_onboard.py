@@ -57,9 +57,9 @@ class OnboardScreen(Screen):
     OnboardScreen {{ background: {CANVAS}; }}
     #ob-switch {{ height: 1fr; }}
     #step-source {{ padding: 1 2; }}
-    #step-source Input {{ width: 100; margin-bottom: 1; }}
+    #step-source Input {{ width: 100; max-width: 100%; margin-bottom: 1; }}
     #step-source Label {{ color: {INK}; text-style: bold; }}
-    #ob-intro {{ width: 110; margin-bottom: 1; }}
+    #ob-intro {{ width: 110; max-width: 100%; margin-bottom: 1; }}
     #ob-msg {{ height: auto; margin-top: 1; }}
     #plan-table {{ height: auto; max-height: 45%; border: round {LINE}; }}
     #plan-table:focus {{ border: round {ACCENT}; }}
@@ -382,7 +382,7 @@ class ScheduleScreen(ModalScreen):
 
     DEFAULT_CSS = f"""
     ScheduleScreen {{ align: center middle; background: {CANVAS} 60%; }}
-    #sched-box {{ width: 90; height: auto; padding: 1 3; background: {PANEL}; border: round {ACCENT}; }}
+    #sched-box {{ width: 90; max-width: 96%; height: auto; padding: 1 3; background: {PANEL}; border: round {ACCENT}; }}
     #sched-box Input {{ margin-bottom: 1; }}
     #sched-box Label {{ text-style: bold; }}
     #sched-msg {{ height: auto; }}

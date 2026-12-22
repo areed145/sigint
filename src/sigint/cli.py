@@ -44,6 +44,14 @@ SINK_HELP = ("forward opened, escalated and closed events: log, jsonl:PATH, http
              "(repeatable; env SIGINT_SINKS)")
 
 
+def _env_flag(name: str) -> bool:
+    """An environment variable that turns something off: true unless it says false."""
+    v = os.environ.get(name, "").strip().lower()
+    if v not in ("", "true", "false"):
+        raise SystemExit(f"{name}: true or false, not {v!r}")
+    return v != "false"
+
+
 def build_parser() -> argparse.ArgumentParser:
     from . import __version__
 
@@ -63,9 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
     con.add_argument("--sinks", help="YAML file: sinks: [{name: ops-teams, url: teams+https://...}, ...]")
     con.add_argument("--refresh", type=float, default=30.0, help="seconds between automatic refreshes (default 30)")
     con.add_argument("--no-splash", action="store_true", help="skip the banner at launch")
-    con.add_argument("--connect", metavar="URL",
+    con.add_argument("--url", "--connect", dest="connect", metavar="URL",
                      help="drive a running `sigint serve` at URL instead of a local state store (env SIGINT_CONNECT)")
-    con.add_argument("--api-key", help="API key for --connect (default env SIGINT_API_KEY)")
+    con.add_argument("--api-key", help="API key for --url (default env SIGINT_API_KEY)")
+    con.add_argument("--tab", metavar="NAME", default="home",
+                     help="open on this tab: home, alerts, health, assets, runs, sinks or detectors")
 
     sub = ap.add_subparsers(dest="cmd", metavar="<command>", title="commands")
     s = sub.add_parser("serve", formatter_class=fmt,
@@ -80,6 +90,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=int, default=8000)
     s.add_argument("--state", default=None, help=STATE_HELP)
     s.add_argument("--ui", action="store_true", help="also serve the diagnostics UI at /ui")
+    sw = s.add_argument_group("the console in the browser, at / (with the tui extra)")
+    sw.add_argument("--console", action=argparse.BooleanOptionalAction, default=_env_flag("SIGINT_CONSOLE"),
+                    help="serve it (default on, env SIGINT_CONSOLE)")
+    sw.add_argument("--console-sign-in", action=argparse.BooleanOptionalAction, default=_env_flag("SIGINT_CONSOLE_SIGN_IN"),
+                    help="ask a browser for SIGINT_API_KEY first, when it is set (default on, env SIGINT_CONSOLE_SIGN_IN). "
+                         "Off: anyone who can reach the port can use the console")
+    sw.add_argument("--consoles", type=int, default=os.environ.get("SIGINT_CONSOLES", "8"), metavar="N",
+                    help="how many can be open at once, each a process of its own (default 8, env SIGINT_CONSOLES)")
     sc = s.add_argument_group("scheduler (with --source)")
     sc.add_argument("--source", help=SRC_HELP + "; each asset is read since its own cursor")
     sc.add_argument("--every", default="15min", help="cadence, aligned to the clock (default 15min)")
@@ -135,7 +153,8 @@ def main(argv: list[str] | None = None) -> int:
                 ap.error("serve --once needs --source")
             return once(url=a.state, source=a.source, sinks=a.sink, **kw)
         return serve(host=a.host, port=a.port, url=a.state, source=a.source, every=a.every, ui=a.ui, sinks=a.sink,
-                     lattice_assets=a.lattice_assets, **kw)
+                     lattice_assets=a.lattice_assets, console=a.console, console_sign_in=a.console_sign_in,
+                     consoles=a.consoles, **kw)
 
     if a.cmd == "ops":
         from .cli_ops import main as ops_main
@@ -157,13 +176,18 @@ def console(a) -> int:
     from .headless import state_url
 
     try:
-        from .tui import run_tui
+        from .tui import FOCUS, run_tui
     except ImportError as e:  # pragma: no cover - optional dependency
         from .console import console as con
 
         con.print(f"[sig.bad]the console needs Textual:[/] pip install 'sigint-ops[tui]'  ({e}). "
                   "To run headless instead: sigint serve")
         return 1
+    if a.tab not in FOCUS:
+        from .console import console as con
+
+        con.print(f"[sig.bad]no tab {a.tab}:[/] there are {', '.join(FOCUS)}")
+        return 2
     ops = None
     connect = a.connect or os.environ.get("SIGINT_CONNECT")
     if connect:
@@ -171,7 +195,7 @@ def console(a) -> int:
 
         ops = RemoteOps(connect, api_key=a.api_key or os.environ.get("SIGINT_API_KEY"))
     return run_tui(state_url(a.state), file=a.file, source=a.source, refresh=a.refresh, splash=not a.no_splash,
-                   sinks=a.sink, sinks_file=a.sinks, ops=ops)
+                   sinks=a.sink, sinks_file=a.sinks, ops=ops, tab=a.tab)
 
 
 if __name__ == "__main__":  # pragma: no cover

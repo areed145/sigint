@@ -57,6 +57,8 @@ MARK_COLORS = {
 
 # ---------------------------------------------------------------------------- the banner
 
+NARROW = 70  # columns: below this (a phone has about 48) views stack and tables keep the columns that matter most
+
 # The logo's radar scope, seven lines tall. Each character of MARK takes the color its letter in PAINT names.
 MARK = [
     "◦─┄──╌───┄───╌─┄──◦",
@@ -82,11 +84,11 @@ _TRACE = "▁▂▁▃▂▁▂▃▂▁▂▁▃▂▁▂▃▂▁▂▁▂▃�
 _SPIKE_AT = 22
 
 
-def _title_lines() -> list[str]:
+def _title_lines(width: int = 100) -> list[str]:
     try:
         import pyfiglet
 
-        art = pyfiglet.figlet_format("SIGINT", font="ansi_shadow", width=200)
+        art = pyfiglet.figlet_format("SIGINT", font="ansi_shadow" if width >= 60 else "calvin_s", width=200)
     except Exception:  # pyfiglet missing or font not found: plain fallback
         return ["S I G I N T"]
     return [ln.rstrip() for ln in art.splitlines() if ln.strip()]
@@ -102,8 +104,8 @@ def mark() -> Text:
     return out
 
 
-def _title() -> Text:
-    lines = _title_lines()
+def _title(width: int = 100) -> Text:
+    lines = _title_lines(width)
     out = Text()
     for i, ln in enumerate(lines):
         out.append(ln, style=f"bold {PHOSPHOR[min(i, len(PHOSPHOR) - 1)]}")
@@ -123,10 +125,14 @@ def _trace() -> Text:
     return t
 
 
-def banner(subtitle: bool = True) -> Group:
-    """The title block: the radar scope, SIGINT lettering, a trace with an anomaly and a one-line description."""
+def banner(subtitle: bool = True, width: int = 100) -> Group:
+    """The title block: the radar scope, SIGINT lettering beside it (or below it, where both don't fit), a trace with
+    an anomaly and a one-line description."""
     from . import __version__
 
+    if width < NARROW:
+        says = Text.assemble(("Anomaly detection for historian data", "sig.key"), (f"\nv{__version__}", "sig.dim"))
+        return Group(Padding(Group(mark(), Text(""), _title(width), *([says] if subtitle else [])), (1, 0, 1, 1)))
     head = Table.grid(padding=(0, 2))
     head.add_column(vertical="middle")
     head.add_column(vertical="middle")
@@ -162,6 +168,15 @@ def detectors_table(dets: list[dict]) -> Table:
                   "●" if d.get("requires_fit") else "", d["summary"])
     t.caption = "● needs fit() on known-good history first"
     t.caption_style = "sig.dim"
+    return t
+
+
+def only(t: Table, width: int, *names: str) -> Table:
+    """``t`` with only the columns called ``names`` when ``width`` is a phone's; as it is otherwise."""
+    if width < NARROW:
+        t.columns = [c for c in t.columns if c.header in names]
+        for i, c in enumerate(t.columns):
+            c._index = i
     return t
 
 
@@ -320,7 +335,7 @@ def assets_table(df) -> Table:
     return t
 
 
-def asset_view(a) -> Group:
+def asset_view(a, width: int = 120) -> Group:
     """One asset: header, monitor inventory, methods, discovery and QC."""
     head = Text.assemble((a.id, "sig.title"), "  ", _status(a.status), ("  ·  template ", "sig.dim"),
                          (a.template or "generic", "sig.key"))
@@ -343,7 +358,7 @@ def asset_view(a) -> Group:
         if e.error:
             st.append(f" {e.error[:60]}", "sig.dim")
         m.add_row(e.name, e.source, e.detector, e.kind, inputs or "all", _fmt(e.threshold), st)
-    parts.append(m)
+    parts.append(only(m, width, "monitor", "threshold", "status"))
     if a.methods:
         t = Table(title="Analysis methods", title_style="sig.title", header_style="sig.key", border_style=DIM)
         for c in ("method", "gives", "ready"):
@@ -351,7 +366,7 @@ def asset_view(a) -> Group:
         for x in a.methods:
             t.add_row(x["method"], x["gives"], Text("yes", "sig.ok") if x["ready"] else
                       Text("needs " + ", ".join(x["missing"]), "sig.dim"))
-        parts.append(t)
+        parts.append(only(t, width, "method", "ready"))
     d = a.discovery or {}
     if d.get("error"):
         parts.append(Text.assemble(("  discovery: ", "sig.dim"), (d["error"], "sig.warn")))
@@ -370,7 +385,7 @@ def asset_view(a) -> Group:
             t.add_row(str(i.get("attribute")), str(i.get("check")),
                       Text(str(i.get("severity")), {"high": "sig.bad", "medium": "sig.warn"}.get(i.get("severity"), "")),
                       str(i.get("detail")), str(i.get("suggestion")))
-        parts.append(t)
+        parts.append(only(t, width, "attribute", "suggestion"))
     if a.last_run:
         lr = a.last_run
         parts.append(Text.assemble(("  last run ", "sig.dim"), _when(lr.get("at")), ("  ·  data through ", "sig.dim"),
@@ -415,7 +430,7 @@ def run_line(rep) -> Text:
     return out
 
 
-def runs_table(runs: list[dict]) -> Table:
+def runs_table(runs: list[dict], width: int = 120) -> Table:
     t = Table(title=f"Last {len(runs)} runs", title_style="sig.title", header_style="sig.key", border_style=DIM)
     for c in ("started", "seconds", "assets", "ran", "events", "failed", "stale", "source"):
         t.add_column(c, overflow="fold", justify="right" if c in ("seconds", "assets", "ran", "events") else "left")
@@ -424,7 +439,7 @@ def runs_table(runs: list[dict]) -> Table:
                   Text(str(r["events"]), "sig.alert" if r["events"] else ""),
                   Text(", ".join(r["failed"]) or "–", "sig.bad" if r["failed"] else "sig.dim"),
                   Text(", ".join(r["stale"]) or "–", "sig.warn" if r["stale"] else "sig.dim"), r["source"])
-    return t
+    return only(t, width, "started", "ran", "events", "failed")
 
 
 def markdown(text: str) -> Markdown:

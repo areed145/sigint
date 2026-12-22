@@ -241,6 +241,8 @@ def event_chart(rec, data: pd.DataFrame, score: pd.Series | None = None, thresho
 def explain_view(ex, width: int = 110, chart: bool = True, height: int = 6) -> Group:
     """Why an event fired: the chart, the inputs that moved (first movers first), the detector's breakdown of the
     score, matching fault signatures and the most similar past events."""
+    from .console import only
+
     rec = ex.event
     parts: list[Any] = [event_header(rec)]
     for n in ex.notes:
@@ -280,7 +282,7 @@ def explain_view(ex, width: int = 110, chart: bool = True, height: int = 6) -> G
                      "event started (red) is often the cause")
         t.caption_style = "sig.dim"
         t.caption_justify = "left"
-        parts.append(t)
+        parts.append(only(t, width, "tag", "", "peak deviation"))
     if ex.contributions:
         c = ex.contributions
         if any(k.startswith("proxy_") for k in c):
@@ -319,7 +321,7 @@ def explain_view(ex, width: int = 110, chart: bool = True, height: int = 6) -> G
             sb.append(f" {s:.2f}", "sig.dim")
             t.add_row(r.id[:7], r.asset, r.monitor, _when(r.start), _duration(r.duration), tp.fmt_num(r.peak_score),
                       label_text(r.label), sb)
-        parts.append(t)
+        parts.append(only(t, width, "asset", "start", "label", "similarity"))
     elif rec:
         parts.append(Text("  no earlier events on this asset or monitor to compare with", "sig.dim"))
     return Group(*parts)
@@ -338,6 +340,8 @@ def _lag_style(lag: pd.Timedelta | None, stale: pd.Timedelta) -> str:
 
 def health_view(h: dict, width: int = 120) -> Group:
     """Scheduler status, run history sparklines and one row per asset with its last pull, lag and errors."""
+    from .console import NARROW, only
+
     s = h["scheduler"]
     counts = h["counts"]
     head = Text.assemble(("Runner health", "sig.title"), ("  ·  ", "sig.dim"), (_when(h["now"], True), "sig.key"))
@@ -348,7 +352,7 @@ def health_view(h: dict, width: int = 120) -> Group:
     parts: list[Any] = [head, Text("")]
     g = Table.grid(padding=(0, 2))
     g.add_column(style="sig.dim", no_wrap=True)
-    g.add_column(no_wrap=True)
+    g.add_column(no_wrap=width >= NARROW)
     if s.get("last"):
         overdue = s.get("missed", 0) > 0
         state = Text(s["state"], "sig.bad" if overdue else "sig.ok")
@@ -396,11 +400,12 @@ def health_view(h: dict, width: int = 120) -> Group:
                   str(a["rows_read"] if a["rows_read"] is not None else "–"),
                   Text(str(a["open_events"]), "sig.alert" if a["open_events"] else "sig.dim"),
                   Text(str(a["events_24h"]), "sig.key" if a["events_24h"] else "sig.dim"), detail)
-    t.caption = (f"lag: time since the source last returned data (red past {_duration(stale)} without data)  ·  "
-                 "rows: read in the last run  ·  open / 24h: events")
+    if width >= NARROW:
+        t.caption = (f"lag: time since the source last returned data (red past {_duration(stale)} without data)  ·  "
+                     "rows: read in the last run  ·  open / 24h: events")
     t.caption_style = "sig.dim"
     t.caption_justify = "left"
-    parts.append(t)
+    parts.append(only(t, width, "asset", "state", "last data", "open"))
     return Group(*parts)
 
 
@@ -408,7 +413,7 @@ def health_view(h: dict, width: int = 120) -> Group:
 def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest: int = 6, keys: bool = True) -> Group:
     """The console's front page: the banner, then the site at a glance (assets, runner, events) and the latest
     events. ``h`` is :func:`sigint.incidents.health`, ``recs`` the event log's records (any order)."""
-    from .console import banner
+    from .console import banner, only
 
     s = h["scheduler"]
     assets = h["assets"]
@@ -463,7 +468,7 @@ def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest
     if attention:
         g.add_row("attention", Text(",  ".join(f"{a['asset']} {a['state']}" for a in attention[:8])
                                     + ("  …" if len(attention) > 8 else ""), "sig.warn"))
-    parts: list[Any] = [banner(), Rule(style=DIM), g, Text("")]
+    parts: list[Any] = [banner(width=width), Rule(style=DIM), g, Text("")]
     newest = sorted(recs, key=lambda r: (_ts(r.start) or now), reverse=True)[:latest]
     if newest:
         t = Table(header_style="sig.key", border_style=DIM, title="Latest events", title_style="sig.title",
@@ -474,7 +479,7 @@ def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest
             t.add_row(Text(r.id[:7], "sig.accent"), r.asset, r.monitor, severity(r.severity), _when(r.start),
                       _duration(r.duration), state_text(r),
                       label_text(r.label))
-        parts.append(t)
+        parts.append(only(t, width, "asset", "severity", "start"))
     if keys:
         parts.append(Text("\nn onboard  ·  p schedule  ·  x explore  ·  2 alerts  ·  3 health  ·  4 assets  ·  "
                           "5 runs  ·  6 sinks  ·  ? keys  ·  q quit", "sig.dim"))

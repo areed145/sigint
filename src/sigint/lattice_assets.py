@@ -252,6 +252,7 @@ class LatticeAssets:
         self.waits = 0  # the same for a select's asset that another setup still has
         self.last_sync: float | None = None
         self.last: list[dict[str, Any]] = []
+        self._units: dict[str, str] = {}  # tag -> its unit, as Lattice last gave it
 
     @classmethod
     def from_file(cls, path: str, state_url: str | None) -> LatticeAssets:
@@ -280,6 +281,12 @@ class LatticeAssets:
         ids = (x for m in full.get("members") or [] for x in m.get("identifiers") or [])
         return next((str(v) for s, v in ids if s == self.cfg.tag_scheme), None)
 
+    def _has_unit(self, tag: str, attrs: dict[str, Any]) -> None:
+        """Remember the unit an entity's readings are in, or that Lattice no longer has one."""
+        self._units.pop(tag, None)
+        if attrs.get("unit"):
+            self._units[tag] = str(attrs["unit"])
+
     def tags_of(self, entity_id: str) -> tuple[dict[str, Any], dict[str, str]]:
         """``(entity, {role: tag})``: the entity, and the tags of the entities that are part of it."""
         ent = self._api(f"/entities/{urllib.parse.quote(entity_id)}")
@@ -297,6 +304,7 @@ class LatticeAssets:
             if role in tags:  # two temperatures on one device: name them by their entity
                 role = base
             tags[role] = tag
+            self._has_unit(tag, attrs)
         return ent, tags
 
     def tags_at(
@@ -332,6 +340,7 @@ class LatticeAssets:
                 tag = self._tag(full)
                 if not tag:
                     continue
+                self._has_unit(tag, attrs)
                 if eid in measures:
                     named[tag] = holder.get(eid, eid)
                 elif eid in here or not any(  # its own place wins over the place of the thing it is part of
@@ -502,12 +511,13 @@ class LatticeAssets:
         if old is not None and (had := self.holder(old)):
             raise Claimed(f"asset id {asset_id!r} is already in {had}")
         upstream = self.upstream_of(eid, old.upstream if old is not None else [])
+        units = {t: self._units[t] for t in tags.values() if t in self._units}
         same = old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name
         if old is not None and same and old.reasons[: len(reasons)] == reasons:
-            if old.upstream != upstream:  # what is upstream changes no monitor: keep their state
+            if old.upstream != upstream or old.units != units:  # neither changes a monitor: keep their state
                 with self._alone(asset_id):
                     old = self.registry.get(asset_id) or old
-                    old.upstream = upstream
+                    old.upstream, old.units = upstream, units
                     self.registry.put(old)
                 if old.status != "paused":
                     return {"asset": asset_id, "entity": eid, "result": "updated", "tags": len(tags)}
@@ -523,7 +533,7 @@ class LatticeAssets:
                 self.registry.set_status(asset_id, "active" if whole else "review")
                 return {"asset": asset_id, "entity": eid, "result": "resumed", "tags": len(tags), **({} if whole else note)}
             return {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags), **note}
-        a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream)
+        a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream, units=units)
         with self._alone(asset_id):
             return self._register(a, limits, forecasts, reasons, missing, unread)
 

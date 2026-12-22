@@ -112,6 +112,10 @@ def test_payloads_match_the_registered_kinds(book):
     from sigint.relay_link import kinds_path
 
     r = relay.Relay("sigint", "lake", registry=relay.Registry.from_paths([kinds_path()]))
+    reading = {"value": 57.2, "at": "2026-12-20T01:15:00+00:00", "side": "below", "limit": 60.0, "unit": "°F"}
+    kind, data, _ = alert_payload(_alert(details={**_alert().details, "reading": reading}), book)
+    assert data["reading"]["since"] == "2026-12-20T01:00:00+00:00"
+    r.check(r.envelope(kind, data))
     for tr in ("open", "escalate", "close"):
         kind, data, entities = alert_payload(_alert(tr, end="2026-12-20 02:00:00" if tr == "close" else None), book)
         r.check(r.envelope(kind, data, entities=entities))  # raises when the payload breaks its schema
@@ -278,6 +282,16 @@ class FakeLattice:
         return {"id": eid, "members": [{"identifiers": [["ha_entity", self.children[eid][1]]]}]}
 
 
+class _Keep:
+    """A sink that keeps what it is sent."""
+
+    def __init__(self, got: list[Alert]) -> None:
+        self.got = got
+
+    def send(self, al: Alert) -> None:
+        self.got.append(al)
+
+
 def _lattice(tmp_path, fake: FakeLattice, limits: dict | None = None) -> LatticeAssets:
     url = f"sqlite:///{tmp_path}/s.db"
     cfg = LatticeAssetConfig(url="http://lattice:8095", assets=[
@@ -334,6 +348,53 @@ def test_warm_freezer_opens_and_clears_an_alert_naming_the_entity(tmp_path, book
     kind, data, entities = alert_payload(got[0], book)
     assert (kind, data["class"], data["summary"], entities) == ("sigint.alert.opened", "alarm",
                                                                "Chest Freezer is warm", [DEV])
+
+
+@pytest.mark.parametrize("unit", ["°F", None])
+def test_a_limits_alert_says_what_the_reading_is(tmp_path, book, unit):
+    """What a person needs to hear is "57 °F, below 60 since 05:50", which a score doesn't say."""
+    fake = _house()
+    fake.things["t1"][2]["unit"] = unit
+    la = _assets(tmp_path, fake, {**ROOM, "limits": {"temperature": {"low": 60, "high": 85, "on_delay": "10min"}}})
+    la.sync()
+    a = la.registry.get("lake-bedroom")
+    got: list[Alert] = []
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[_Keep(got)])
+    idx = pd.date_range("2026-12-22 11:00", periods=80, freq="1min")
+    v = np.r_[np.full(20, 68.0), np.linspace(59.5, 57.0, 20), np.full(20, 68.0), np.full(20, 86.5)]
+    for sl in (slice(0, 40), slice(40, 60), slice(60, 80)):
+        run_asset(a, pd.DataFrame({a.tags["temperature"]: v[sl]}, index=idx[sl]), la.store, la.registry, events=log)
+    sent = [alert_payload(al, book)[1] for al in got]
+    assert [al.transition for al in got] == ["open", "close", "open"]
+    u = {"unit": unit} if unit else {}
+    assert sent[0]["reading"] == {"value": 57.0, "at": "2026-12-22T11:39:00+00:00", "side": "below", "limit": 60.0,
+                                  "since": "2026-12-22T11:20:00+00:00", **u}
+    assert "reading" not in sent[1]
+    assert (sent[2]["reading"]["value"], sent[2]["reading"]["side"], sent[2]["reading"]["limit"]) == (86.5, "above", 85.0)
+
+
+def test_only_a_limit_past_it_has_a_reading(tmp_path):
+    """A forecast's alert is about a trend, and a limit's that is over isn't past it any more."""
+    got: list[Alert] = []
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[_Keep(got)])
+    t = pd.Timestamp("2026-12-22 11:00")
+    ev = pd.DataFrame({"start": [t], "end": [t + pd.Timedelta("20min")], "peak_score": [1.2], "peak_time": [t], "n_points": [5]})
+    reading = {"value": 57.0, "at": str(t), "side": "below", "limit": 60.0}
+    log.record("a", "limits:x", ev, 0.5, through=t + pd.Timedelta("1h"), reading=reading)
+    assert [(al.transition, al.details["reading"]) for al in got] == [("open", None), ("close", None)]
+
+
+def test_a_unit_that_changes_in_lattice_refits_nothing(tmp_path):
+    fake = _house()
+    la = _assets(tmp_path, fake, ROOM)
+    la.sync()
+    before = la.registry.get("lake-bedroom")
+    assert before.units == {}
+    fake.things["t1"][2]["unit"] = "°F"
+    assert la.sync()[0]["result"] == "updated"
+    after = la.registry.get("lake-bedroom")
+    assert after.units == {"lake/sensor.bedroom": "°F"} and after.monitors == before.monitors
+    assert la.sync()[0]["result"] == "unchanged"
 
 
 def test_a_short_excursion_raises_nothing(tmp_path):

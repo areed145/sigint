@@ -44,6 +44,7 @@ import os
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from importlib.resources import files
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -95,6 +96,8 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
             data[k] = rec[k]
     if d.get("time_to_threshold_s") is not None:
         data["time_to_threshold_s"] = float(d["time_to_threshold_s"])
+    if d.get("reading"):
+        data["reading"] = {**d["reading"], "since": _iso(a.start)}
     if d.get("consequence_of"):
         data["consequence_of"] = d["consequence_of"]
         if d.get("root_entity"):
@@ -103,6 +106,12 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
         reason = d.get("close_reason") or "cleared"
         data = {"alert_id": a.id, "monitor": monitor, "asset": asset, "reason": reason, "ended": a.end, "class": rec["class"]}
     return kind, data, entities
+
+
+def _iso(t: str) -> str:
+    """An event's time as ISO 8601 in UTC (the event log writes it with a space, and without a zone for naive data)."""
+    at = datetime.fromisoformat(t)
+    return (at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)).isoformat()
 
 
 def _causation(causation: str | None) -> dict[str, str]:

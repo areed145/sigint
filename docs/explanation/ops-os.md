@@ -143,6 +143,19 @@ gets there. It needs an alarm record of its own: match `forecast:gas_rate`, or `
 forecast are one problem, so whichever alerts second is marked as the other's consequence, like any knock-on, and a
 Dispatch trigger with `group_by: data.root_entity` puts both on one case. Give that trigger a `window` longer than the horizon.
 
+## What the alert says
+
+A limit's alert carries the reading that is past it, so whoever is told doesn't have to work out what a score means:
+
+```json
+"reading": {"value": 57.2, "unit": "°F", "at": "2026-12-22T11:05:00+00:00",
+            "side": "below", "limit": 60, "since": "2026-12-22T10:50:00+00:00"}
+```
+
+It is the newest reading when the alert was sent; `since` is when the readings went past the limit, before any
+`on_delay`. `unit` comes from the `unit` attribute of the tag's entity in Lattice, and is left out when it has none.
+A forecast, a silent sensor and a learned monitor have no `reading`.
+
 ## Silent sensors
 
 A limit only judges the readings it gets, so a dead sensor looks the same as a quiet one. `silent_after` on a limit says

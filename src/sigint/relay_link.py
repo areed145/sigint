@@ -262,6 +262,9 @@ class RelaySink:
         from relay import new_id
 
         kind, data, entities = alert_payload(a, self.book)
+        # plain JSON before it joins the queue (YAML reads an unquoted date in an alarm record as one): what can't be
+        # queued would hold up everything behind it
+        data = json.loads(json.dumps(data, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
         self._unqueued.append((new_id(), kind, data, entities, a.id))
         try:
             sent, left = self.flush(), self.outbox.pending()

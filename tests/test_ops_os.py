@@ -8,8 +8,10 @@ import os
 import shutil
 import socket
 import subprocess
+import threading
 import time
 import urllib.error
+from functools import partialmethod
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -1797,6 +1799,62 @@ def test_a_monitor_that_keeps_failing_does_not_hold_the_reading_back(tmp_path, m
     assert reg.get("front-door").cursor == before and reg.get("front-door").last_data.startswith("2026-12-20 04:00")
     run("04:05")
     assert reg.get("front-door").cursor.startswith("2026-12-20 04:05")
+
+
+def test_one_that_works_again_and_then_fails_is_read_again(tmp_path, monkeypatch):
+    from sigint.state import Monitor
+
+    run, log = _two_excursions(tmp_path, holds=False)
+    process, fails = Monitor.process, iter([True, False, True])
+    monkeypatch.setattr(Monitor, "process", lambda self, *a, **kw: 1 / 0 if next(fails, False) else process(self, *a, **kw))
+    from sigint.runner import Runner
+
+    init = Runner.__init__
+    monkeypatch.setattr(Runner, "__init__", lambda self, *a, **kw: init(self, *a, **kw, max_window="30min", overlap="0min"))
+    assert run("04:00", "04:05", "04:10") == ["open", "close", "open"]  # the one that was over in a window that failed too
+
+
+def test_a_label_can_be_given_while_its_alert_is_being_sent(tmp_path, monkeypatch):
+    from sigint.state import Monitor
+
+    run, log = _two_excursions(tmp_path, holds=False)
+    monkeypatch.setattr(Monitor, "_hold", partialmethod(Monitor._hold, wait=0.1))
+    done: list[str] = []
+
+    def label(sent: list[Any]) -> None:  # as Dispatch's triage does, from another thread, while the sink waits for it
+        rec = sent[0][1]
+        store = make_store(f"sqlite:///{tmp_path}/s.db")
+        th = threading.Thread(target=lambda: done.append(log.set_label(rec.id, "false", monitor_store=store).label))
+        th.start()
+        th.join(10)
+
+    monkeypatch.setattr(log, "_emit", label)
+    run("04:00")
+    assert done == ["false"]
+
+
+def test_a_new_events_label_survives_saving_it_again():
+    log = EventLog(make_store(None))
+    t = pd.Timestamp("2026-12-20", tz="UTC")
+    ev = pd.DataFrame({"start": [t], "end": [t + pd.Timedelta("1h")], "peak_score": [2.0]})
+    plan = log.record("a", "limits:x", ev, 0.5, through=ev["end"][0], plan=True)
+    (_, rec), = log.commit(plan)
+    log.set_label(rec.id, "false", "a test")
+    log.commit(plan)  # that it was done couldn't be saved
+    assert (log.get(rec.id).label, log.get(rec.id).label_note) == ("false", "a test")
+
+
+def test_an_alarm_records_date_does_not_hold_up_the_queue(tmp_path):
+    pytest.importorskip("relay")
+    import datetime
+
+    link, book = FakeLink(), AlarmBook([AlarmRecord(id="x", match={"asset": "*"}, response=datetime.date(2026, 12, 20))])  # type: ignore[arg-type]
+    sink = RelaySink(link, Outbox(make_store(None)), book)  # type: ignore[arg-type]
+    sink.send(_alert("open", peak_score=np.float64(2.0), details={**_alert().details, "reading": {"value": np.int64(3)}}))
+    sink.send(_alert("close", end="2026-12-20 02:00:00"))
+    assert [m["kind"] for m in link.sent] == ["sigint.alert.opened", "sigint.alert.closed"]
+    assert link.sent[0]["data"]["response"] == "2026-12-20" and link.sent[0]["data"]["reading"] == {"value": 3}
+    sink.close()
 
 
 def test_a_label_given_while_an_event_waits_to_be_saved_is_kept():

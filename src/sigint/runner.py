@@ -363,6 +363,7 @@ class Runner:
                 row["note"] = "a monitor failed; will read this again next run"
                 row["unread"] = end < windows[-1][1]
                 break
+            failing &= _failing(a)  # one that works again and then fails has just begun to
             a.cursor = newest
         if self.events is not None and not row["rows_read"]:
             if owed := settle_owed(a, self.store, self.events):

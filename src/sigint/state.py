@@ -655,15 +655,20 @@ class Monitor:
 
     def settle_owed(self, commit: Any, send: Any) -> None:
         """Do what is owed, oldest first: ``commit`` each (it must be safe to repeat), save that it is done, and only then
-        ``send`` what each commit returned. If the store fails before that, all of it is owed still and nothing was sent."""
+        ``send`` what each commit returned. If the store fails before that, all of it is owed still and nothing was sent.
+        Sending can be slow, and what it reaches may label this very monitor, so the lease is let go first."""
         if not self.owed:
             return
-        with self._hold():
-            self._reload()
-            done = [commit(o) for o in self.owed]
-            self.state["owed"] = []
-            self.save()
-            for d in done:
+        ready: list[Any] = []
+        try:
+            with self._hold():
+                self._reload()
+                done = [commit(o) for o in self.owed]
+                self.state["owed"] = []
+                self.save()
+                ready = done
+        finally:  # also when only letting go of the lease failed: it is saved as done, so nobody else will send it
+            for d in ready:
                 send(d)
 
     def _process(self, X: pd.Series | pd.DataFrame, owe: Any = None) -> DetectionResult:

@@ -373,7 +373,7 @@ class EventLog:
                 if raw is not None:
                     now, then = json.loads(raw), p["before"].get(d["id"], {})
                     d |= {k: now.get(k) for k in ("label", "label_note", "labelled_at", "stale_since")
-                          if then and now.get(k) != then.get(k)}
+                          if now.get(k) != then.get(k)}
                 recs[d["id"]] = rec = EventRecord.from_dict(d)
                 self.put(rec)
         return [(tr, recs[i]) for tr, i in p["send"]]

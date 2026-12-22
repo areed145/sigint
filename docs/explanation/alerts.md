@@ -54,6 +54,12 @@ the highlighted event, and `t` / `f` / `k` record whether it was real, a false a
 to the monitor, where threshold tuning uses it. Sigint keeps no acknowledgement, assignee or ticket state: those
 belong to the system the sinks hand alerts to.
 
+An event survives a state store that fails partway through a run, such as a locked database. What a monitor found is
+saved in the same write as the monitor's own state, so points that count as scored always have their event with them.
+It leaves there once the event log has it, and only then do the sinks hear of it. If any of that fails, the next run
+does it first, also after a restart. A limit that `holds` and a silent sensor are judged again from what the asset
+last knew instead, so after such a failure one of those can be sent twice.
+
 An excursion that starts within an hour of the last one's end belongs to the same event. If that event had closed and
 the new excursion is still going, the event opens again under the same id, and the sinks get another `open`.
 

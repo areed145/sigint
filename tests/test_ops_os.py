@@ -19,7 +19,7 @@ import pytest
 
 from sigint.alarm_records import AlarmBook, AlarmRecord, priority_of
 from sigint.alerts import Alert
-from sigint.assets import AssetRegistry, run_asset, run_assets
+from sigint.assets import Asset, AssetRegistry, MonitorEntry, _past_limit, run_asset, run_assets
 from sigint.connectors.influx import flux, parse_csv, split_tag
 from sigint.events import EventLog
 from sigint.lattice_assets import LatticeAssetConfig, LatticeAssets
@@ -112,6 +112,11 @@ def test_payloads_match_the_registered_kinds(book):
     from sigint.relay_link import kinds_path
 
     r = relay.Relay("sigint", "lake", registry=relay.Registry.from_paths([kinds_path()]))
+    reading = {"value": 57.2, "at": "2026-12-20T01:15:00+00:00", "side": "below", "limit": 60.0, "unit": "°F",
+               "since": "2026-12-20T01:00:00+00:00"}
+    kind, data, _ = alert_payload(_alert(details={**_alert().details, "reading": reading}), book)
+    assert data["reading"] == reading
+    r.check(r.envelope(kind, data))
     for tr in ("open", "escalate", "close"):
         kind, data, entities = alert_payload(_alert(tr, end="2026-12-20 02:00:00" if tr == "close" else None), book)
         r.check(r.envelope(kind, data, entities=entities))  # raises when the payload breaks its schema
@@ -278,6 +283,16 @@ class FakeLattice:
         return {"id": eid, "members": [{"identifiers": [["ha_entity", self.children[eid][1]]]}]}
 
 
+class _Keep:
+    """A sink that keeps what it is sent."""
+
+    def __init__(self, got: list[Alert]) -> None:
+        self.got = got
+
+    def send(self, al: Alert) -> None:
+        self.got.append(al)
+
+
 def _lattice(tmp_path, fake: FakeLattice, limits: dict | None = None) -> LatticeAssets:
     url = f"sqlite:///{tmp_path}/s.db"
     cfg = LatticeAssetConfig(url="http://lattice:8095", assets=[
@@ -334,6 +349,87 @@ def test_warm_freezer_opens_and_clears_an_alert_naming_the_entity(tmp_path, book
     kind, data, entities = alert_payload(got[0], book)
     assert (kind, data["class"], data["summary"], entities) == ("sigint.alert.opened", "alarm",
                                                                "Chest Freezer is warm", [DEV])
+
+
+@pytest.mark.parametrize("unit", ["°F", None])
+def test_a_limits_alert_says_what_the_reading_is(tmp_path, book, unit):
+    """What a person needs to hear is "57 °F, below 60 since 05:50", which a score doesn't say."""
+    fake = _house()
+    fake.things["t1"][2]["unit"] = unit
+    la = _assets(tmp_path, fake, {**ROOM, "limits": {"temperature": {"low": 60, "high": 85, "on_delay": "10min"}}})
+    la.sync()
+    a = la.registry.get("lake-bedroom")
+    got: list[Alert] = []
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[_Keep(got)])
+    idx = pd.date_range("2026-12-22 11:00", periods=80, freq="1min")
+    v = np.r_[np.full(20, 68.0), np.linspace(59.5, 57.0, 20), np.full(20, 68.0), np.full(20, 86.5)]
+    for sl in (slice(0, 40), slice(40, 60), slice(60, 80)):
+        run_asset(a, pd.DataFrame({a.tags["temperature"]: v[sl]}, index=idx[sl]), la.store, la.registry, events=log)
+    sent = [alert_payload(al, book)[1] for al in got]
+    assert [al.transition for al in got] == ["open", "close", "open"]
+    u = {"unit": unit} if unit else {}
+    assert sent[0]["reading"] == {"value": 57.0, "at": "2026-12-22T11:39:00+00:00", "side": "below", "limit": 60.0,
+                                  "since": "2026-12-22T11:20:00+00:00", **u}
+    assert "reading" not in sent[1]
+    assert (sent[2]["reading"]["value"], sent[2]["reading"]["side"], sent[2]["reading"]["limit"]) == (86.5, "above", 85.0)
+
+
+def test_only_a_limit_past_it_has_a_reading(tmp_path):
+    """A forecast's alert is about a trend, and a limit's that is over isn't past it any more."""
+    got: list[Alert] = []
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[_Keep(got)])
+    t = pd.Timestamp("2026-12-22 11:00")
+    ev = pd.DataFrame({"start": [t], "end": [t + pd.Timedelta("20min")], "peak_score": [1.2], "peak_time": [t], "n_points": [5]})
+    reading = {"value": 57.0, "at": str(t), "side": "below", "limit": 60.0, "since": str(t), "whole": True}
+    log.record("a", "limits:x", ev, 0.5, through=t + pd.Timedelta("1h"), reading=reading)
+    assert [(al.transition, al.details["reading"]) for al in got] == [("open", None), ("close", None)]
+
+
+@pytest.mark.parametrize(("runs", "since", "side"), [
+    # past the limit across three runs: since the first of them, though the third run sees only its own readings
+    ([[68, 57, 57], [57, 57], [57, 57]], 1, "below"),
+    # back inside for a while, which is still the same alert (EventLog.merge_gap): since it went out again
+    ([[68, 57, 57], [68, 68, 57, 57]], 5, "below"),
+    ([[68, 57, 57], [68, 68], [57, 57]], 5, "below"),
+    # out one side, then the other
+    ([[68, 90, 90], [68, 57, 57]], 4, "below"),
+    ([[68, 57, 57], [90, 90]], 3, "above"),
+])
+def test_since_when_is_this_time_and_not_an_earlier_one(tmp_path, runs, since, side):
+    la = _assets(tmp_path, _house(), {**ROOM, "limits": {"temperature": {"low": 60, "high": 85}}})
+    la.sync()
+    a = la.registry.get("lake-bedroom")
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"))
+    idx = pd.date_range("2026-12-22 11:00", periods=sum(map(len, runs)), freq="1min")
+    at = 0
+    for r in runs:
+        run_asset(a, pd.DataFrame({a.tags["temperature"]: [float(x) for x in r]}, index=idx[at:at + len(r)]), la.store,
+                  la.registry, events=log)
+        at += len(r)
+    [reading] = [e.reading for e in log.all() if e.open]
+    assert (reading["since"], reading["side"]) == (f"2026-12-22T11:{since:02d}:00+00:00", side) and "whole" not in reading
+
+
+def test_a_reading_that_isnt_a_number_doesnt_cost_the_alert():
+    a = Asset(id="a", tags={"x": "t"}, setpoints={"x": {"low": 60}})
+    m = MonitorEntry(name="limits:x", monitor_id="a:limits:x", source="limits", detector="range", kind="univariate",
+                     columns=["t"])
+    t = pd.DatetimeIndex(["2026-12-22 11:01", "2026-12-22 11:00", "2026-12-22 11:01", "2026-12-22 11:02"])
+    r = _past_limit(a, m, pd.DataFrame({"t": [57.0, 68.0, 56.0, "bad"]}, index=t), t[-1])
+    assert r is not None and (r["value"], r["since"]) == (56.0, "2026-12-22T11:01:00+00:00")
+
+
+def test_a_unit_that_changes_in_lattice_refits_nothing(tmp_path):
+    fake = _house()
+    la = _assets(tmp_path, fake, ROOM)
+    la.sync()
+    before = la.registry.get("lake-bedroom")
+    assert before.units == {}
+    fake.things["t1"][2]["unit"] = "°F"
+    assert la.sync()[0]["result"] == "updated"
+    after = la.registry.get("lake-bedroom")
+    assert after.units == {"lake/sensor.bedroom": "°F"} and after.monitors == before.monitors
+    assert la.sync()[0]["result"] == "unchanged"
 
 
 def test_a_short_excursion_raises_nothing(tmp_path):

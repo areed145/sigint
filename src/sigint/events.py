@@ -75,6 +75,7 @@ class EventRecord:
     stale_since: str | None = None  # while open: its site has been quiet since then, so nobody knows if it still holds
 
     time_to_threshold_s: float | None = None  # a forecast's, as of the last run that extended it
+    reading: dict[str, Any] | None = None  # a limit's: the newest reading past it, as of the last run that extended it
     close_reason: str | None = None  # why it closed, when that isn't because the readings cleared: REMOVED
 
     @property
@@ -117,6 +118,7 @@ class EventRecord:
                               "entities": [self.entity] if self.entity else [], "name": self.name or self.asset,
                               "peak_time": self.peak_time, "consequence_of": self.consequence_of,
                               "root_entity": self.root_entity, "time_to_threshold_s": self.time_to_threshold_s,
+                              "reading": self.reading,
                               "close_reason": self.close_reason})
 
 
@@ -126,6 +128,20 @@ def _family(monitor: str) -> str:
 
 def _key(asset: str, monitor: str, start: Any) -> str:
     return hashlib.sha1(f"{asset}|{monitor}|{start}".encode()).hexdigest()[:10]
+
+
+def _continued(reading: dict[str, Any] | None, before: dict[str, Any] | None, start: pd.Timestamp) -> dict[str, Any] | None:
+    """A limit's reading, with since when it has been past the limit. When all of this run's readings are, that is since
+    ``before`` (the last run's, if it ended past the same side), or since the event began."""
+    if reading is None:
+        return None
+    out = {k: v for k, v in reading.items() if k != "whole"}
+    if reading.get("whole"):
+        if before and before.get("since"):  # past the other side, it has crossed over between the runs
+            out["since"] = before["since"] if before["side"] == out["side"] else out["since"]
+        else:
+            out["since"] = min(pd.Timestamp(out["since"]), start).isoformat()
+    return out
 
 
 def _ts(v: Any) -> pd.Timestamp | None:
@@ -249,12 +265,14 @@ class EventLog:
                tags: list[str] | None = None, through: Any = None, notify: bool = True,
                entity: str | None = None, asset_name: str | None = None,
                upstream: list[str] | None = None,
-               time_to_threshold: float | None = None, paired: str | None = None) -> list[tuple[str, EventRecord]]:
+               time_to_threshold: float | None = None, paired: str | None = None,
+               reading: dict[str, Any] | None = None) -> list[tuple[str, EventRecord]]:
         """Add one monitor's events from one run. ``through`` is the last timestamp scored: an event that reaches
         it is left open. ``upstream`` is the Lattice ids whose failure reaches this asset: an event that opens while
         one of them is alerting is marked as its consequence (:func:`root_of`). ``time_to_threshold`` is a forecast's
         seconds left at ``through``, kept on the event while it is open. ``paired`` is the asset's other monitor of the
-        same threshold, a limit's forecast or a forecast's limit. Returns the transitions,
+        same threshold, a limit's forecast or a forecast's limit. ``reading`` is a limit's newest reading, when that is
+        past it, kept on the event while it is open. Returns the transitions,
         ``("open" | "escalate" | "close", record)``, already sent to the sinks (unless ``notify`` is False: a
         provisional monitor's events are kept but not sent)."""
         name, mid = getattr(monitor, "name", str(monitor)), getattr(monitor, "monitor_id", str(monitor))
@@ -283,6 +301,7 @@ class EventLog:
                     was_open, rec.open, rec.close_reason = rec.open, still, None
                     if still:
                         rec.time_to_threshold_s = time_to_threshold
+                    rec.reading = _continued(reading, rec.reading if was_open else None, start) if still else None
                     if rec.stale_since and end > _ts(rec.stale_since):
                         rec.stale_since = None  # newer readings arrived, whatever the site's Relay says
                     if still and not was_open:
@@ -303,7 +322,8 @@ class EventLog:
                                       kind=getattr(monitor, "kind", None), tags=list(tags or []),
                                       points=int(e.get("n_points", 0) or 0), open=still, entity=entity,
                                       name=asset_name, sent=notify,
-                                      time_to_threshold_s=time_to_threshold if still else None)
+                                      time_to_threshold_s=time_to_threshold if still else None,
+                                      reading=_continued(reading, None, start) if still else None)
                     if (root := root_of(rec, every, upstream or [], self._raised, paired)) is not None:
                         rec.consequence_of, rec.root_entity = root
                     out.append(("open", rec))
@@ -314,7 +334,7 @@ class EventLog:
                 self.put(rec)
                 last = rec
             if not rows and last is not None and last.open and through_t is not None:
-                last.open, last.stale_since = False, None  # a whole run without flags closes it
+                last.open, last.stale_since, last.reading = False, None, None  # a whole run without flags closes it
                 self.put(last)
                 out.append(("close", last))
             self._prune()

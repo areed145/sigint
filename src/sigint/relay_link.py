@@ -95,6 +95,8 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
             data[k] = rec[k]
     if d.get("time_to_threshold_s") is not None:
         data["time_to_threshold_s"] = float(d["time_to_threshold_s"])
+    if d.get("reading"):
+        data["reading"] = d["reading"]
     if d.get("consequence_of"):
         data["consequence_of"] = d["consequence_of"]
         if d.get("root_entity"):

@@ -424,8 +424,8 @@ class LatticeAssets:
                     elif sel:  # it may have moved here from another site's select, which hasn't let go of it
                         retry = True
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
-            if self._mine(a) and a.id not in seen and a.status != "paused" and not failed:
-                self.registry.set_status(a.id, "paused")
+            if self._mine(a) and a.id not in seen and not a.dropped and not failed:
+                self.registry.set_status(a.id, "paused", dropped=True)
                 rows.append({"asset": a.id, "entity": a.entity, "result": "paused", "note": "no longer in Lattice or the config"})
         self.tries = self.tries + 1 if failed or retry else 0
         self.last_sync, self.last = time.time(), rows
@@ -585,7 +585,8 @@ class LatticeAssets:
             a.reasons.append("nothing could be monitored")
         a.status = "review" if a.reasons else "active"
         if a.reasons and old is not None and old.status == "active":
-            log.warning("%s is no longer watched: %s", asset_id, "; ".join(a.reasons))
+            state = "only partly" if a.partly_watched else "no longer"
+            log.warning("%s is %s watched: %s", asset_id, state, "; ".join(a.reasons))
         self.registry.put(a)
         return {
             "asset": asset_id,

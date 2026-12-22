@@ -268,8 +268,8 @@ class Setups:
             self.store.delete(site)
             self._readers.pop(site, None)
             for a in self.registry.all():
-                if a.source.get("setup") == site and a.status != "paused":
-                    self.registry.set_status(a.id, "paused")
+                if a.source.get("setup") == site and not a.dropped:
+                    self.registry.set_status(a.id, "paused", dropped=True)
             self.refresh()
             return gone
 

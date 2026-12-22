@@ -33,6 +33,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The alerts of an asset that leaves Lattice or the config close at the next run, with the reason `monitor_removed`. They stayed open for as long as the asset was paused. One that a person paused still keeps its alerts (#53).
+- A Lattice asset that loses the tag of one limit is still watched for the others. It goes to review as before, but no longer stops being read, which left its open alerts stuck and its other limits unwatched (#53).
 - An alert closes when its monitor is removed: a limit, forecast or `silent_after` taken out of the config, a role that lost its tag, or a deleted asset. The next run closes it with the reason `monitor_removed`, so its Dispatch case hears of it. It used to stay open forever (#50).
 - The Docker image builds on Linux: it now has the compiler and Kerberos headers the `pi` extra needs, and CI builds it
   (#45).

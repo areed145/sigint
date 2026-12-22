@@ -118,6 +118,7 @@ class Explanation:
     similar: list[tuple[EventRecord, float]] = field(default_factory=list)
     signatures: list[dict] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    no_readings: bool = False  # none of the event's tags has one around it, and a note says so
 
     def to_dict(self) -> dict[str, Any]:
         dev = self.deviations.copy()
@@ -149,7 +150,7 @@ def _contributions(res, start, end) -> dict[str, float]:
 def _nothing_read(rec: EventRecord, asset: Any, raw: pd.DataFrame, t0: pd.Timestamp, t1: pd.Timestamp) -> str | None:
     """What to say when none of the event's tags has a reading around it, and when they last had one, if that is known."""
     if rec.monitor.startswith("silent:") and not rec.tags:
-        return "no sensor was found for this, so there are no readings to chart"
+        return "no sensor was found for this"
     tags = [t for t in rec.tags if t in asset.tags.values()] or list(asset.tags.values())
     near = raw.loc[(raw.index >= t0) & (raw.index <= t1), [t for t in tags if t in raw.columns]]
     if near.notna().any(axis=None):
@@ -216,7 +217,7 @@ def explain_event(rec: EventRecord, registry: Any, store: Any, log: EventLog, fi
                    "first_movers": [{"tag": r.tag, "z": r.z_mean} for r in dev.dropna(subset=["first_deviation"])
                                     .head(3).itertuples()]}
         matches = match_signatures(finding, TEMPLATES.get(asset.template, {}).get("signatures", []))
-    return Explanation(rec, near, dev, contrib, score, thr, similar, matches, notes)
+    return Explanation(rec, near, dev, contrib, score, thr, similar, matches, notes, bool(nothing))
 
 
 # ---------------------------------------------------------------------------- try a threshold on history

@@ -180,6 +180,21 @@ def test_little_or_no_past_is_said(state):
     assert none["readings"] == {"count": 0, "first": None, "last": None, "unit": None, "drawn": []}
 
 
+@pytest.mark.parametrize("wrong", [{}, {"limit": None, "silent_after": "3h"}])
+def test_no_past_at_all_is_said_at_any_moment(state, wrong):
+    """The time now has a fraction of a second, which an empty index kept in whole seconds can't be searched for."""
+    from sigint.connectors.influx import parse_csv
+
+    class Nothing:
+        name = "influx"
+
+        def read(self, tags: list[str], start: Any, end: Any) -> pd.DataFrame:
+            return parse_csv("", tags)
+
+    got = _setups(state).try_alarm(DAMP | wrong, Nothing(), until=END + pd.Timedelta("123456us"))
+    assert got["readings"]["count"] == 0 and len(got["times"]) == (1 if wrong else 0)
+
+
 def test_what_cant_be_tried_is_refused(state):
     s = _setups(state)
     for bad in ("soon", "7", "0D", "60D", "", "100ns"):

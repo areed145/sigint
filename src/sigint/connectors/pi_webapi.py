@@ -238,7 +238,7 @@ class PIWebAPIClient:
                 break
             cur = s.index[-1] + pd.Timedelta(microseconds=1)
         if not chunks:
-            return pd.Series(dtype=float, name=path)
+            return no_readings([path])[path]
         out = pd.concat(chunks)
         return out[~out.index.duplicated(keep="last")]
 

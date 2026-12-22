@@ -289,6 +289,7 @@ def test_a_source_with_nothing_to_say_still_has_a_time_index(pi, tmp_path):
         parse_csv("", ["x"]),
         _wide(pd.DataFrame()),
         client.recorded_frame([]),
+        client.recorded(r"\\SRV\A", a, b),
         PISource(client).read([r"\\SRV\A"], a, b),
         FileSource(tmp_path).read(["x"], a, b),
         read_history(FrameSource(pd.DataFrame()), ["x"], "1D", b),

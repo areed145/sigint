@@ -444,7 +444,7 @@ class Ops:
             except Exception as e:
                 msg = e.args[0] if e.args else type(e).__name__
                 return Group(event_header(rec), Text(f"\n  can't chart it: {msg}", "sig.warn"))
-            if not ex.notes:  # one that something was missing for is looked at again, for when it is back
+            if not ex.no_readings:  # one with none is looked at again, for when they return
                 with self._lock:
                     self._explained[rec.id] = ex
                     while len(self._explained) > 64:

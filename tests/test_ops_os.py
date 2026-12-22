@@ -914,6 +914,40 @@ def test_a_sensor_that_never_reported_alerts(tmp_path):
     assert run(5) == [] and run(7) == [("open", "silent:temperature")]
 
 
+def test_a_silent_sensors_alert_says_when_it_last_reported(tmp_path):
+    """No readings around the alert: InfluxDB's empty answer used to end in a TypeError where the chart should be."""
+    from sigint.connectors.influx import parse_csv
+    from sigint.ops import Ops, ansi
+
+    class Influx(Historian):
+        def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+            got = super().read(tags, start, end)
+            return got if len(got) else parse_csv("", tags)
+
+    source = Influx(("2026-12-20 03:00", "2027-01-01"))
+    run, _, log = _silence(tmp_path, source)
+    run(1, 2, 3)
+    ops = Ops(f"sqlite:///{tmp_path}/s.db", source=source)
+    a = ops.asset("lake-bedroom")
+    a.setpoints["temperature"]["silent_after"] = "3D"
+    ops.registry.put(a)
+    assert run(76) == [("open", "silent:temperature")]
+    [e] = log.all()
+    said = "no readings from lake/sensor.bedroom since 2026-12-20 02:50"
+    assert ops.explain(e.id)["notes"] == [said]
+    shown = ansi(ops.view("event", id=e.id), 120)
+    assert said in shown and "can't chart it" not in shown and "no data around" not in shown
+    source.gaps = [(source.gaps[0][0], pd.Timestamp("2026-12-23 05:00", tz="UTC"))]  # it is back, and so is the chart
+    assert "no readings" not in ansi(ops.view("event", id=e.id), 120)
+    a.seen = {}  # one that never reported, or not since Sigint began to watch it
+    ops.registry.put(a)
+    source.gaps = [(pd.Timestamp("2026-01-01", tz="UTC"), pd.Timestamp("2027-01-01", tz="UTC"))]
+    [note] = ops.explain(e.id)["notes"]
+    assert note.startswith("no readings from lake/sensor.bedroom between 2026-12-22 ")
+    with pytest.raises(LookupError, match="no data in range"):  # Explore, which reads the last 30 days
+        ops.explore("asset:lake-bedroom")
+
+
 def test_a_place_left_without_a_sensor_is_silent(tmp_path):
     fake = _house()
     _remove(fake, "d1", "t1", "o1")

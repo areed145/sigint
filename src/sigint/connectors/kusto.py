@@ -32,6 +32,7 @@ from typing import Any
 import pandas as pd
 
 from ..preprocessing import clean_pi_values
+from ..utils import no_readings
 
 
 @dataclass
@@ -221,7 +222,7 @@ def _ts(t: Any) -> pd.Timestamp:
 
 def _wide(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
-        return pd.DataFrame()
+        return no_readings()
     df["t"] = pd.to_datetime(df["t"], utc=True)
     df["v"] = clean_pi_values(df["v"])
     w = df.pivot_table(index="t", columns="tag", values="v", aggfunc="last").sort_index()

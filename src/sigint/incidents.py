@@ -16,12 +16,15 @@ import numpy as np
 import pandas as pd
 
 from .events import EventLog, EventRecord, _ts
+from .utils import no_readings
 
 
 # ---------------------------------------------------------------------------- data around an event
 def _utc_index(df: pd.DataFrame) -> pd.DataFrame:
-    if df is None or df.empty or not isinstance(df.index, pd.DatetimeIndex):
+    if df is None:
         return df
+    if not isinstance(df.index, pd.DatetimeIndex):
+        return df if len(df) else no_readings(df.columns)
     idx = df.index.tz_localize("UTC") if df.index.tz is None else df.index.tz_convert("UTC")
     return df.set_axis(idx).sort_index()
 
@@ -143,6 +146,21 @@ def _contributions(res, start, end) -> dict[str, float]:
     return {k: abs(v) / tot for k, v in c.items()}
 
 
+def _nothing_read(rec: EventRecord, asset: Any, raw: pd.DataFrame, t0: pd.Timestamp, t1: pd.Timestamp) -> str | None:
+    """What to say when none of the event's tags has a reading around it, and when they last had one, if that is known."""
+    if rec.monitor.startswith("silent:") and not rec.tags:
+        return "no sensor was found for this, so there are no readings to chart"
+    tags = [t for t in rec.tags if t in asset.tags.values()] or list(asset.tags.values())
+    near = raw.loc[(raw.index >= t0) & (raw.index <= t1), [t for t in tags if t in raw.columns]]
+    if near.notna().any(axis=None):
+        return None
+    what = ", ".join(tags) or "this asset"
+    last = max((at for t in tags if (at := _ts(asset.seen.get(t))) is not None), default=None)
+    if last is not None and last < t0:
+        return f"no readings from {what} since {last:%Y-%m-%d %H:%M}"
+    return f"no readings from {what} between {t0:%Y-%m-%d %H:%M} and {t1:%Y-%m-%d %H:%M}"
+
+
 def explain_event(rec: EventRecord, registry: Any, store: Any, log: EventLog, file: str | None = None,
                   source: Any = None, n_similar: int = 5, data: pd.DataFrame | None = None) -> Explanation:
     """Which inputs drove an event, how the score built up, and the past events it most resembles."""
@@ -157,9 +175,10 @@ def explain_event(rec: EventRecord, registry: Any, store: Any, log: EventLog, fi
     lo = min([t0, *[event_span(r)[0] for r in past[:50]]])
     raw = data if data is not None else load_asset_data(asset, file=file, source=source, start=lo, end=t1)
     raw = _utc_index(raw)
-    notes: list[str] = []
+    nothing = _nothing_read(rec, asset, raw, t0, t1)
+    notes: list[str] = [nothing] if nothing else []
     res, x = None, raw
-    if entry is not None:
+    if entry is not None and len(raw):
         try:
             res, x = rescore(asset, entry, raw[(raw.index >= lo) & (raw.index <= t1)], store)
         except Exception as e:  # explain what we can without the detector

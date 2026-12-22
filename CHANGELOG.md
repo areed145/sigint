@@ -45,6 +45,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The alert of a sensor that has sent nothing says so, and when its last reading was, where the console showed an error instead of a chart. `GET /ops/events/<id>/explain` says the same in `notes`, and Explore no longer fails on such an asset (#87).
 - An alert is no longer lost when the state store fails partway through a run, such as on a locked database. What a monitor found is saved in the same write as the monitor, and recorded and sent by the next run if this one can't, also after a restart. The Relay sink keeps what its outbox couldn't take and queues it when the store is back (#76).
 - A run that fails as a whole, such as on a locked state store, no longer ends the scheduler: it is logged and tried again at the next slot. `/health/scheduler`, the console and the UI say `failing` meanwhile, and after two in a row `/health` and `/healthz` answer 503 until a run succeeds (#70).
 - An unexpected error on one asset no longer ends the scheduler for all of them. It is logged and shown on that asset (`run failing`), the others carry on, and the next run tries it again. If the scheduler itself ends, `/health` and `/healthz` answer 503 with the reason, where they kept saying ok (#68).

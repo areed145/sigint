@@ -38,6 +38,7 @@ import pandas as pd
 
 from .assets import Asset, AssetRegistry, check_held, check_silence, held_report, run_asset, runnable, settle_owed, upstream_first
 from .state import MemoryStore, StateStore, make_store
+from .utils import no_readings
 
 log = logging.getLogger("sigint.runner")
 
@@ -98,7 +99,7 @@ class FileSource:
     def _read(files, read_timeseries) -> pd.DataFrame:
         frames = [read_timeseries(p) for p in files]
         if not frames:
-            return pd.DataFrame()
+            return no_readings()
         d = pd.concat(frames).sort_index()
         return d[~d.index.duplicated(keep="last")]
 
@@ -569,7 +570,7 @@ def read_history(source: DataSource, tags: list[str], since: str = "30D", until:
             parts.append(_utc(d))
         start = stop
     if not parts:
-        return pd.DataFrame(columns=list(tags))
+        return no_readings(tags)
     d = pd.concat(parts).sort_index()
     return d[~d.index.duplicated(keep="last")]
 
@@ -610,7 +611,9 @@ def _aware(t: Any) -> pd.Timestamp:
 
 
 def _utc(df: pd.DataFrame) -> pd.DataFrame:
-    if df is None or df.empty or not isinstance(df.index, pd.DatetimeIndex):
-        return df if df is not None else pd.DataFrame()
+    if df is None:
+        return no_readings()
+    if not isinstance(df.index, pd.DatetimeIndex):
+        return df if len(df) else no_readings(df.columns)
     idx = df.index.tz_localize("UTC") if df.index.tz is None else df.index.tz_convert("UTC")
     return df.set_axis(idx).sort_index()

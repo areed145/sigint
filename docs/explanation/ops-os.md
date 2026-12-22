@@ -151,6 +151,8 @@ its alarm record; one with no `response` is an alert rather than an alarm.
   records file's.
 - **An open alert goes on when you change the limit or the words.** When you change what the alarm watches, or it becomes an
   alarm where it was an alert, the open one closes with `reason: monitor_removed` and what is wrong now opens a new one.
+- **It says who saved it last**, in `by`: the caller whose token it was, or the name a request with the shared key gives in
+  `?by=`. An agent may only save and remove drafts. See [Know who is calling](../how-to/sign-in.md).
 - `DELETE /ops/alarms/<id>?version=3` takes it away. Its history stays, and an open alert closes at the next run.
 - `GET /ops/alarms` lists them with their versions and whether each is being watched.
 

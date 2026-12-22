@@ -85,7 +85,8 @@ class Ops:
         from . import __version__
         from .console import no_password
 
-        return {"state": no_password(self.url), "version": __version__, "source": self.source,
+        return {"state": no_password(self.url), "version": __version__,
+                "source": no_password(self.source) if isinstance(self.source, str) else None,
                 "scheduler": self.scheduler()}
 
     def assets(self) -> list:

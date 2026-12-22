@@ -14,4 +14,5 @@ pipelines, alarms and emissions, and end with what to configure on your own data
 - [Connect data sources](connect-data-sources.md): PI Web API, ADX and files.
 - [Use Sigint from agents](use-from-agents.md): the MCP server.
 - [Deploy](deploy.md): the console, headless, and in Docker.
+- [Know who is calling](sign-in.md): a token for each agent and service, and people who sign in.
 - [Operate Sigint](operate.md): state, access and scale, as a checklist.

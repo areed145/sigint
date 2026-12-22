@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Sigint can know who is calling: `SIGINT_ACCESS` names a file with a token for each agent and service, and the provider people
+  sign in with, as in Dispatch and Helm. Alarms and setups say who saved them last (`by`). An agent may only save drafts, and
+  changing any other alarm or a site's setup takes `may: [setup]`. With no file nothing changes, except that a request that
+  names itself an agent is held to the same. Take a new image: the `service` extra now needs PyJWT. An older Sigint can't
+  read an alarm or a setup that this one saved (areed145/relay#222).
 - An alarm made on its own can be a draft, which may be unfinished and does nothing, or on trial, where it runs on live readings
   and tells nobody: `stage` and `trial_until` on `PUT /ops/alarms/<id>`. `GET /ops/alarms` lists when a trial would have gone
   off. A trial never turns itself on (areed145/relay#221).

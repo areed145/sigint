@@ -14,6 +14,7 @@ channel).
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from rich.console import Console, Group
@@ -172,7 +173,9 @@ def detectors_table(dets: list[dict]) -> Table:
 
 
 def no_password(url: str) -> str:
-    """A state store's URL safe to show: ``redis://:secret@host`` becomes ``redis://host``."""
+    """A state store's or source's URL safe to show: ``redis://:secret@host`` becomes ``redis://host``, and a token in the
+    query goes too."""
+    url = re.sub(r"(?i)([?&][^=&]*(?:token|password|secret|key)[^=&]*=)[^&#]*", r"\1…", url)
     scheme, sep, rest = url.partition("://")
     host, slash, path = rest.partition("/")
     return f"{scheme}{sep}{host.rpartition('@')[2]}{slash}{path}" if sep else url

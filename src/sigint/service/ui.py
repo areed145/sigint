@@ -118,14 +118,14 @@ def mount_ui(app: FastAPI, ops: Any = None, prefix: str = "/ui") -> None:
 
     def guard(request: Request, key: str | None, cookie: str | None) -> bool:
         """True if the page may be served; with ``?key=`` the caller gets a cookie."""
-        from .app import _bearer, _same
+        from .callers import NoKeys, SignInError, bearer
 
-        want = os.environ.get("SIGINT_API_KEY")
-        if not want:
-            return True
-        given = (key, cookie, request.headers.get("x-api-key"), _bearer(request.headers.get("authorization")))
-        if any(_same(g, want) for g in given):
-            return True
+        given = (key, cookie, request.headers.get("x-api-key"), bearer(request.headers.get("authorization")))
+        try:
+            if request.app.state.door.who(*given) is not None:
+                return True
+        except (SignInError, NoKeys):
+            pass
         raise HTTPException(401, "open /ui?key=YOUR_SIGINT_API_KEY once to sign in")
 
     def with_cookie(resp: HTMLResponse, key: str | None) -> HTMLResponse:

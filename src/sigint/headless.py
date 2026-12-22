@@ -110,9 +110,12 @@ class Headless:
 
     def status(self) -> dict[str, Any]:
         running = self.thread is not None and self.thread.is_alive() and not self.stop.is_set()
+        from .console import no_password
+
         error = self.error or (self.runner.error if running else None)
         return {"scheduler": ("failing" if error else "running") if running else ("failed" if error else "off"),
-                "source": getattr(getattr(self.runner, "source", None), "name", None), "every": self.every,
+                "source": no_password(name) if (name := getattr(getattr(self.runner, "source", None), "name", None)) else None,
+                "every": self.every,
                 "runs": self.runs, "last": self.last, "error": error,
                 **({"lattice": {"last_sync": self.lattice.last_sync, "assets": self.lattice.last}}
                    if self.lattice is not None else {}),
@@ -127,7 +130,7 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
     url = state_url(url)
     os.environ["SIGINT_STATE_URL"] = url  # the API's MonitorService reads it
     from .ops import Ops
-    from .service.app import _auth, create_app
+    from .service.app import create_app
     from .service.ops_api import ops_router
 
     app = create_app()
@@ -151,7 +154,7 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
         watch_sites(h.runner.events, h.runner.registry)
     app.state.headless = h
     app.state.ops = h.ops
-    app.include_router(ops_router(h.ops, auth=_auth))
+    app.include_router(ops_router(h.ops))
 
     @app.get("/health/scheduler", include_in_schema=False)
     def scheduler_status():
@@ -175,7 +178,12 @@ def serve_console(app: Any, host: str, port: int, sign_in: bool = True, limit: i
 
     app.add_api_route("/web", to_page, include_in_schema=False)
     mounted = False
-    if on:
+    door = app.state.door
+    if on and not (door.key or door.open):
+        import logging
+
+        logging.getLogger("sigint.service").info("no console at /: it uses SIGINT_API_KEY, and there is none")
+    elif on:
         try:
             from .terminal import mount
             from .tui import FOCUS

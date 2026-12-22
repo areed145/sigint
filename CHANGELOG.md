@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/readings?entity=` lists what a thing in Lattice has for an alarm to watch: each reading's role, unit, value now and range in the last day, for a screen where a person makes one, and `GET /ops/alarms` has the name of what each alarm watches and its unit (areed145/relay#200).
 - `POST /ops/alarms/try?since=7D` says when an alarm that isn't saved would have gone off in the past, and for how long, with the readings to draw. It runs the alarm as it would run live, in memory, so nothing is saved, published or paged (areed145/relay#198).
 - `PUT /ops/alarms/<id>` adds or changes one alarm on its own: what it watches, the one thing that is wrong with it (a limit, a sensor that stopped, or a trend) and what that means. A change names the version it changes and is refused when someone else changed it first. Alarms are kept beside each site's setup, so sending the setup again leaves them (areed145/relay#199).
 - `holds: true` on a Lattice asset's limit, for a tag that reports only when it changes, such as a door or a lock: its last reading lasts until the next one, so a door left open alerts after `on_delay` though it says nothing more. One opened before Sigint's first look is found with InfluxDB's last reading, however old. An `on_delay` that isn't a duration is now refused when the file is read. Such an asset is never called stale (#65).

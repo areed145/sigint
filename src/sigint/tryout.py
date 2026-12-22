@@ -71,8 +71,9 @@ class _Log(EventLog):
         spans = [] if events is None or events.empty else events.sort_values("start")[["start", "end"]].values.tolist()
         for i, (transition, rec) in enumerate(out):
             if transition == "open":
-                # only the newest stretch opens an event again
-                start = _utc(spans[-1][0] if rec.id in known else rec.start)
+                # the newest stretch is what opens it, unless it began and ended in this one run
+                over = i + 1 < len(out) and out[i + 1][0] == "close" and out[i + 1][1] is rec and rec.id not in known
+                start = _utc(rec.start if over or not spans else spans[-1][0])
                 if self.times:
                     start = max(start, _utc(self.times[-1]["end"] or start))
                 self.times.append({"at": self.now.isoformat(), "start": start.isoformat(), "end": None})
@@ -110,9 +111,10 @@ def _steady(values: pd.Series, limit: dict[str, Any], start: pd.Timestamp, runs:
     if limit.get("silent_after") or limit.get("holds") or len(values) < 2:
         return np.zeros(len(runs), bool)
     v, at = values.to_numpy(), values.index
-    fine = np.ones(len(v), bool)
+    fine = np.ones(len(v), bool)  # what isn't a number is never past a limit
     fine &= v >= low if low is not None else fine
     fine &= v <= high if high is not None else fine
+    fine |= ~np.isfinite(v)
     late = np.append(False, (at[1:] - at[:-1]) > min(step, 2 * (at[1:] - at[:-1]).median()))
     broken = np.append(0, np.cumsum(fine | late))
     now = pd.DatetimeIndex(runs)

@@ -56,7 +56,10 @@ the rest of a deployment to the same process:
 - **`--source URL`** runs the scheduler: every `--every` (default 15 minutes, aligned to the clock) it reads each
   active asset from PI Web API, ADX or a drop folder since its own cursor, scores it, keeps the events and forwards
   each opened, escalated and closed one to the `--sink`s. `/health/scheduler` reports whether it is running, how many
-  runs it has made and the last error.
+  runs it has made and the last error. An unexpected error on one asset is logged and shown on that asset, and the others
+  carry on. A run that fails as a whole, such as on a locked state store, is logged and tried again at the next slot.
+  After two in a row `/health` and `/healthz` answer 503 with the reason, so a container's health check fails, until a
+  run succeeds.
 - **`--ui`** serves the read-only [diagnostics UI](console.md#headless-the-diagnostics-ui) at `/ui`: the same panels
   as the console, rendered in the browser.
 

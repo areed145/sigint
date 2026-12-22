@@ -59,7 +59,7 @@ TEXTUAL_THEME = TextualTheme(
 )
 SEV_HEX = {"critical": f"bold {BAD}", "warning": WARN, "info": ACCENT}
 LABEL_HEX = {"true": f"bold {BAD}", "false": INK, "known": DIM}
-STATE_HEX = {"ok": GOOD, "stale": WARN, "read failing": BAD, "monitor errors": BAD,
+STATE_HEX = {"ok": GOOD, "stale": WARN, "read failing": BAD, "run failing": BAD, "monitor errors": BAD,
              "paused": DIM, "waiting for data": DIM}
 
 
@@ -564,7 +564,7 @@ class SigintTUI(Switching):
                 self.call_from_thread(self._sched_failed, f"{type(e).__name__}: {e}")
 
         th = threading.Thread(target=body, name="sigint-scheduler", daemon=True)
-        self.sched = {"thread": th, "stop": stop, "source": source, "every": every, "runs": 0, "last": None,
+        self.sched = {"thread": th, "stop": stop, "source": source, "every": every, "runs": 0, "last": None, "runner": runner,
                       "error": None}
         self.last_source, self.last_every = source, every
         if not self.ops.source:
@@ -597,14 +597,16 @@ class SigintTUI(Switching):
                 t = Text(f"● server scheduling every {s.get('every')}", ACCENT)
                 t.append(f"  ·  {s.get('runs', 0)} runs", DIM)
                 return t
-            if s.get("scheduler") == "failed":
-                return Text(f"■ server scheduler failed: {s.get('error')}", BAD)
+            if s.get("scheduler") in ("failed", "failing"):
+                return Text(f"■ server scheduler {s['scheduler']}: {s.get('error')}", BAD)
             return Text("○ server not scheduling (sigint serve --source)", DIM)
         s = self.sched
         if s is None or not s["thread"].is_alive() or s["stop"].is_set():
             if s is not None and s.get("error"):
                 return Text("■ scheduler failed  ·  p restart", BAD)
             return Text("○ scheduler off  ·  p start", DIM)
+        if s["runner"].failures:
+            return Text(f"■ scheduler failing: {s['runner'].error}  ·  retries every {s['every']}", BAD)
         t = Text(f"● scheduling every {s['every']}", ACCENT)
         last = s.get("last") or {}
         t.append(f"  ·  {s['runs']} run{'s' if s['runs'] != 1 else ''}", DIM)

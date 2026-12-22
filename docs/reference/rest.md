@@ -30,6 +30,9 @@ Liveness and what the service knows: detectors and asset templates.
 Liveness check. Returns `{"status": "ok", "version": ...}`. Never needs an API key, so a load balancer can call it.
 `GET /healthz` answers `{"ok": true}`, as every Ops OS piece does.
 
+Both answer 503 with the reason in `detail` while the scheduler of `sigint serve --source` watches nothing: two runs
+in a row have failed as a whole (it keeps trying, and the next good run makes this 200 again), or it has ended.
+
 ### `GET /detectors`
 
 Wraps `sigint.registry.describe_detectors`.

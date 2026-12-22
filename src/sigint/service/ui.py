@@ -49,7 +49,7 @@ main { padding:16px 20px 40px; }
 .list a { color:var(--accent); text-decoration:none; font-family:"JetBrains Mono",ui-monospace,monospace; }
 .sched { color:var(--dim); }
 .sched.running { color:var(--accent); }
-.sched.failed { color:#f87171; }
+.sched.failed, .sched.failing { color:#f87171; }
 """
 
 
@@ -89,8 +89,8 @@ def _page(title: str, active: str, body: str, status: dict | None = None, refres
     state = s.get("scheduler", "off")
     if state == "running":
         sched = f'● scheduling every {html.escape(str(s.get("every")))} from {html.escape(str(s.get("source")))}'
-    elif state == "failed":
-        sched = f"■ scheduler failed: {html.escape(str(s.get('error')))}"
+    elif state in ("failed", "failing"):
+        sched = f"■ scheduler {state}: {html.escape(str(s.get('error')))}"
     else:
         sched = "○ scheduler off in this process"
     doc = f"""<!DOCTYPE html>

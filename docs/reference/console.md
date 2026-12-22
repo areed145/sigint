@@ -102,7 +102,7 @@ above the threshold and false alarms below it.
 - **The scheduler line** says whether runs are on time against their cadence. When it is late, the line says how many
   runs it has missed. Below it are the time each recent run took and the events each one found.
 - **Each asset** gets a state: `ok`, `stale` (no data for 6 h), `read failing` (the last read raised, with the
-  error), `monitor errors`, `waiting for data` or `paused`. The lag bar is the time since the source last returned
+  error), `run failing` (an unexpected error stopped the asset's last run, with the error), `monitor errors`, `waiting for data` or `paused`. The lag bar is the time since the source last returned
   data, and turns red past the stale limit. `rows` is what the last run read. `open` and `24h` count events.
 
 Problem assets sort to the top. It shows the same whether the scheduler runs in this console or in a headless

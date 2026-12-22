@@ -29,7 +29,7 @@ from typing import Any
 
 EXIT_CHECK, EXIT_NOT_FOUND, EXIT_CONFLICT, EXIT_VALUE, EXIT_UNREACHABLE = 1, 3, 4, 5, 6
 EXIT_USAGE = 2
-BAD_STATES = ("read failing", "monitor errors", "stale")
+BAD_STATES = ("read failing", "run failing", "monitor errors", "stale")
 
 
 class UsageError(Exception):

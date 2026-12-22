@@ -24,8 +24,8 @@ from .console import ACCENT, CHART, CONTACT, DIM, INK, LINE, PANEL, WARN, _durat
 SEV_STYLE = {"critical": f"bold {CONTACT}", "warning": WARN, "info": ACCENT}
 SEV_MARK = {"critical": "●", "warning": "●", "info": "●"}
 LABEL_STYLE = {"true": f"bold {CONTACT}", "false": INK, "known": DIM}
-STATE_STYLE = {"ok": "sig.ok", "stale": "sig.warn", "read failing": "sig.bad", "monitor errors": "sig.bad",
-               "paused": "sig.dim", "waiting for data": "sig.dim"}
+STATE_STYLE = {"ok": "sig.ok", "stale": "sig.warn", "read failing": "sig.bad", "run failing": "sig.bad",
+               "monitor errors": "sig.bad", "paused": "sig.dim", "waiting for data": "sig.dim"}
 GUTTER = 8
 
 
@@ -345,7 +345,7 @@ def health_view(h: dict, width: int = 120) -> Group:
     s = h["scheduler"]
     counts = h["counts"]
     head = Text.assemble(("Runner health", "sig.title"), ("  ·  ", "sig.dim"), (_when(h["now"], True), "sig.key"))
-    for state in ("ok", "stale", "read failing", "monitor errors", "waiting for data", "paused"):
+    for state in ("ok", "stale", "read failing", "run failing", "monitor errors", "waiting for data", "paused"):
         if counts.get(state):
             head.append("  ·  ", "sig.dim")
             head.append(f"{counts[state]} {state}", STATE_STYLE.get(state, ""))
@@ -394,7 +394,8 @@ def health_view(h: dict, width: int = 120) -> Group:
         lag = bar((a["lag"] / lag_max) if a["lag"] is not None else 0.0, bw, st)
         lag.append(f" {_duration(a['lag']) if a['lag'] is not None else '–'}", st)
         mon = Text(f"{a['fitted']}/{a['monitors']}", "sig.bad" if a["errors"] else "")
-        detail = Text(a["read_error"][:90], "sig.bad") if a.get("read_error") else Text(
+        failed = a.get("read_error") or a.get("run_error")
+        detail = Text(failed[:90], "sig.bad") if failed else Text(
             f"cursor {_when(a['cursor'])}" if a.get("cursor") else "", "sig.dim")
         t.add_row(a["asset"], Text(a["state"], STATE_STYLE.get(a["state"], "")), _when(a["last_data"]), lag, mon,
                   str(a["rows_read"] if a["rows_read"] is not None else "–"),
@@ -447,7 +448,7 @@ def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest
                                   "sig.warn"))
     if assets:
         health_line = Text()
-        for state in ("ok", "stale", "read failing", "monitor errors", "waiting for data", "paused"):
+        for state in ("ok", "stale", "read failing", "run failing", "monitor errors", "waiting for data", "paused"):
             if h["counts"].get(state):
                 if health_line:
                     health_line.append("  ·  ", "sig.dim")

@@ -16,7 +16,11 @@ One process serves the REST API and, with `--source`, runs the scheduler: every 
 active asset's tags since its own cursor from PI Web API, ADX or a drop folder, feeds them to its monitors and
 forwards events to the sinks ([Scheduled runs](../explanation/assets.md#scheduled-runs-against-a-historian)). `--ui` adds the
 read-only [diagnostics UI](../reference/console.md#headless-the-diagnostics-ui) at `/ui`, and
-`/health/scheduler` reports whether the scheduler is running. Leave `--source` off for an API-only instance. For cron
+`/health/scheduler` reports whether the scheduler is running. A run that fails as a whole, such as
+while the state store is locked or away, is tried again at the next slot, so Sigint recovers by itself. After two in a
+row `/health` and `/healthz` answer 503 until a run succeeds, and the image's `HEALTHCHECK` marks the container
+unhealthy: nothing is being watched, so have something tell you. Docker alone doesn't restart an unhealthy container
+(`restart:` acts only when the process exits). Leave `--source` off for an API-only instance. For cron
 instead of a long-running process, `sigint serve --source … --once` makes one pass, prints a JSON report and exits
 non-zero if an asset failed.
 

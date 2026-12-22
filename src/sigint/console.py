@@ -416,8 +416,8 @@ def run_view(rows: list[dict], summary: dict | None = None) -> Table:
         note = Text(r.get("note") or "", "sig.dim")
         if r.get("stale"):
             note = Text.assemble(("stale ", "sig.warn"), note)
-        if r.get("read_error"):
-            note = Text(r["read_error"][:80], "sig.bad")
+        if failed := r.get("read_error") or r.get("run_error"):
+            note = Text(failed[:80], "sig.bad")
         cells = [r["asset"], _status(r["status"]), str(r["ran"])] + ([str(r.get("rows_read", 0))] if hist else [])
         cells += [Text(str(r["events"]), "sig.alert" if r["events"] else ""), str(r["alerts"]),
                   Text(str(r["errors"]), "sig.bad" if r["errors"] else ""), note]

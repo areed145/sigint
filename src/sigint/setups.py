@@ -12,6 +12,9 @@ sending the same one twice changes nothing::
 The files still work, and their alarm records come first. A setup's records judge only that site's own assets, so two
 sites can each say what ``limits:temperature`` means. Where Lattice is, and the token for it, stay on this side
 (``LATTICE_URL`` and ``LATTICE_TOKEN``, or the assets file's): a setup can't send the token somewhere else.
+
+An alarm that a person makes on its own (:mod:`sigint.single_alarms`) is kept beside the setups, never in one, so sending
+a site's setup again leaves it as it is.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ import os
 import re
 import threading
 import time
+import urllib.error
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, fields
@@ -30,9 +34,10 @@ from typing import Any
 
 import pandas as pd
 
-from .alarm_records import AlarmBook, AlarmRecord
+from .alarm_records import ALARM, AlarmBook, AlarmRecord
 from .assets import Asset, AssetRegistry
-from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names
+from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names, ref_of
+from .single_alarms import key_of, same_news, setup_of, tidy, whose
 from .state import StateStore, make_store
 
 log = logging.getLogger("sigint.setups")
@@ -43,12 +48,14 @@ _RECORD_KEYS = {f.name for f in fields(AlarmRecord)} - {"klass", "setup"} | {"cl
 
 @dataclass
 class Setup:
-    """A site's setup as it is kept."""
+    """A site's setup as it is kept, or an alarm's: then ``site`` is ``alarm:<id>`` and ``alarm`` is what was sent."""
 
     site: str
     setup: dict[str, Any]
     at: str
     seq: int
+    version: int = 1
+    alarm: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {"site": self.site, "at": self.at, "setup": self.setup}
@@ -130,10 +137,14 @@ def _stored(store: StateStore) -> list[Setup]:
     return sorted((Setup(**json.loads(raw)) for raw in raws), key=lambda s: s.seq)
 
 
+class Stale(LookupError):
+    """A change to a version that isn't the current one: someone else changed it first."""
+
+
 def alarm_book(state_url: str | None, path: str | None = None) -> AlarmBook:
-    """The alarm records of the file (``path`` or ``$SIGINT_ALARMS``), then those of every stored setup."""
-    registry = AssetRegistry.from_url(state_url)
-    return _extend(AlarmBook.load(path), _stored(make_store(state_url, namespace="setups")), registry)
+    """The alarm records of the file (``path`` or ``$SIGINT_ALARMS``), then those of every stored setup and alarm."""
+    kept = [s for ns in ("setups", "alarms") for s in _stored(make_store(state_url, namespace=ns))]
+    return _extend(AlarmBook.load(path), kept, AssetRegistry.from_url(state_url))
 
 
 def _extend(book: AlarmBook, setups: list[Setup], registry: AssetRegistry) -> AlarmBook:
@@ -146,17 +157,20 @@ def _extend(book: AlarmBook, setups: list[Setup], registry: AssetRegistry) -> Al
         try:
             records += records_of(s.site, s.setup)
         except (TypeError, ValueError) as e:  # kept by another version: the other sites' alarms still have to go out
-            log.error("%s's alarm records are left out: %s", s.site, e)
+            log.error("the alarm records of %s are left out: %s", whose(s.site), e)
     book.owner, book.records = owner, records
     return book
 
 
 class Setups:
-    """Every site's setup, its assets kept in step with Lattice, and its records in the books alarms are judged by."""
+    """Every site's setup and every alarm made on its own: their assets kept in step with Lattice, and their records in
+    the books alarms are judged by."""
 
     def __init__(self, state_url: str | None, registry: AssetRegistry, monitor_store: StateStore, fetch: Fetch | None = None):
         self.registry, self.monitors, self.fetch = registry, monitor_store, fetch
         self.store = make_store(state_url, namespace="setups")
+        self.alarm_store = make_store(state_url, namespace="alarms")
+        self.gone = make_store(state_url, namespace="alarms_gone")  # the last version of each alarm taken away
         # the books in use in this process, brought up to date with each change
         self.books: Callable[[], list[AlarmBook]] = lambda: []
         self.lattice: LatticeAssetConfig | None = None  # the assets file's, for where Lattice is
@@ -165,6 +179,10 @@ class Setups:
 
     def all(self) -> list[Setup]:
         return _stored(self.store)
+
+    def _kept(self) -> list[Setup]:
+        """Each site's setup, then each alarm made on its own."""
+        return self.all() + _stored(self.alarm_store)
 
     def get(self, site: str) -> Setup:
         raw = self.store.get(site)
@@ -181,9 +199,9 @@ class Setups:
                 raise LookupError("this Sigint doesn't know where Lattice is: set LATTICE_URL")
             token = self.lattice.token if self.lattice else os.environ.get("LATTICE_TOKEN")
             try:
-                cfg = LatticeAssetConfig.parse(setup, f"{site}'s setup", url or "", token, namespace=setup.get("namespace"))
+                cfg = LatticeAssetConfig.parse(setup, whose(site), url or "", token, namespace=setup.get("namespace"))
             except (AttributeError, TypeError) as e:  # something in it is not the shape it should be
-                raise ValueError(f"{site}'s setup has the wrong shape: {e}") from e
+                raise ValueError(f"{whose(site)} has the wrong shape: {e}") from e
             _check_assets(cfg.assets)
             if setup.get("refresh"):
                 _duration("refresh", setup["refresh"])
@@ -199,11 +217,11 @@ class Setups:
         if other == site:
             return None
         if other is not None:
-            entries = [e for s in self.all() if s.site == other for e in s.setup.get("assets") or []]
+            entries = [e for s in self._kept() if s.site == other for e in s.setup.get("assets") or []]
             if a.dropped:  # its select no longer finds it: it may have moved to another site's
                 entries = [e for e in entries if not e.get("select")]
             named = names(entries, a)
-            return f"{other}'s setup" if named else None
+            return whose(other) if named else None
         if a.source.get("lattice") and not (self.lattice and names(self.lattice.assets, a)):
             return None  # from an assets file that no longer names it
         return "this Sigint's own assets"
@@ -211,7 +229,7 @@ class Setups:
     def _taken(self, site: str, setup: dict[str, Any], records: list[AlarmRecord], others: list[Setup]) -> None:
         """Refuse an id that someone else has: ``LookupError`` says who."""
         ids = {i: "this Sigint's own assets" for i in _ids(self.lattice.assets if self.lattice else [])}
-        ids |= {i: f"{s.site}'s setup" for s in others if s.site != site for i in _ids(s.setup.get("assets") or [])}
+        ids |= {i: whose(s.site) for s in others if s.site != site for i in _ids(s.setup.get("assets") or [])}
         for i in _ids(setup.get("assets") or []):
             old = self.registry.get(i)
             if had := ids.get(i) or (self.holder(old, site) if old is not None else None):
@@ -221,7 +239,7 @@ class Setups:
         except Exception as e:  # not there, or not YAML
             raise LookupError(f"this Sigint can't read its alarm records file: {e}") from e
         taken = {r.id: "the alarm records file" for b in books for r in b.records if not r.setup}
-        taken |= {r["id"]: f"{s.site}'s setup" for s in others if s.site != site for r in s.setup.get("records") or []}
+        taken |= {r["id"]: whose(s.site) for s in others if s.site != site for r in s.setup.get("records") or []}
         for r in records:
             if r.id in taken:
                 raise LookupError(f"alarm record {r.id!r} is already in {taken[r.id]}")
@@ -242,7 +260,7 @@ class Setups:
             raise ValueError(f"site {site!r} must be lowercase letters, digits, '-' or '_'")
         with self._lock:
             reader, records = self._reader(site, setup), records_of(site, setup)
-            others = self.all()
+            others = self._kept()
             self._taken(site, setup, records, others)
             old = next((s for s in others if s.site == site), None)
             changed = old is None or old.setup != setup
@@ -251,39 +269,154 @@ class Setups:
             if dry_run:
                 return out
             if changed:
-                seq = old.seq if old else max((s.seq for s in others), default=0) + 1
-                at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                self.store.put(site, json.dumps({"site": site, "setup": setup, "at": at, "seq": seq}).encode())
-                self._readers[site] = (setup, reader)
-                self.refresh()
+                self._keep(self.store, site, setup, old, others, reader)
             self._readers.setdefault(site, (setup, reader))
-            out["assets"] = reader.sync()
-            out["warnings"] = [f"{r.get('asset') or r['entity']}: {r['note']}" for r in out["assets"]
-                               if r.get("note") and r["result"] != "paused"]  # fmt: skip
-            return out
+            return out | self._read_now(reader)
+
+    def _keep(self, store: StateStore, site: str, setup: dict[str, Any], old: Setup | None, others: list[Setup],
+              reader: LatticeAssets, **more: Any) -> None:  # fmt: skip
+        """Store a setup and put its records to use."""
+        seq = old.seq if old else max((s.seq for s in others), default=0) + 1
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        store.put(site, json.dumps({"site": site, "setup": setup, "at": at, "seq": seq, **more}).encode())
+        self._readers[site] = (setup, reader)
+        self.refresh()
+
+    def _read_now(self, reader: LatticeAssets) -> dict[str, Any]:
+        """Bring a reader's assets in, and say what is wrong with any."""
+        rows = reader.sync()
+        warnings = [f"{r.get('asset') or r['entity']}: {r['note']}" for r in rows if r.get("note") and r["result"] != "paused"]
+        return {"assets": rows, "warnings": warnings}
 
     def remove(self, site: str) -> Setup:
         """Take a site's setup away: its records go, and its assets are paused with their history kept."""
         with self._lock:
             gone = self.get(site)
-            self.store.delete(site)
-            self._readers.pop(site, None)
-            for a in self.registry.all():
-                if a.source.get("setup") == site and not a.dropped:
-                    self.registry.set_status(a.id, "paused", dropped=True)
-            self.refresh()
+            self._drop(self.store, site)
             return gone
+
+    def _drop(self, store: StateStore, site: str) -> None:
+        store.delete(site)
+        self._readers.pop(site, None)
+        for a in self.registry.all():
+            if a.source.get("setup") == site and not a.dropped:
+                self.registry.set_status(a.id, "paused", dropped=True)
+        self.refresh()
+
+    # -- one alarm on its own -------------------------------------------------------------------------------
+    def alarms(self) -> list[dict[str, Any]]:
+        """Every alarm made on its own, and whether it is being watched."""
+        return [self._shown(s) for s in _stored(self.alarm_store)]
+
+    def alarm(self, alarm_id: str) -> dict[str, Any]:
+        return self._shown(self._alarm(alarm_id))
+
+    def _alarm(self, alarm_id: str) -> Setup:
+        raw = self.alarm_store.get(key_of(alarm_id))
+        if raw is None:
+            raise KeyError(f"no alarm {alarm_id!r}")
+        return Setup(**json.loads(raw))
+
+    def _shown(self, s: Setup) -> dict[str, Any]:
+        [entry], [record] = s.setup["assets"], records_of(s.site, s.setup)
+        a = self.registry.get(entry["id"])
+        why = ["what it watches is no longer in Lattice"] if a is not None and a.dropped else []
+        watched = {"status": a.status, "entity": a.entity, "note": "; ".join(why + a.reasons)} if a is not None else {
+            "status": "review", "entity": None, "note": "not read from Lattice yet"}  # fmt: skip
+        return {"id": record.id, "version": s.version, "at": s.at, "alarm": s.alarm, "class": record.cls,
+                "priority": record.priority, "asset": entry["id"], **watched}  # fmt: skip
+
+    def put_alarm(self, alarm_id: str, alarm: dict[str, Any], version: int | None = None, dry_run: bool = False
+                  ) -> dict[str, Any]:  # fmt: skip
+        """Add an alarm, or change ``version`` of it. The same one again changes nothing. Lattice has to have what it
+        watches: an alarm that watches nothing would look like one that never goes off. ``dry_run`` only checks it."""
+        if not _SITE.fullmatch(alarm_id):
+            raise ValueError(f"alarm {alarm_id!r} must be lowercase letters, digits, '-' or '_'")
+        sent = tidy(alarm)
+        key, lat = key_of(alarm_id), self.lattice
+        defaults = {"namespace": lat.namespace, "tag_scheme": lat.tag_scheme, "role_attribute": lat.role_attribute} if lat else {}
+        with self._lock:
+            others = self._kept()
+            old = next((s for s in others if s.site == key), None)
+            last = old.version if old else int(self.gone.get(key) or 0)  # a new one never takes a version that was used
+            setup = setup_of(alarm_id, sent, defaults, old.setup["assets"][0]["id"] if old else f"alarm-{alarm_id}")
+            records = records_of(key, setup)
+            if last and not (old and same_news(old.setup, setup)):
+                setup["assets"][0]["id"] = f"alarm-{alarm_id}.{last + 1}"
+            reader = self._reader(key, setup)
+            changed = old is None or old.setup != setup
+            if changed:
+                self._current(alarm_id, old, version)
+            self._taken(key, setup, records, others)
+            if changed:
+                self._found(reader, setup["assets"][0])
+            if dry_run:
+                r = records[0]
+                return {"id": alarm_id, "changed": changed, "class": r.cls, "priority": r.priority, "warnings": []}
+            if changed:
+                self._keep(self.alarm_store, key, setup, old, others, reader, version=last + 1, alarm=sent)
+            self._readers.setdefault(key, (setup, reader))
+            was = self.registry.get(old.setup["assets"][0]["id"]) if old else None
+            warnings = self._read_now(reader)["warnings"]
+            new = self.registry.get(setup["assets"][0]["id"])
+            if was is not None and was.held and new is not None and not new.held:  # a person paused it, and still wants that
+                self.registry.set_status(new.id, "paused")
+            return {"changed": changed, **self.alarm(alarm_id), "warnings": warnings}
+
+    def remove_alarm(self, alarm_id: str, version: int) -> dict[str, Any]:
+        """Take ``version`` of an alarm away. Its asset is paused with its history kept, and an open alert closes at the
+        next run."""
+        with self._lock:
+            old = self._alarm(alarm_id)
+            self._current(alarm_id, old, version)
+            gone = self._shown(old)
+            self.gone.put(old.site, str(old.version).encode())
+            self._drop(self.alarm_store, old.site)
+            return gone
+
+    @staticmethod
+    def _current(alarm_id: str, old: Setup | None, version: int | None) -> None:
+        """Refuse a change to anything but the version that is there, so nobody's change is lost unseen."""
+        if old is None and version is not None:
+            raise Stale(f"alarm {alarm_id!r} isn't there any more")
+        if old is not None and version is None:
+            raise Stale(f"alarm {alarm_id!r} is already there: to change it, say which version (it is at {old.version})")
+        if old is not None and version != old.version:
+            raise Stale(f"alarm {alarm_id!r} was changed since: it is at version {old.version}, not {version}")
+
+    def _found(self, reader: LatticeAssets, spec: dict[str, Any]) -> None:
+        """Refuse an alarm on something Lattice doesn't have: ``ConnectionError`` when it can't be asked."""
+        ref, role = ref_of(spec), next(iter(spec.get("limits") or spec["forecast"]))
+        try:
+            eid = reader.resolve(ref)
+            if eid is None:
+                raise ValueError(f"Lattice has no single entity for {ref}")
+            notes: list[str] = []
+            if spec.get("place"):
+                a = self.registry.get(spec["id"])
+                _, tags, notes = reader.tags_at(eid, [role], dict(spec.get("where") or {}), a.tags if a is not None else {})
+            else:
+                _, tags = reader.tags_of(eid)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise ValueError(f"Lattice has no {ref}") from e
+            raise ConnectionError(f"Lattice can't be read: {e}") from e
+        except OSError as e:
+            raise ConnectionError(f"Lattice can't be read: {e}") from e
+        if role not in tags:
+            has = f"it has {', '.join(sorted(tags))}" if tags else "no reading of it is known to the historian"
+            raise ValueError(f"{ref} has no {role} to watch: {'; '.join(notes) or has}")
 
     def refresh(self) -> None:
         """Bring the books in use up to date with what is stored."""
         for book in self.books():
-            _extend(book, self.all(), self.registry)
+            _extend(book, self._kept(), self.registry)
 
     def sync(self, due_only: bool = False) -> dict[str, list[dict[str, Any]]]:
         """Read each site's assets from Lattice again, or only those that are due. One site can't stop another."""
         out: dict[str, list[dict[str, Any]]] = {}
         with self._turn(1.0 if due_only else -1) as mine:
-            for s in self.all() if mine else []:
+            for s in self._kept() if mine else []:
                 try:
                     reader = self._reader(s.site, s.setup)
                     self._readers[s.site] = (s.setup, reader)
@@ -298,11 +431,16 @@ class Setups:
         kept = self._readers.get(site)
         return {"last_sync": kept[1].last_sync, "assets": kept[1].last} if kept else {"last_sync": None, "assets": []}
 
+    @staticmethod
+    def failed(key: str, row: dict[str, Any]) -> bool:
+        """Whether a read is worth a warning. An alarm whose thing is gone isn't watched, and nobody else would say so."""
+        return row["result"] == "error" or (row["result"] == "not found" and key.startswith(ALARM))
+
     def status(self) -> dict[str, Any]:
-        """For the health check, which asks for no key: how many sites, and how many assets couldn't be read."""
+        """For the health check, which asks for no key: how many sites and alarms, and how many assets couldn't be read."""
         readers = [r for _, r in list(self._readers.values())]
-        return (
-            {"sites": len(readers), "errors": sum(x["result"] == "error" for r in readers for x in list(r.last))}
-            if readers
-            else {}
-        )
+        if not readers:
+            return {}
+        alarms = sum(str(r.setup).startswith(ALARM) for r in readers)
+        errors = sum(self.failed(str(r.setup), x) for r in readers for x in list(r.last))
+        return {"sites": len(readers) - alarms, **({"alarms": alarms} if alarms else {}), "errors": errors}

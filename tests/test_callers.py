@@ -110,32 +110,29 @@ def test_a_socket_needs_someone_who_may_change_a_monitor(client):
     from starlette.websockets import WebSocketDisconnect
 
     c = client({"callers": CALLERS, "sign_in": SIGN_IN})
-    for token in ("s33r", signed()):
+    for token in ("c0nn", signed()):
         with c.websocket_connect("/monitors/x/ws", headers=bear(token)):
             pass
-    for token in ("w4ll", "shared", "junk"):
+    for token in ("w4ll", "s33r", "shared", "junk"):
         with pytest.raises(WebSocketDisconnect), c.websocket_connect("/monitors/x/ws", headers=bear(token)):
             pass
 
 
 def test_an_agent_cant_quiet_an_alarm_by_its_monitor(client):
-    c, seer = client(), bear("s33r")
-    c.put("/ops/alarms/hot", json=DAMP, headers=bear("c0nn"))
-    [m] = [m["monitor_id"] for m in c.get("/ops/assets/alarm-hot", headers=seer).json()["monitors"]]
-    flat = {"pipeline": {"detector": "robust_z"}, "replace": True}
-    c.app.state.ops = None  # an API-only instance finds the assets by itself
-    assert c.post("/monitors", json=flat | {"series_id": m}, headers=seer).status_code == 403
-    assert c.post("/monitors", json=flat | {"series_id": "alarm-hot:new"}, headers=seer).status_code == 403
-    for ask in (f"/monitors/{m}/fit", f"/monitors/{m}/process", f"/monitors/{m}/tune", f"/monitors/{m}/shadow"):
-        assert c.post(ask, json={"data": {}}, headers=seer).status_code == 403
-    assert c.delete(f"/monitors/{m}", headers=seer).status_code == 403
     from starlette.websockets import WebSocketDisconnect
 
+    c, seer, conn = client(), bear("s33r"), bear("c0nn")
+    c.put("/ops/alarms/hot", json=DAMP, headers=conn)
+    [m] = [m["monitor_id"] for m in c.get("/ops/assets/alarm-hot", headers=seer).json()["monitors"]]
+    new = {"series_id": "x", "pipeline": {"detector": "robust_z"}, "replace": True}
+    for method, path in [(r.methods, r.path) for r in c.app.routes if getattr(r, "methods", None) and "/monitors" in r.path]:
+        for verb in method - {"GET", "HEAD"}:
+            if path.startswith("/monitors"):
+                assert c.request(verb, path.replace("{series_id:path}", m), json=new, headers=seer).status_code == 403, path
     with pytest.raises(WebSocketDisconnect), c.websocket_connect(f"/monitors/{m}/ws", headers=seer):
         pass
-    assert c.post("/monitors", json=flat | {"series_id": "seer:mine"}, headers=seer).status_code == 201
-    assert c.delete("/monitors/seer:mine", headers=seer).status_code == 204
-    assert c.delete(f"/monitors/{m}", headers=bear("c0nn")).status_code == 204
+    assert c.get("/monitors", headers=seer).status_code == 200
+    assert c.delete(f"/monitors/{m}", headers=conn).status_code == 204
 
 
 def test_a_source_is_shown_without_its_secrets():

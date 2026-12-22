@@ -110,9 +110,12 @@ class Headless:
 
     def status(self) -> dict[str, Any]:
         running = self.thread is not None and self.thread.is_alive() and not self.stop.is_set()
+        from .console import no_password
+
         error = self.error or (self.runner.error if running else None)
         return {"scheduler": ("failing" if error else "running") if running else ("failed" if error else "off"),
-                "source": getattr(getattr(self.runner, "source", None), "name", None), "every": self.every,
+                "source": no_password(name) if (name := getattr(getattr(self.runner, "source", None), "name", None)) else None,
+                "every": self.every,
                 "runs": self.runs, "last": self.last, "error": error,
                 **({"lattice": {"last_sync": self.lattice.last_sync, "assets": self.lattice.last}}
                    if self.lattice is not None else {}),

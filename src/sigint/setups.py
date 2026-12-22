@@ -320,7 +320,8 @@ class Setups:
     def _shown(self, s: Setup) -> dict[str, Any]:
         [entry], [record] = s.setup["assets"], records_of(s.site, s.setup)
         a = self.registry.get(entry["id"])
-        watched = {"status": a.status, "entity": a.entity, "note": "; ".join(a.reasons)} if a is not None else {
+        why = ["what it watches is no longer in Lattice"] if a is not None and a.dropped else []
+        watched = {"status": a.status, "entity": a.entity, "note": "; ".join(why + a.reasons)} if a is not None else {
             "status": "review", "entity": None, "note": "not read from Lattice yet"}  # fmt: skip
         return {"id": record.id, "version": s.version, "at": s.at, "alarm": s.alarm, "class": record.cls,
                 "priority": record.priority, "asset": entry["id"], **watched}  # fmt: skip
@@ -355,7 +356,11 @@ class Setups:
             if changed:
                 self._keep(self.alarm_store, key, setup, old, others, reader, version=last + 1, alarm=sent)
             self._readers.setdefault(key, (setup, reader))
+            was = self.registry.get(old.setup["assets"][0]["id"]) if old else None
             warnings = self._read_now(reader)["warnings"]
+            new = self.registry.get(setup["assets"][0]["id"])
+            if was is not None and was.held and new is not None and not new.held:  # a person paused it, and still wants that
+                self.registry.set_status(new.id, "paused")
             return {"changed": changed, **self.alarm(alarm_id), "warnings": warnings}
 
     def remove_alarm(self, alarm_id: str, version: int) -> dict[str, Any]:
@@ -426,11 +431,16 @@ class Setups:
         kept = self._readers.get(site)
         return {"last_sync": kept[1].last_sync, "assets": kept[1].last} if kept else {"last_sync": None, "assets": []}
 
+    @staticmethod
+    def failed(key: str, row: dict[str, Any]) -> bool:
+        """Whether a read is worth a warning. An alarm whose thing is gone isn't watched, and nobody else would say so."""
+        return row["result"] == "error" or (row["result"] == "not found" and key.startswith(ALARM))
+
     def status(self) -> dict[str, Any]:
         """For the health check, which asks for no key: how many sites and alarms, and how many assets couldn't be read."""
         readers = [r for _, r in list(self._readers.values())]
         if not readers:
             return {}
         alarms = sum(str(r.setup).startswith(ALARM) for r in readers)
-        errors = sum(x["result"] == "error" for r in readers for x in list(r.last))
+        errors = sum(self.failed(str(r.setup), x) for r in readers for x in list(r.last))
         return {"sites": len(readers) - alarms, **({"alarms": alarms} if alarms else {}), "errors": errors}

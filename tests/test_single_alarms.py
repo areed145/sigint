@@ -243,6 +243,25 @@ def test_an_open_alert_that_becomes_an_alarm_is_news(state):
     assert after.id != before.id
 
 
+def test_an_alarm_whose_thing_is_gone_says_so(state):
+    house = _house()
+    s = _setups(state, house)
+    s.put_alarm("hot", DAMP)
+    house.things.pop("room")
+    house.rels = [r for r in house.rels if "room" not in r[1:]]
+    s.sync()
+    got = s.alarm("hot")
+    assert got["status"] == "paused" and "no longer in Lattice" in got["note"]
+    assert s.status() == {"sites": 0, "alarms": 1, "errors": 1}
+
+
+def test_a_paused_alarm_stays_paused_when_it_watches_something_else(state):
+    s = _setups(state)
+    s.put_alarm("hot", DAMP)
+    s.registry.set_status("alarm-hot", "paused")
+    assert s.put_alarm("hot", DAMP | {"place": "ha_area=lake/guest_bedroom"}, version=1)["status"] == "paused"
+
+
 def test_the_routes(state, monkeypatch):
     from fastapi.testclient import TestClient
 

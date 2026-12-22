@@ -59,7 +59,7 @@ class Headless:
                 got = {}
             for site, rows in got.items():
                 for r in rows:
-                    if r["result"] == "error":
+                    if self.ops.setups.failed(site, r):
                         logging.getLogger("sigint.lattice").warning("%s: %s: %s", whose(site), r["entity"], r["note"])
         if self.lattice is None or (due_only and not self.lattice.due()):
             return None

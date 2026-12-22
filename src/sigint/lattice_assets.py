@@ -33,7 +33,8 @@ attribute (``where: {platform: zha}``).
 A tag's role is its ``role_attribute`` in Lattice (``device_class`` unless the file says otherwise), else the last part
 of its entity id. Each limit becomes a
 ``limits:<role>`` range monitor that alerts as soon as the value has been outside for ``on_delay``, with no history
-to learn from. Every alert carries the asset's Lattice id, so Dispatch's case, Conn's panel and Seer's answer all
+to learn from. ``silent_after: 6h`` on a limit also alerts, as ``silent:<role>``, when its sensor has sent nothing for
+that long. Every alert carries the asset's Lattice id, so Dispatch's case, Conn's panel and Seer's answer all
 name the same thing.
 
 Each asset also keeps what is upstream of it (Lattice's ``/entities/<id>/impact``, along the relations its ontology
@@ -109,6 +110,17 @@ class LatticeAssetConfig:
             refresh=pd.Timedelta(str(raw.get("refresh") or "1h")).total_seconds(),
             assets=assets,
         )
+
+    def __post_init__(self) -> None:
+        for a in self.assets:
+            for role, lim in (a.get("limits") or {}).items():
+                if (lim or {}).get("silent_after"):
+                    try:
+                        ok = pd.Timedelta(str(lim["silent_after"])) > pd.Timedelta(0)
+                    except ValueError:
+                        ok = False
+                    if not ok:
+                        raise ValueError(f"limits.{role}.silent_after must be a duration such as 6h, not {lim['silent_after']!r}")
 
 
 def http_fetch(token: str | None = None, timeout: float = 15.0) -> Fetch:
@@ -366,7 +378,11 @@ class LatticeAssets:
             note = {"note": "; ".join(old.reasons)} if old.reasons else {}  # still waiting for a person: keep saying so
             return {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags), **note}
         a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream)
+        a.watched_since = time.time()
         if old is not None:
+            if old.tags == tags:
+                a.watched_since = old.watched_since
+            a.seen = {t: at for t, at in old.seen.items() if t in tags.values()}
             a.created, a.cursor, a.last_data, a.last_run = old.created, old.cursor, old.last_data, old.last_run
             for m in old.monitors:
                 self.store.delete(m.monitor_id)

@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `silent_after` on a Lattice asset's limit: Sigint opens a `silent:<role>` event when the sensor has sent nothing for that long, and closes it when readings return. It covers a sensor that never reported, and a place left without one (areed145/relay#154).
 - Assets from Lattice by place and by kind, not only one by one: `place` finds a room's sensor for each limit and keeps the asset when the sensor is swapped, `select` follows every entity of a kind with given relations, and `role_attribute` names the Lattice attribute a tag's role is read from (areed145/relay#101).
 - Knock-on alarms (areed145/relay#98): an alert that opens while another is active on something upstream of it, along
   the relations Lattice's ontology marks with `impact`, carries `consequence_of`, `root_entity` and

@@ -22,6 +22,7 @@ Use :meth:`Runner.run_once` from cron or a Kubernetes CronJob, or :meth:`Runner.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -32,8 +33,10 @@ from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
 
-from .assets import Asset, AssetRegistry, run_asset, runnable, upstream_first
+from .assets import Asset, AssetRegistry, check_silence, run_asset, runnable, upstream_first
 from .state import MemoryStore, StateStore, make_store
+
+log = logging.getLogger("sigint.runner")
 
 
 class DataSource(Protocol):
@@ -329,6 +332,13 @@ class Runner:
             newest = data.index.max()
             a.cursor = str(max(newest, _aware(a.cursor)) if a.cursor else newest)
             a.last_data = a.cursor
+        if self.events is not None and not row.get("read_error"):  # a source that can't be read says nothing of its sensors
+            try:
+                silent = check_silence(a, now, self.events)
+                if silent:
+                    row["silent"] = silent
+            except Exception as e:  # never fail the asset's other monitors for it
+                row["silence_error"] = f"{type(e).__name__}: {e}"[:300]
         if self.auto_shadow and row["rows_read"] and not row.get("read_error"):
             try:
                 started = self._start_shadows(a, now)
@@ -394,6 +404,13 @@ class Runner:
                     rows += ex.map(lambda i: self.run_asset(i, now), level)
         else:
             rows = [self.run_asset(i, now) for level in todo for i in level]
+        if self.events is not None and ids is None:  # an asset waiting in review isn't read, but its limits can be silent
+            for a in self.registry.all():
+                if a.status == "review" and not runnable(a, self.include_review):
+                    try:
+                        check_silence(a, now, self.events)
+                    except Exception as e:
+                        log.warning("silence check failed for %s: %s", a.id, e)
         rep = RunReport(started=now.isoformat(timespec="seconds"), seconds=time.perf_counter() - t0,
                         source=getattr(self.source, "name", type(self.source).__name__), rows=rows,
                         every=self.every)

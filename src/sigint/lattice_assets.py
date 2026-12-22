@@ -15,7 +15,23 @@ so (``SIGINT_LATTICE_ASSETS``)::
         limits:
           temperature: {high: -10, on_delay: 10m}                   # role: low, high, on_delay
 
-A tag's role is its device class (``temperature``), else the last part of its entity id. Each limit becomes a
+An asset is named one of three ways, so a changed register needs no change here (relay#101)::
+
+    assets:
+      - entity: af_element=northfield/GLC             # one thing: its tags are the entities ``part_of`` it
+      - place: ha_area=lake/bedroom                   # a room: for each limit, the one sensor there with that role
+        limits: {temperature: {low: 60, on_delay: 15m}}
+      - select: {kind: well, lift_gas_from: af_element=northfield/GLC}   # every entity of a kind, with these relations
+        id: "{name}"                                  # each one's id, from its Lattice name
+        limits: {casing_p: {low: 920}}
+
+A place's sensor is the one Lattice says ``measures`` it, else the one ``located_in`` it (itself, or through the thing
+it is ``part_of``). Swap the sensor and the asset stays, with its Lattice id and history. Sigint never guesses: with two
+that fit and neither watched already, the asset waits in review and says which they are. ``where`` narrows them by
+attribute (``where: {platform: zha}``).
+
+A tag's role is its ``role_attribute`` in Lattice (``device_class`` unless the file says otherwise), else the last part
+of its entity id. Each limit becomes a
 ``limits:<role>`` range monitor that alerts as soon as the value has been outside for ``on_delay``, with no history
 to learn from. Every alert carries the asset's Lattice id, so Dispatch's case, Conn's panel and Seer's answer all
 name the same thing.
@@ -61,6 +77,7 @@ class LatticeAssetConfig:
     namespace: str = "home"
     token: str | None = None
     tag_scheme: str = "ha_entity"
+    role_attribute: str = "device_class"
     refresh: float = 3600.0
     assets: list[dict[str, Any]] = field(default_factory=list)
 
@@ -77,13 +94,18 @@ class LatticeAssetConfig:
         token = os.environ.get(str(lat.get("token_env") or "LATTICE_TOKEN"))
         assets = raw.get("assets") or []
         for i, a in enumerate(assets):
-            if not isinstance(a, dict) or not a.get("entity"):
-                raise ValueError(f"{path}: assets[{i}] needs an entity (a Lattice reference or id)")
+            if not isinstance(a, dict) or sum(bool(a.get(k)) for k in ("entity", "place", "select")) != 1:
+                raise ValueError(f"{path}: assets[{i}] needs one of entity, place (a Lattice reference or id) or select")
+            if a.get("select") and not (isinstance(a["select"], dict) and a["select"].get("kind")):
+                raise ValueError(f"{path}: assets[{i}].select needs a kind")
+            if a.get("select") and a.get("id") and "{name}" not in str(a["id"]):
+                raise ValueError(f"{path}: assets[{i}].id needs {{name}}: one id can't name every entity selected")
         return cls(
             url=url.rstrip("/"),
             namespace=str(lat.get("namespace") or "home"),
             token=token,
             tag_scheme=str(raw.get("tag_scheme") or "ha_entity"),
+            role_attribute=str(raw.get("role_attribute") or "device_class"),
             refresh=pd.Timedelta(str(raw.get("refresh") or "1h")).total_seconds(),
             assets=assets,
         )
@@ -145,6 +167,11 @@ class LatticeAssets:
         hits = self._api("/lookup", ref=ref).get("entities") or []
         return hits[0] if len(hits) == 1 else None
 
+    def _tag(self, full: dict[str, Any]) -> str | None:
+        """The name the historian uses for an entity, if it has one."""
+        ids = (x for m in full.get("members") or [] for x in m.get("identifiers") or [])
+        return next((str(v) for s, v in ids if s == self.cfg.tag_scheme), None)
+
     def tags_of(self, entity_id: str) -> tuple[dict[str, Any], dict[str, str]]:
         """``(entity, {role: tag})``: the entity, and the tags of the entities that are part of it."""
         ent = self._api(f"/entities/{urllib.parse.quote(entity_id)}")
@@ -153,19 +180,87 @@ class LatticeAssets:
         for child in nb.get("entities") or []:
             if child.get("id") == ent.get("id"):
                 continue
-            full = self._api(f"/entities/{urllib.parse.quote(child['id'])}")
-            tag = next(
-                (v for m in full.get("members") or [] for s, v in m.get("identifiers") or [] if s == self.cfg.tag_scheme), None
-            )
+            tag = self._tag(self._api(f"/entities/{urllib.parse.quote(child['id'])}"))
             if not tag:
                 continue
             attrs = child.get("attributes") or {}
-            base = str(tag).rsplit("/", 1)[-1].split(".", 1)[-1]
-            role = str(attrs.get("device_class") or base)
+            base = tag.rsplit("/", 1)[-1].split(".", 1)[-1]
+            role = str(attrs.get(self.cfg.role_attribute) or base)
             if role in tags:  # two temperatures on one device: name them by their entity
                 role = base
-            tags[role] = str(tag)
+            tags[role] = tag
         return ent, tags
+
+    def tags_at(
+        self, place_id: str, roles: list[str], where: dict[str, Any], known: dict[str, str]
+    ) -> tuple[dict[str, Any], dict[str, str], list[str]]:
+        """``(place, {role: tag}, notes)``: the place, the one sensor there for each role, and why a role has none.
+
+        ``known`` (what the asset reads now) is kept while it still fits, so a second sensor in a room changes nothing
+        until Lattice says that it is the one that ``measures`` the room."""
+        ent = self._api(f"/entities/{urllib.parse.quote(place_id)}")
+        pid = ent["id"]
+        nb = self._api(
+            f"/entities/{urllib.parse.quote(pid)}/neighbors", type="measures,located_in,part_of", direction="in", depth=2
+        )
+        rels = nb.get("relations") or []
+        here = {x["from_entity"] for x in rels if x["type"] == "located_in" and x["to_entity"] == pid}
+        measures = {x["from_entity"] for x in rels if x["type"] == "measures" and x["to_entity"] == pid}
+        holder = {x["from_entity"]: x["to_entity"] for x in rels if x["type"] == "part_of" and x["to_entity"] in here}
+        tags: dict[str, str] = {}
+        notes: list[str] = []
+        for role in roles:
+            fits: dict[str, str] = {}  # tag -> the thing it is part of, or itself
+            named: dict[str, str] = {}
+            for e in nb.get("entities") or []:
+                eid, attrs = e["id"], e.get("attributes") or {}
+                if str(attrs.get(self.cfg.role_attribute) or "") != role:
+                    continue
+                if eid not in measures and (
+                    not (eid in here or eid in holder) or any(attrs.get(k) != v for k, v in where.items())
+                ):
+                    continue
+                full = self._api(f"/entities/{urllib.parse.quote(eid)}")
+                tag = self._tag(full)
+                if not tag:
+                    continue
+                if eid in measures:
+                    named[tag] = holder.get(eid, eid)
+                elif eid in here or not any(  # its own place wins over the place of the thing it is part of
+                    x["type"] == "located_in" and x["from_entity"] == eid for x in full.get("relations") or []
+                ):
+                    fits[tag] = holder.get(eid, eid)
+            fits = named or fits
+            if known.get(role) in fits:
+                tags[role] = known[role]
+            elif len(set(fits.values())) == 1:  # one thing, even if two integrations report it
+                tags[role] = min(fits)
+            elif fits:
+                notes.append(
+                    f"{len(fits)} sensors there give {role} ({', '.join(sorted(fits))}): say in Lattice which one "
+                    f"measures {ent.get('name') or pid}, or narrow them with where"
+                )
+        return ent, tags, notes
+
+    def select(self, sel: dict[str, Any]) -> list[str]:
+        """The entities of ``kind`` with every relation given (``lift_gas_from: <reference>``), by name."""
+        found: list[str] = []
+        while True:
+            page = self._api("/entities", kind=sel["kind"], limit=1000, offset=len(found))
+            rows = page.get("entities") or []
+            found += [str(e["id"]) for e in rows]
+            if not rows or len(found) >= int(page.get("total") or 0):
+                break
+        for rtype, ref in sel.items():
+            if rtype == "kind":
+                continue
+            target = self.resolve(str(ref))
+            if target is None:
+                raise LookupError(f"Lattice has no single entity for {ref}")
+            rels = self._api("/relations", entity=target, type=rtype, limit=100000).get("relations") or []
+            linked = {x["from_entity"] for x in rels if x["to_entity"] == target}
+            found = [e for e in found if e in linked]
+        return found
 
     def upstream_of(self, entity_id: str, known: list[str]) -> list[str]:
         """The entities whose failure reaches this one, nearest first. ``known`` (what the last sync read) is kept when
@@ -186,19 +281,27 @@ class LatticeAssets:
         """Bring the registry in step with Lattice. Returns one row per configured asset: what happened."""
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
-        for spec in self.cfg.assets:
-            ref = str(spec["entity"])
+        listed: set[str] = set()  # entities named on their own: a select leaves them to their own entry
+        for spec in sorted(self.cfg.assets, key=lambda s: bool(s.get("select"))):
+            sel = spec.get("select")
+            ref = str(spec.get("entity") or spec.get("place") or ", ".join(f"{k}: {v}" for k, v in (sel or {}).items()))
             try:
-                eid = self.resolve(ref)
-                if eid is None:
-                    rows.append({"entity": ref, "result": "not found", "note": "Lattice has no single entity for it"})
-                    continue
-                ent, tags = self.tags_of(eid)
-                eid = str(ent.get("id") or eid)  # a merged id resolves to the winner
-                rows.append(self._apply(spec, ref, ent, eid, tags))
-                seen.add(rows[-1]["asset"])
-            except Exception as e:  # one asset that can't be read must not stop the rest
+                found = [e for e in self.select(sel) if e not in listed] if sel else [self.resolve(ref)]
+            except Exception as e:
                 rows.append({"entity": ref, "result": "error", "note": f"{type(e).__name__}: {e}"[:300]})
+                continue
+            if not found or found[0] is None:
+                note = "Lattice has nothing that fits" if sel else "Lattice has no single entity for it"
+                rows.append({"entity": ref, "result": "not found", "note": note})
+                continue
+            for eid in found:
+                try:
+                    row = self._read(spec, ref, str(eid), seen)
+                    rows.append(row)
+                    seen.add(row["asset"])
+                    listed.add(row["entity"])
+                except Exception as e:  # one asset that can't be read must not stop the rest
+                    rows.append({"entity": str(eid) if sel else ref, "result": "error", "note": f"{type(e).__name__}: {e}"[:300]})
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
             if a.source.get("lattice") == self.cfg.namespace and a.id not in seen and a.status != "paused":
                 errored = any(r.get("result") == "error" for r in rows)
@@ -213,17 +316,45 @@ class LatticeAssets:
     def due(self) -> bool:
         return self.last_sync is None or time.time() - self.last_sync >= self.cfg.refresh
 
-    def _apply(self, spec: dict[str, Any], ref: str, ent: dict[str, Any], eid: str, tags: dict[str, str]) -> dict[str, Any]:
+    def _read(self, spec: dict[str, Any], ref: str, eid: str, taken: set[str]) -> dict[str, Any]:
+        """Read one asset from Lattice and apply it."""
+
+        def asset_id(ent: dict[str, Any]) -> str:
+            full = str(ent.get("name") or eid)
+            if spec.get("select") and spec.get("id"):
+                got = _slug(str(spec["id"]).replace("{name}", full.split("/", 1)[-1]))
+            else:
+                got = str(spec.get("id") or _slug(full))
+            if got in taken:
+                raise ValueError(f"asset id {got!r} is already used by another entry")
+            return got
+
+        notes: list[str] = []
+        if spec.get("place"):
+            roles = [str(r) for r in spec.get("limits") or {}]
+            old = self.registry.get(asset_id(self._api(f"/entities/{urllib.parse.quote(eid)}")))
+            ent, tags, notes = self.tags_at(eid, roles, dict(spec.get("where") or {}), old.tags if old is not None else {})
+        else:
+            ent, tags = self.tags_of(eid)
+        # a merged id resolves to the winner
+        return self._apply(spec, ref, ent, str(ent.get("id") or eid), tags, asset_id(ent), notes)
+
+    def _apply(
+        self, spec: dict[str, Any], ref: str, ent: dict[str, Any], eid: str, tags: dict[str, str], asset_id: str, notes: list[str]
+    ) -> dict[str, Any]:
         name = str(ent.get("name") or eid).split("/", 1)[-1]
-        asset_id = str(spec.get("id") or _slug(str(ent.get("name") or eid)))
         limits = {str(r): dict(v or {}) for r, v in (spec.get("limits") or {}).items()}
         missing = sorted(set(limits) - set(tags))
         want: dict[str, Any] = {"ref": ref, "lattice": self.cfg.namespace, "limits": limits}
         if spec.get("site"):
             want["site"] = str(spec["site"])
+        reasons = list(notes)
+        if missing:
+            reasons.append(f"no tag for limit(s) {', '.join(missing)} in Lattice")
         old = self.registry.get(asset_id)
         upstream = self.upstream_of(eid, old.upstream if old is not None else [])
-        if old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name:
+        same = old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name
+        if old is not None and same and old.reasons[: len(reasons)] == reasons:
             if old.upstream != upstream:  # what is upstream changes no monitor: keep their state
                 old.upstream = upstream
                 self.registry.put(old)
@@ -232,7 +363,8 @@ class LatticeAssets:
             if old.status == "paused" and not missing:
                 self.registry.set_status(asset_id, "active")
                 return {"asset": asset_id, "entity": eid, "result": "resumed", "tags": len(tags)}
-            return {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags)}
+            note = {"note": "; ".join(old.reasons)} if old.reasons else {}  # still waiting for a person: keep saying so
+            return {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags), **note}
         a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream)
         if old is not None:
             a.created, a.cursor, a.last_data, a.last_run = old.created, old.cursor, old.last_data, old.last_run
@@ -272,11 +404,12 @@ class LatticeAssets:
             except Exception as e:  # a bad limit must not stop the asset's other monitors
                 m.status, m.error = "error", f"{type(e).__name__}: {e}"[:300]
             a.monitors.append(m)
-        if missing:
-            a.reasons.append(f"no tag for limit(s) {', '.join(missing)} in Lattice")
+        a.reasons += reasons
         if not a.monitors or not any(m.status == "fitted" for m in a.monitors):
             a.reasons.append("no limit could be monitored")
         a.status = "review" if a.reasons else "active"
+        if a.reasons and old is not None and old.status == "active":
+            log.warning("%s is no longer watched: %s", asset_id, "; ".join(a.reasons))
         self.registry.put(a)
         return {
             "asset": asset_id,

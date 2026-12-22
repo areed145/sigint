@@ -979,3 +979,130 @@ def test_a_place_can_have_only_a_forecast(tmp_path):
 def test_a_forecast_that_cannot_work_is_refused(fc, says):
     with pytest.raises(ValueError, match=says):
         LatticeAssetConfig(url="http://x", assets=[{"entity": "a=1", "forecast": {"t": fc}}])
+
+
+# -- alerts whose monitor is gone (#50) --------------------------------------------------------------------------------
+COLD = {"limits": {"temperature": {"low": 70}}, "forecast": {"temperature": {"low": 69, "horizon": "6h"}}}
+
+
+def _cold_room(tmp_path, limits: dict[str, Any] | None = None, source: Historian | None = None) -> tuple[Any, ...]:
+    """A room at 68 with a low limit of 70, so its limit alerts from the first run."""
+    from sigint.runner import Runner
+
+    got: list[Alert] = []
+
+    class Sink:
+        def send(self, al: Alert) -> None:
+            got.append(al)
+
+    la = _assets(tmp_path, _house(), ROOM | COLD | ({"limits": limits} if limits else {}))
+    la.sync()
+    r = Runner.from_url(f"sqlite:///{tmp_path}/s.db", source or Historian(), sinks=[Sink()], retries=0)
+
+    def run(hours: float) -> list[tuple[str, str]]:
+        got.clear()
+        r.run_once(now=pd.Timestamp("2026-12-20", tz="UTC") + pd.Timedelta(hours=hours))
+        return [(al.transition, al.details["monitor"]) for al in got]
+
+    return la, run, got, r
+
+
+def test_an_alert_closes_when_its_monitor_is_removed(tmp_path, book):
+    la, run, got, r = _cold_room(tmp_path)
+    run(1)
+    before = {e.monitor for e in r.events.all() if e.open}
+    assert "limits:temperature" in before
+    del la.cfg.assets[0]["limits"]
+    la.sync()
+    assert run(3) == [("close", "limits:temperature")]
+    [closed] = got
+    assert closed.end and "no longer watched" in closed.message
+    assert alert_payload(closed, book)[1]["reason"] == "monitor_removed"
+    assert {e.monitor for e in r.events.all() if e.open} == before - {"limits:temperature"}
+    assert run(4) == []  # once
+
+
+def test_an_alert_closes_when_its_role_loses_its_tag(tmp_path):
+    fake = _house()
+    la, run, *_ = _cold_room(tmp_path)
+    la.fetch = fake
+    run(1)
+    _remove(fake, "d1", "t1", "o1")
+    la.sync()
+    assert la.registry.get("lake-bedroom").status == "review"
+    assert ("close", "limits:temperature") in run(2)
+
+
+def test_a_silent_alert_closes_when_silent_after_is_removed(tmp_path):
+    la, run, _, r = _cold_room(tmp_path, {"temperature": {"low": 60, "silent_after": "6h"}},
+                               Historian(("2026-12-20 03:00", "2027-01-01")))
+    run(1)
+    run(2.9)
+    assert ("open", "silent:temperature") in run(10)
+    assert run(11) == []  # still silent, so still open
+    del la.cfg.assets[0]["limits"]["temperature"]["silent_after"]
+    la.sync()
+    assert ("close", "silent:temperature") in run(12)
+
+
+def test_an_alert_closes_when_its_asset_is_deleted_but_not_when_it_is_paused(tmp_path):
+    la, run, _, r = _cold_room(tmp_path)
+    run(1)
+    la.registry.set_status("lake-bedroom", "paused")
+    assert run(2) == []
+    la.registry.delete("lake-bedroom", monitor_store=la.store)
+    assert ("close", "limits:temperature") in run(3)
+    assert not [e for e in r.events.all() if e.open]
+
+
+def test_only_the_asset_that_lost_the_monitor_is_closed_and_only_told_to_who_knew(tmp_path):
+    got: list[tuple[str, str]] = []
+
+    class Sink:
+        def send(self, al: Alert) -> None:
+            got.append((al.transition, al.details["asset"]))
+
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/e.db", namespace="events"), sinks=[Sink()])
+
+    def flag(asset: str, hours: int, peak: float, notify: bool) -> None:
+        t = pd.Timestamp("2026-12-20", tz="UTC")
+        end = t + pd.Timedelta(hours=hours)
+        ev = pd.DataFrame({"start": [t], "end": [end], "peak_score": [peak], "peak_time": [end], "n_points": [2]})
+        log.record(asset, "m", ev, 1.0, through=end, notify=notify)
+
+    flag("a", 1, 1.1, True)
+    flag("quiet", 1, 1.1, False)  # provisional: nobody was told
+    flag("later", 1, 1.1, False)
+    flag("later", 2, 50.0, True)  # no longer provisional, and worse: now they were
+    flag("b", 1, 1.1, True)
+    got.clear()
+    for asset in ("a", "quiet", "later"):
+        assert [r.asset for r in log.close_unwatched(asset, {"other"})] == [asset]
+    assert got == [("close", "a"), ("close", "later")]
+    assert [r.asset for r in log.all() if r.open] == ["b"]
+
+
+def test_a_monitor_that_comes_back_opens_its_alert_again(tmp_path, book):
+    la, run, got, _ = _cold_room(tmp_path)
+    run(1)
+    limits = la.cfg.assets[0].pop("limits")
+    la.sync()
+    run(1.2)
+    la.cfg.assets[0]["limits"] = limits
+    la.sync()
+    assert ("open", "limits:temperature") in run(1.5)
+    la.cfg.assets[0]["limits"] = {"temperature": {"low": 60}}
+    la.sync()
+    assert ("close", "limits:temperature") in run(2)
+    back = next(al for al in got if al.details["monitor"] == "limits:temperature")
+    assert alert_payload(back, book)[1]["reason"] == "cleared"  # the value is inside the new limit
+
+
+def test_an_asset_that_is_running_elsewhere_keeps_its_alerts_until_the_next_run(tmp_path):
+    la, run, *_ = _cold_room(tmp_path)
+    run(1)
+    del la.cfg.assets[0]["limits"]
+    la.sync()
+    with la.store.lease("asset/lake-bedroom", ttl=60, owner="another runner"):
+        assert run(2) == []
+    assert run(3) == [("close", "limits:temperature")]

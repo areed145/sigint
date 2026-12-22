@@ -394,6 +394,7 @@ class Runner:
         Never raises for a single asset's failure."""
         t0 = time.perf_counter()
         now = _aware(now) if now is not None else pd.Timestamp.now(tz="UTC")
+        self._close_unwatched(ids)
         todo = [[a.id for a in level] for level in upstream_first(
             [a for a in self.registry.all() if (ids is None or a.id in ids) and runnable(a, self.include_review)])]
         rows: list[dict[str, Any]] = []
@@ -416,6 +417,23 @@ class Runner:
                         every=self.every)
         self._log(rep)
         return rep
+
+    def _close_unwatched(self, ids: list[str] | None = None) -> None:
+        """Close the open events of monitors that are gone: removed from their asset, or with it. A paused asset keeps
+        its events, since it keeps its monitors. Done here, not where a monitor is removed, because the runner has the
+        sinks, and whatever removed it (a sync, the API, the console, another process) may not."""
+        if self.events is None:
+            return
+        try:
+            for asset_id in sorted({r.asset for r in self.events.all() if r.open and (ids is None or r.asset in ids)}):
+                with self.store.lease(f"asset/{asset_id}", ttl=self.lease_ttl) as ok:
+                    if not ok:  # it is running elsewhere, maybe with the monitor still there: next run
+                        continue
+                    a = self.registry.get(asset_id)
+                    for r in self.events.close_unwatched(asset_id, a.watching() if a is not None else set()):
+                        log.info("closed %s: %s no longer has the monitor %s", r.id, r.asset, r.monitor)
+        except Exception as e:  # never fail the run for it
+            log.warning("could not close the events of removed monitors: %s", e)
 
     def _log(self, rep: RunReport) -> None:
         key = f"{rep.started}|{time.time_ns()}"

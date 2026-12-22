@@ -5,7 +5,8 @@ and forgotten. :class:`EventLog` keeps them at the same store URL as the assets 
 event and monitor:
 
 * an event that is still flagged at the end of a run stays **open**, and the next run extends it instead of starting
-  a new one (so a fault that spans two runs is one event);
+  a new one (so a fault that spans two runs is one event). If its monitor is removed meanwhile, the next run closes it
+  with the reason ``monitor_removed`` (:meth:`EventLog.close_unwatched`);
 * each record carries its peak score, threshold, severity, the asset's tags and the monitor that found it;
 * people can **label** an event ``true`` (a real problem), ``false`` (a false alarm) or ``known`` (expected, e.g.
   planned work). The label is also written to the monitor's own feedback, where
@@ -38,6 +39,7 @@ from .alerts import Alert, normalize_severity, severity_of, severity_rank
 from .state import StateStore, make_store
 
 LABELS = ("true", "false", "known", "consequential")
+REMOVED = "monitor_removed"  # the close_reason of an event whose monitor was taken away while it was open
 # What a monitor's own feedback (threshold tuning) makes of each label: a consequential alarm was real, but caused by
 # another one, so it is not a false alarm.
 _MONITOR_LABEL = {"true": "true", "false": "false", "known": "known", "consequential": "true"}
@@ -73,6 +75,7 @@ class EventRecord:
     stale_since: str | None = None  # while open: its site has been quiet since then, so nobody knows if it still holds
 
     time_to_threshold_s: float | None = None  # a forecast's, as of the last run that extended it
+    close_reason: str | None = None  # why it closed, when that isn't because the readings cleared: REMOVED
 
     @property
     def state(self) -> str:
@@ -105,13 +108,16 @@ class EventRecord:
         if self.time_to_threshold_s is not None and transition != "close":
             left = self.time_to_threshold_s / 3600
             msg = f"forecast on {what}: " + (f"crosses its threshold in {left:.1f} h" if left else "threshold crossed")
+        if transition == "close" and self.close_reason == REMOVED:
+            msg = f"no longer watched: {what} was removed while its alert was open"
         return Alert(id=self.id, source=what, kind=_family(self.monitor), transition=transition, severity=self.severity,
                      start=self.start, end=None if self.open else self.end, peak_score=float(self.peak_score),
                      threshold=self.threshold, message=msg,
                      details={"asset": self.asset, "monitor": self.monitor, "tags": self.tags, "label": self.label,
                               "entities": [self.entity] if self.entity else [], "name": self.name or self.asset,
                               "peak_time": self.peak_time, "consequence_of": self.consequence_of,
-                              "root_entity": self.root_entity, "time_to_threshold_s": self.time_to_threshold_s})
+                              "root_entity": self.root_entity, "time_to_threshold_s": self.time_to_threshold_s,
+                              "close_reason": self.close_reason})
 
 
 def _family(monitor: str) -> str:
@@ -274,7 +280,7 @@ class EventLog:
                         rec.peak_score, rec.peak_time = peak, str(e.get("peak_time"))
                     rec.severity = severity_of(rec.peak_score, thr if thr is not None else rec.threshold)
                     rec.threshold = thr if thr is not None else rec.threshold
-                    was_open, rec.open = rec.open, still
+                    was_open, rec.open, rec.close_reason = rec.open, still, None
                     if still:
                         rec.time_to_threshold_s = time_to_threshold
                     if rec.stale_since and end > _ts(rec.stale_since):
@@ -303,6 +309,8 @@ class EventLog:
                     out.append(("open", rec))
                     if not still:
                         out.append(("close", rec))
+                if notify and out and out[-1][1] is rec:
+                    rec.sent = True  # the sinks hear of it now, even if it began while its monitor was provisional
                 self.put(rec)
                 last = rec
             if not rows and last is not None and last.open and through_t is not None:
@@ -312,6 +320,20 @@ class EventLog:
             self._prune()
         if notify:
             self._emit(out)
+        return out
+
+    def close_unwatched(self, asset: str, watching: set[str]) -> list[EventRecord]:
+        """Close an asset's open events whose monitor is not in ``watching`` (the names it has now), and tell the
+        sinks. Nothing will ever score those again, so no run would close them. ``end`` stays the last time it was
+        flagged: nobody knows what happened after. Returns the events closed."""
+        out = []
+        with self._lock:
+            for r in self.all():
+                if r.open and r.asset == asset and r.monitor not in watching:
+                    r.open, r.stale_since, r.close_reason = False, None, REMOVED
+                    self.put(r)
+                    out.append(r)
+        self._emit([("close", r) for r in out if r.sent])
         return out
 
     def set_stale(self, since: str | None, at: Callable[[EventRecord], bool]) -> list[str]:

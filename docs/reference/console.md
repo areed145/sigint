@@ -56,7 +56,8 @@ site at a glance (assets, runner, health, events, what needs attention) and the 
 Every scheduled run, from the console's scheduler or from `sigint serve --source`, keeps each monitor's events in an
 **event log** beside the registry, at the same state URL. An event still flagged at the end of a run stays **open**,
 and the next run extends it, so a fault that spans two runs is one event. Each record has the asset, the monitor,
-start and end, peak score, threshold, severity and the asset's tags.
+start and end, peak score, threshold, severity and the asset's tags. When a monitor or its asset is removed, the next run
+closes its open events with the reason `monitor_removed`.
 
 The event log holds Sigint's findings only. Who was paged, who acknowledged and what ticket was raised belong to
 the systems downstream (see [The boundary](../explanation/scope.md)). Sinks hand each opened, escalated and closed

@@ -147,6 +147,11 @@ class Asset:
         roles = TEMPLATES[self.template]["roles"]
         return {a: t for a, t in self.tags.items() if a in roles}
 
+    def watching(self) -> set[str]:
+        """The names its events can carry: its monitors', and ``silent:<role>`` for each limit with a ``silent_after``."""
+        silent = {f"silent:{r}" for r, lim in self.setpoints.items() if isinstance(lim, dict) and lim.get("silent_after")}
+        return {m.name for m in self.monitors} | silent
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 

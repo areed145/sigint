@@ -64,6 +64,10 @@ The sync is idempotent. A change in the asset's tags or in the limits refits its
 paused, never deleted. `sigint ops lattice-sync` runs it once and prints what changed; `sigint serve` runs it at start
 and every `refresh`, and `/health/scheduler` shows the last result.
 
+When a limit or forecast is removed, or its role loses its tag, while its alert is open, the next run closes the alert.
+The `sigint.<site>.alert.closed` message says `reason: monitor_removed` instead of `cleared`: nothing watches for the
+problem any more, which doesn't mean it went away. A paused asset keeps its alerts open.
+
 ## Forecasts
 
 A limit says nothing about a slow problem until it is crossed. `forecast` watches the trend, so the alert comes while

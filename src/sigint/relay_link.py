@@ -100,7 +100,8 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
         if d.get("root_entity"):
             data["root_entity"] = d["root_entity"]
     if a.transition == "close":
-        data = {"alert_id": a.id, "monitor": monitor, "asset": asset, "reason": "cleared", "ended": a.end, "class": rec["class"]}
+        reason = d.get("close_reason") or "cleared"
+        data = {"alert_id": a.id, "monitor": monitor, "asset": asset, "reason": reason, "ended": a.end, "class": rec["class"]}
     return kind, data, entities
 
 

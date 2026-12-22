@@ -1801,8 +1801,9 @@ def test_a_monitor_that_keeps_failing_does_not_hold_the_reading_back(tmp_path, m
     assert reg.get("front-door").cursor.startswith("2026-12-20 04:05")
 
 
+@pytest.mark.parametrize("reads", ["work", "fail every other run", "are empty every other run", "fail late every other run"])
 @pytest.mark.parametrize("broken", [{"bad": (0, 99)}, {"bad": (0, 3), "worse": (32, 99)}], ids=["one", "two that take turns"])
-def test_broken_monitors_do_not_hold_the_reading_back_after_a_gap(tmp_path, monkeypatch, broken):
+def test_broken_monitors_do_not_hold_the_reading_back_after_a_gap(tmp_path, monkeypatch, broken, reads):
     """The first window after a gap has only what was read before. One monitor may do well on it and fail on the next, and
     another the other way around, so each looks like it has just begun to fail."""
     from sigint.runner import FrameSource, Runner
@@ -1834,7 +1835,17 @@ def test_broken_monitors_do_not_hold_the_reading_back_after_a_gap(tmp_path, monk
         def send(self, al: Alert) -> None:
             got.append(al.details["monitor"])
 
-    r = Runner(reg, store, FrameSource(pd.DataFrame({"x": x})), workers=1, events=EventLog(make_store(None), sinks=[Sink()]))
+    class Source(FrameSource):
+        def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+            if h % 2 and h > 30:
+                if reads == "fail every other run" or (reads == "fail late every other run" and end > t0 + pd.Timedelta("30h")):
+                    raise ConnectionError("down")
+                if reads == "are empty every other run":
+                    return pd.DataFrame()
+            return super().read(tags, start, end)
+
+    r = Runner(reg, store, Source(pd.DataFrame({"x": x})), workers=1, retries=0,
+               events=EventLog(make_store(None), sinks=[Sink()]))
     for h in range(2, 53):
         r.run_once(now=t0 + pd.Timedelta(hours=h))
     assert "good" in got and pd.Timestamp(reg.get("a").cursor) == t0 + pd.Timedelta("52h")

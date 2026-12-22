@@ -336,7 +336,7 @@ class Runner:
                "note": ""}
         watched = pd.Timestamp(a.watched_since, unit="s", tz="UTC") if a.watched_since else None
         cursor, windows, held = a.cursor, self._windows(a, now), list(dict.fromkeys(a.tags[r] for r in a.holds()))
-        failing, waited = _failing(a), (a.last_run or {}).pop("read_again", False)
+        failing, waited = _failing(a), bool((a.last_run or {}).get("read_again"))
         heard: list[pd.DataFrame] = []  # what the tags that hold said, judged once when all of it is read
         for start, end in windows:
             try:
@@ -344,6 +344,8 @@ class Runner:
             except Exception as e:
                 row["read_error"] = f"{type(e).__name__}: {e}"[:300]
                 row["note"] = "read failed; will retry next run"
+                if waited and a.last_run is not None:
+                    a.last_run["read_again"] = True  # it still has to be, so nothing may ask for it anew
                 break
             if data is None or data.empty or not data.notna().any().any():
                 continue
@@ -359,8 +361,8 @@ class Runner:
             a.last_data = newest
             if r["errors"] and not waited and _failing(a) - failing and a.last_run is not None:
                 # one that has just begun to fail may have saved nothing of this data, so read it once more, and nothing
-                # after it, which would make this too late to score. Never two runs in a row, whichever monitor it is:
-                # the asset's other monitors are waiting.
+                # after it, which would make this too late to score. Not anew before a run has read to the end, whichever
+                # monitor it is: the asset's other monitors are waiting. (Scoring a window replaces ``last_run``.)
                 a.last_run["read_again"] = True
                 row["note"] = "a monitor failed; will read this again next run"
                 row["unread"] = end < windows[-1][1]

@@ -33,9 +33,34 @@ For each one Sigint looks the reference up, reads the entities that are `part_of
 needs no history: it opens an event once the value has been outside for `on_delay`, and closes it when the value is
 back. The asset keeps its Lattice id, and every alert it raises carries it in `entities`.
 
-The sync is idempotent. A change in Lattice or in the limits refits that asset's monitors; an entity that is gone is
+The sync is idempotent. A change in the asset's tags or in the limits refits its monitors; an entity that is gone is
 paused, never deleted. `sigint ops lattice-sync` runs it once and prints what changed; `sigint serve` runs it at start
 and every `refresh`, and `/health/scheduler` shows the last result.
+
+## Knock-on alarms
+
+One failure sets off others: a compressor trips, the header it feeds loses pressure, and every well on the header
+alarms. Lattice knows what feeds what. When its ontology marks a relation with
+[`impact`](https://areed145.github.io/lattice/explanation/ontology/#impact), each sync also reads what is upstream of
+each asset, and keeps it, so a Sigint that is cut off from Lattice still knows.
+
+When an alert opens, Sigint looks for one that was active upstream at that moment. If there is one, the new alert
+carries:
+
+| Field | What it says |
+|---|---|
+| `consequence_of` | The `alert_id` of the first alert in the chain. The header names the compressor's trip, and so does every well, not the header |
+| `root_entity` | The Lattice id that first alert is about |
+| `root_correlation` | The correlation of its messages |
+
+- A knock-on alert is marked, never dropped. Dispatch can fold it into the first alert's case.
+- An alert that was already open before the trip isn't marked: its cause is its own.
+- With several alerts active upstream, the latest to start is taken as the cause.
+- An event with no alarm record, one from a provisional monitor, or one a person labelled `false` is never a cause.
+- Each run goes through the assets causes first, so a trip and its symptoms found in the same run are still told
+  apart. An alert found in an earlier run than its cause (a longer `on_delay` upstream, say) stays unmarked.
+
+`sigint ops alarms` counts a marked alarm that nobody labelled as `consequential`.
 
 ## Alarm records
 

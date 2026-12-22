@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import time
+import urllib.error
 from typing import Any
 
 import numpy as np
@@ -16,7 +17,7 @@ import pytest
 
 from sigint.alarm_records import AlarmBook, AlarmRecord, priority_of
 from sigint.alerts import Alert
-from sigint.assets import AssetRegistry, run_asset
+from sigint.assets import AssetRegistry, run_asset, run_assets
 from sigint.connectors.influx import flux, parse_csv, split_tag
 from sigint.events import EventLog
 from sigint.lattice_assets import LatticeAssetConfig, LatticeAssets
@@ -419,6 +420,145 @@ def test_relay_sink_on_nats(tmp_path, book, monkeypatch):
     finally:
         proc.terminate()
         proc.wait(5)
+
+
+# -- knock-on alarms ---------------------------------------------------------------------------------------------
+CHAIN = """
+records:
+  - {id: low, match: {monitor: "limits:*"}, summary: "{name} is low", severity: major, response: Look, respond_within: 1h}
+"""
+T0 = pd.Timestamp("2026-12-20", tz="UTC")
+
+
+class ChainLattice:
+    """A unit feeds a header, the header feeds two wells: ``u`` upstream of ``h`` upstream of ``w1`` and ``w2``."""
+
+    up = {"lt-u": [], "lt-h": ["lt-u"], "lt-w1": ["lt-h", "lt-u"], "lt-w2": ["lt-h", "lt-u"]}
+
+    def __init__(self) -> None:
+        self.down: Exception | None = None
+
+    def __call__(self, url: str) -> Any:
+        path = url.split("/api/ns/field", 1)[1]
+        eid = path.split("/")[2].split("?")[0]
+        if "/impact" in path:
+            assert "direction=upstream" in path
+            if self.down:
+                raise self.down
+            return {"entities": [{"id": i} for i in self.up[eid]]}
+        if "/neighbors" in path:
+            return {"entities": [{"id": f"{eid}.p"}]}
+        return {"id": eid, "name": eid, "members": [{"identifiers": [["tag", eid]]}]}
+
+
+def _chain(tmp_path, fake: ChainLattice | None = None) -> tuple[LatticeAssets, EventLog, list[Alert]]:
+    url = f"sqlite:///{tmp_path}/s.db"
+    # named so that the registry's own (alphabetical) order puts consequences before causes
+    names = {"a-well-1": "lt-w1", "b-well-2": "lt-w2", "c-header": "lt-h", "d-unit": "lt-u"}
+    cfg = LatticeAssetConfig(url="http://lattice", namespace="field", tag_scheme="tag", assets=[
+        {"entity": e, "id": i, "limits": {"p": {"low": 10}}} for i, e in names.items()])
+    la = LatticeAssets(cfg, AssetRegistry.from_url(url), make_store(url), fetch=fake or ChainLattice())
+    la.sync()
+    got: list[Alert] = []
+
+    class Sink:
+        book = AlarmBook.load(str(_write(tmp_path / "chain.yaml", CHAIN)))
+
+        def send(self, al: Alert) -> None:
+            got.append(al)
+
+    return la, EventLog(make_store(url, namespace="events"), sinks=[Sink()]), got
+
+
+def _write(p: Any, text: str) -> Any:
+    p.write_text(text)
+    return p
+
+
+def _low_from(minutes: dict[str, int], n: int = 60, start: int = 0, until: dict[str, int] | None = None) -> pd.DataFrame:
+    """Each entity's tag at 20, and at 5 from its minute on (until its other minute)."""
+    t = np.arange(start, start + n)
+    idx = T0 + pd.to_timedelta(t, unit="min")
+    return pd.DataFrame({f"{e}.p": np.where((t >= minutes.get(e, 10**6)) & (t < (until or {}).get(e, 10**6)), 5.0, 20.0)
+                         for e in ChainLattice.up}, index=idx)
+
+
+def _marks(log: EventLog) -> dict[str, tuple[str | None, str | None]]:
+    by_id = {e.id: e.asset for e in log.all()}
+    return {e.asset: (by_id.get(e.consequence_of or ""), e.root_entity) for e in log.all()}
+
+
+def test_knock_on_alarms_name_the_first_out(tmp_path):
+    la, log, got = _chain(tmp_path)
+    assert la.registry.get("a-well-1").upstream == ["lt-h", "lt-u"]
+    # well 2 was low before the trip (a fault of its own); everything else follows the unit, all found in one run
+    run_assets(_low_from({"lt-w2": 5, "lt-u": 20, "lt-h": 25, "lt-w1": 40}), la.registry, la.store, events=log)
+    assert _marks(log) == {"d-unit": (None, None), "c-header": ("d-unit", "lt-u"), "a-well-1": ("d-unit", "lt-u"),
+                           "b-well-2": (None, None)}
+    assert len(got) == 4  # marked, never dropped
+    well = next(a for a in got if a.details["asset"] == "a-well-1")
+    _, data, _ = alert_payload(well, AlarmBook.load(str(tmp_path / "chain.yaml")))
+    assert data["consequence_of"] == well.details["consequence_of"] and data["root_entity"] == "lt-u"
+    k = AlarmBook.load(str(tmp_path / "chain.yaml")).kpis(log.all())
+    assert k["records"][0]["consequential"] == 2
+
+
+def test_a_cause_that_cleared_before_is_not_a_cause(tmp_path):
+    la, log, _ = _chain(tmp_path)
+    run_assets(_low_from({"lt-u": 5, "lt-w1": 30}, until={"lt-u": 15}), la.registry, la.store, events=log)
+    assert _marks(log)["a-well-1"] == (None, None)
+
+
+def test_the_chain_outlives_its_root(tmp_path):
+    """The unit is back, but the header is still low: a well that drops now is still the trip's."""
+    la, log, _ = _chain(tmp_path)
+    run_assets(_low_from({"lt-u": 5, "lt-h": 10, "lt-w1": 30}, until={"lt-u": 20}), la.registry, la.store, events=log)
+    assert _marks(log)["a-well-1"] == ("d-unit", "lt-u")
+
+
+def test_what_nobody_was_told_about_is_no_cause(tmp_path):
+    la, log, _ = _chain(tmp_path)
+    run_assets(_low_from({"lt-u": 5}, n=20), la.registry, la.store, events=log)
+    unit = log.all()[0]
+    log.set_label(unit.id, "false")
+    run_assets(_low_from({"lt-u": 0, "lt-w1": 25}, start=20, n=20), la.registry, la.store, events=log)
+    assert _marks(log)["a-well-1"] == (None, None)
+    log.set_label(unit.id, None)
+    log._book = AlarmBook([])  # no record for the unit's limit: class event, which nobody sees
+    run_assets(_low_from({"lt-u": 0, "lt-w1": 0, "lt-w2": 45}, start=40, n=20), la.registry, la.store, events=log)
+    assert _marks(log)["b-well-2"] == (None, None)
+
+
+def test_upstream_is_kept_when_lattice_is_out_of_reach(tmp_path):
+    fake = ChainLattice()
+    la, _, _ = _chain(tmp_path, fake)
+    fake.down = ConnectionError("down")
+    assert {r["result"] for r in la.sync()} == {"unchanged"}
+    assert la.registry.get("a-well-1").upstream == ["lt-h", "lt-u"]
+    fake.down = None
+    fake.up = {**fake.up, "lt-w1": ["lt-h", "lt-u", "lt-new"]}
+    assert next(r for r in la.sync() if r["asset"] == "a-well-1")["result"] == "updated"
+    assert la.registry.get("a-well-1").monitors[0].status == "fitted"  # nothing refitted
+    fake.down = urllib.error.HTTPError("u", 404, "no route", None, None)  # type: ignore[arg-type]
+    la.sync()
+    assert la.registry.get("a-well-1").upstream == []  # a Lattice from before the route
+
+
+def test_the_sink_adds_the_roots_correlation(book, tmp_path):
+    relay = pytest.importorskip("relay")
+    from sigint.relay_link import kinds_path
+
+    link = FakeLink()
+    sink = RelaySink(link, Outbox(make_store(f"sqlite:///{tmp_path}/s.db", namespace="relay_outbox")), book)  # type: ignore[arg-type]
+    sink.send(_alert("open"))
+    knock_on = _alert("open", id="ev-2")
+    knock_on.details |= {"consequence_of": "ev-1", "root_entity": "lt-538b57c98d"}
+    sink.send(knock_on)
+    data = link.sent[1]["data"]
+    assert (data["consequence_of"], data["root_correlation"]) == ("ev-1", link.sent[0]["id"])
+    assert link.sent[1]["correlation"] is None  # its own chain of messages: only the case joins them
+    r = relay.Relay("sigint", "lake", registry=relay.Registry.from_paths([kinds_path()]))
+    r.check(r.envelope("sigint.alert.opened", data, entities=["lt-1"]))
 
 
 @pytest.mark.skipif(NATS is None, reason="nats-server not on PATH (set NATS_SERVER)")

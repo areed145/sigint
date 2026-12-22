@@ -35,6 +35,9 @@ kinds:
           response: {type: string}
           respond_within_s: {type: number}
           time_to_threshold_s: {type: number, description: For forecasts, how long until the threshold is crossed}
+          consequence_of: {type: string, description: The alert_id of the first alert in the chain this one is a knock-on of}
+          root_entity: {type: string, description: The Lattice id that first alert is about}
+          root_correlation: {type: string, description: The correlation of that first alert's messages}
   - kind: sigint.alert.updated
     description: An open alert got worse (its severity rose)
     versions:
@@ -52,6 +55,9 @@ kinds:
           class: {enum: [alarm, alert, event]}
           priority: {enum: [low, normal, high, urgent]}
           record: {type: string}
+          consequence_of: {type: string, description: The alert_id of the first alert in the chain this one is a knock-on of}
+          root_entity: {type: string, description: The Lattice id that first alert is about}
+          root_correlation: {type: string, description: The correlation of that first alert's messages}
   - kind: sigint.alert.closed
     description: An alert cleared or was closed
     versions:

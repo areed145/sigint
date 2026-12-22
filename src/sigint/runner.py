@@ -32,7 +32,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
 
-from .assets import Asset, AssetRegistry, run_asset, runnable
+from .assets import Asset, AssetRegistry, run_asset, runnable, upstream_first
 from .state import MemoryStore, StateStore, make_store
 
 
@@ -380,16 +380,20 @@ class Runner:
 
     # ------------------------------------------------------------------ runs
     def run_once(self, now: Any = None, ids: list[str] | None = None) -> RunReport:
-        """Read and run every runnable asset once. Never raises for a single asset's failure."""
+        """Read and run every runnable asset once, causes before consequences (:func:`~sigint.assets.upstream_first`).
+        Never raises for a single asset's failure."""
         t0 = time.perf_counter()
         now = _aware(now) if now is not None else pd.Timestamp.now(tz="UTC")
-        todo = [a.id for a in self.registry.all()
-                if (ids is None or a.id in ids) and runnable(a, self.include_review)]
-        if self.workers > 1 and len(todo) > 1:
-            with ThreadPoolExecutor(min(self.workers, len(todo))) as ex:
-                rows = list(ex.map(lambda i: self.run_asset(i, now), todo))
+        todo = [[a.id for a in level] for level in upstream_first(
+            [a for a in self.registry.all() if (ids is None or a.id in ids) and runnable(a, self.include_review)])]
+        rows: list[dict[str, Any]] = []
+        n = sum(map(len, todo))
+        if self.workers > 1 and n > 1:
+            with ThreadPoolExecutor(min(self.workers, n)) as ex:
+                for level in todo:  # each level waits for the one upstream of it
+                    rows += ex.map(lambda i: self.run_asset(i, now), level)
         else:
-            rows = [self.run_asset(i, now) for i in todo]
+            rows = [self.run_asset(i, now) for level in todo for i in level]
         rep = RunReport(started=now.isoformat(timespec="seconds"), seconds=time.perf_counter() - t0,
                         source=getattr(self.source, "name", type(self.source).__name__), rows=rows,
                         every=self.every)

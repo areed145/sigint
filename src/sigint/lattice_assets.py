@@ -20,6 +20,10 @@ A tag's role is its device class (``temperature``), else the last part of its en
 to learn from. Every alert carries the asset's Lattice id, so Dispatch's case, Conn's panel and Seer's answer all
 name the same thing.
 
+Each asset also keeps what is upstream of it (Lattice's ``/entities/<id>/impact``, along the relations its ontology
+marks with ``impact``), read at sync and kept, so an alarm can be marked as the consequence of one upstream even while
+Lattice is out of reach (:func:`sigint.events.root_of`).
+
 Sync is idempotent: an asset whose tags and limits are unchanged keeps its monitors' state; a change refits them.
 Assets Lattice no longer knows are paused, never deleted, so their history stays.
 
@@ -30,9 +34,11 @@ Assets Lattice no longer knows are paused, never deleted, so their history stays
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -43,6 +49,8 @@ import pandas as pd
 
 from .assets import Asset, AssetRegistry, MonitorEntry
 from .state import Monitor, StateStore
+
+log = logging.getLogger("sigint.lattice")
 
 Fetch = Callable[[str], Any]
 
@@ -159,6 +167,20 @@ class LatticeAssets:
             tags[role] = str(tag)
         return ent, tags
 
+    def upstream_of(self, entity_id: str, known: list[str]) -> list[str]:
+        """The entities whose failure reaches this one, nearest first. ``known`` (what the last sync read) is kept when
+        Lattice doesn't answer; a Lattice without the route has none."""
+        try:
+            got = self._api(f"/entities/{urllib.parse.quote(entity_id)}/impact", direction="upstream")
+            return [str(e["id"]) for e in got["entities"]]
+        except urllib.error.HTTPError as e:
+            if e.code == 404:  # the entity was just read, so it is the route that isn't there
+                return []
+            log.warning("what is upstream of %s could not be read, keeping what was known: %s", entity_id, e)
+        except Exception as e:
+            log.warning("what is upstream of %s could not be read, keeping what was known: %s", entity_id, e)
+        return known
+
     # -- the registry ---------------------------------------------------------------------------------------
     def sync(self) -> list[dict[str, Any]]:
         """Bring the registry in step with Lattice. Returns one row per configured asset: what happened."""
@@ -200,12 +222,18 @@ class LatticeAssets:
         if spec.get("site"):
             want["site"] = str(spec["site"])
         old = self.registry.get(asset_id)
+        upstream = self.upstream_of(eid, old.upstream if old is not None else [])
         if old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name:
+            if old.upstream != upstream:  # what is upstream changes no monitor: keep their state
+                old.upstream = upstream
+                self.registry.put(old)
+                if old.status != "paused":
+                    return {"asset": asset_id, "entity": eid, "result": "updated", "tags": len(tags)}
             if old.status == "paused" and not missing:
                 self.registry.set_status(asset_id, "active")
                 return {"asset": asset_id, "entity": eid, "result": "resumed", "tags": len(tags)}
             return {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags)}
-        a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits)
+        a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream)
         if old is not None:
             a.created, a.cursor, a.last_data, a.last_run = old.created, old.cursor, old.last_data, old.last_run
             for m in old.monitors:

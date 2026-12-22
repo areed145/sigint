@@ -33,7 +33,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Sigint tries Lattice again a minute after it first fails to answer, also when an asset was busy for a while before that. Each sync that found an asset being run counted as a failed read, so the first real one could wait up to `refresh` (an hour) (#56).
+- Sigint tries Lattice again a minute after it first fails to answer, also when an asset was busy for a while before that. Each sync that found an asset being run, or one that another site has, counted as a failed read, so the first real one could wait up to `refresh` (an hour) (#56).
 - A Lattice asset that a person paused stays paused until a person resumes it. The next sync, or a change to its limits, used to set it active again. One paused before this version is resumed once more, since nothing says who paused it: pause it again (#57).
 - The alerts of an asset that leaves Lattice or the config close at the next run, with the reason `monitor_removed`. They stayed open for as long as the asset was paused. One that a person paused still keeps its alerts (#53).
 - A Lattice asset that loses the tag of one limit is still watched for the others. It goes to review as before, but no longer stops being read, which left its open alerts stuck and its other limits unwatched (#53).

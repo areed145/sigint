@@ -249,6 +249,7 @@ class LatticeAssets:
         self._until = 0.0
         self.again = False  # something was left to do, so the next sync is due before ``refresh``
         self.tries = 0  # syncs in a row that couldn't read an entry: each waits longer than the last to try again
+        self.waits = 0  # the same for a select's asset that another setup still has
         self.last_sync: float | None = None
         self.last: list[dict[str, Any]] = []
 
@@ -426,14 +427,15 @@ class LatticeAssets:
                         continue
                     if not isinstance(e, Claimed):
                         failed = True
-                    if sel:  # it may have moved here from another site's select, which hasn't let go of it
+                    elif sel:  # it may have moved here from another site's select, which hasn't let go of it
                         retry = True
         whole = not failed and not self.again  # every entry was read and applied, so what is missing is gone
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
             if self._mine(a) and a.id not in seen and not a.dropped and whole:
                 self.registry.set_status(a.id, "paused", dropped=True)
                 rows.append({"asset": a.id, "entity": a.entity, "result": "paused", "note": "no longer in Lattice or the config"})
-        self.tries = self.tries + 1 if failed or retry else 0
+        self.tries = self.tries + 1 if failed else 0
+        self.waits = self.waits + 1 if retry else 0
         self.last_sync, self.last = time.time(), rows
         return rows
 
@@ -449,7 +451,8 @@ class LatticeAssets:
 
     def due(self) -> bool:
         # after a failure in a minute, then two, four ... up to ``refresh``: reading a Lattice that is down is slow
-        wait = min(self.cfg.refresh, 60.0 * 2 ** min(self.tries - 1, 20)) if self.tries else self.cfg.refresh
+        n = self.tries or self.waits
+        wait = min(self.cfg.refresh, 60.0 * 2 ** min(n - 1, 20)) if n else self.cfg.refresh
         return self.again or self.last_sync is None or time.time() - self.last_sync >= wait
 
     def _read(self, spec: dict[str, Any], ref: str, eid: str, taken: set[str]) -> dict[str, Any]:

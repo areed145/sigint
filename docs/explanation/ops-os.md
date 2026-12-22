@@ -33,6 +33,33 @@ For each one Sigint looks the reference up, reads the entities that are `part_of
 needs no history: it opens an event once the value has been outside for `on_delay`, and closes it when the value is
 back. The asset keeps its Lattice id, and every alert it raises carries it in `entities`.
 
+An entry in `assets` names what it watches in one of three ways:
+
+| Key | What Sigint watches |
+|---|---|
+| `entity` | One Lattice entity, and the tags that are `part_of` it |
+| `place` | A room or area. For each limit, the one sensor there with that role |
+| `select` | Every entity of a `kind`, narrowed by relations. `id` is a pattern, such as `"{name}"` |
+
+```yaml
+role_attribute: device_class       # the Lattice attribute that names a tag's role
+assets:
+  - place: ha_area=lake/bedroom
+    id: lake-bedroom
+    limits:
+      temperature: {low: 60, on_delay: 15min}
+  - select: {kind: well, lift_gas_from: af_element=northfield/GLC}
+    id: "{name}"
+    limits:
+      casing_p: {low: 920, on_delay: 30min}
+```
+
+A `place` keeps its asset, its Lattice id and its history when its sensor is swapped. Its sensor is the one Lattice says
+`measures` it, else the one `located_in` it, itself or through the device it is part of. Sigint doesn't guess between
+two: it keeps the one it reads already, or puts the asset in review and names them. Settle it in Lattice with a
+`measures` relation, or with `where: {<attribute>: <value>}` on the entry. A `select` follows the register: a new well
+is watched at the next sync, and one that no longer fits is paused. An entity with an entry of its own is left to it.
+
 The sync is idempotent. A change in the asset's tags or in the limits refits its monitors; an entity that is gone is
 paused, never deleted. `sigint ops lattice-sync` runs it once and prints what changed; `sigint serve` runs it at start
 and every `refresh`, and `/health/scheduler` shows the last result.

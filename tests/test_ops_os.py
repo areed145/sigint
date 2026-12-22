@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import socket
@@ -10,6 +11,7 @@ import subprocess
 import time
 import urllib.error
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
 import pandas as pd
@@ -594,3 +596,163 @@ def test_relay_sink_hears_of_quiet_sites(tmp_path, monkeypatch):
     finally:
         proc.terminate()
         proc.wait(5)
+
+
+# -- assets found by place and by kind (relay#101) ----------------------------------------------------------------
+class GraphLattice:
+    """A small Lattice: ``things`` as ``id: (kind, name, attributes, identifiers)`` and ``rels`` as ``(type, from, to)``."""
+
+    def __init__(self, things: dict[str, tuple[str, str, dict, dict]], rels: list[tuple[str, str, str]]) -> None:
+        self.things, self.rels = things, rels
+
+    def _row(self, i: str) -> dict[str, Any]:
+        kind, name, attrs, _ = self.things[i]
+        return {"id": i, "kind": kind, "name": name, "attributes": attrs}
+
+    def _rel(self, r: tuple[str, str, str]) -> dict[str, str]:
+        return {"type": r[0], "from_entity": r[1], "to_entity": r[2]}
+
+    def __call__(self, url: str) -> Any:
+        u = urlsplit(url)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        path = u.path.split("/api/ns/home", 1)[1]
+        if path == "/lookup":
+            scheme, v = q["ref"].split("=", 1)
+            return {"entities": [i for i, t in self.things.items() if t[3].get(scheme) == v]}
+        if path == "/relations":
+            hit = [r for r in self.rels if r[0] == q["type"] and q["entity"] in r[1:]]
+            return {"relations": [self._rel(r) for r in hit]}
+        if path == "/entities":
+            rows = [self._row(i) for i, t in self.things.items() if t[0] == q["kind"]]
+            return {"total": len(rows), "entities": rows[int(q["offset"]):][:2]}  # pages of two
+        eid, _, what = path.removeprefix("/entities/").partition("/")
+        if what == "impact":
+            return {"entities": []}
+        if what == "neighbors":
+            seen, front, edges = [eid], [eid], []
+            for _ in range(int(q.get("depth", 1))):
+                step = [r for r in self.rels if r[0] in q["type"].split(",") and r[2] in front]
+                edges += [r for r in step if r not in edges]
+                front = [r[1] for r in step if r[1] not in seen]
+                seen += front
+            return {"entities": [self._row(i) for i in seen], "relations": [self._rel(r) for r in edges]}
+        return self._row(eid) | {"members": [{"identifiers": [list(x) for x in self.things[eid][3].items()]}],
+                                 "relations": [self._rel(r) for r in self.rels if eid in r[1:]]}
+
+
+def _sensor(ref: str, dc: str = "temperature", platform: str = "zha") -> tuple[str, str, dict, dict]:
+    return ("entity", f"lake/{ref}", {"device_class": dc, "platform": platform}, {"ha_entity": f"lake/sensor.{ref}"})
+
+
+def _house() -> GraphLattice:
+    return GraphLattice(
+        {"room": ("area", "lake/Bedroom", {}, {"ha_area": "lake/bedroom"}),
+         "guest": ("area", "lake/Guest Bedroom", {}, {"ha_area": "lake/guest_bedroom"}),
+         "d1": ("device", "lake/Bedroom Sensor", {}, {}), "d2": ("device", "lake/Guest Sensor", {}, {}),
+         "t1": _sensor("bedroom"), "o1": _sensor("bedroom_occupancy", "occupancy"), "t2": _sensor("guest")},
+        [("located_in", "d1", "room"), ("located_in", "d2", "guest"), ("part_of", "t1", "d1"), ("part_of", "o1", "d1"),
+         ("part_of", "t2", "d2")])
+
+
+def _assets(tmp_path, fake: Any, *specs: dict[str, Any], **kw: Any) -> LatticeAssets:
+    url = f"sqlite:///{tmp_path}/s.db"
+    cfg = LatticeAssetConfig(url="http://lattice", assets=list(specs), **kw)
+    return LatticeAssets(cfg, AssetRegistry.from_url(url), make_store(url), fetch=fake)
+
+
+ROOM = {"place": "ha_area=lake/bedroom", "id": "lake-bedroom", "limits": {"temperature": {"low": 60}}}
+
+
+def _add_sensor(fake: GraphLattice, n: str, **kw: Any) -> None:
+    fake.things |= {f"d{n}": ("device", f"lake/New {n}", {}, {}), f"t{n}": _sensor(f"new_{n}", **kw)}
+    fake.rels += [("located_in", f"d{n}", "room"), ("part_of", f"t{n}", f"d{n}")]
+
+
+def _remove(fake: GraphLattice, *ids: str) -> None:
+    fake.rels = [r for r in fake.rels if not set(ids) & set(r[1:])]
+    for i in ids:
+        del fake.things[i]
+
+
+def test_a_place_finds_its_sensor_and_keeps_its_asset_when_the_sensor_is_swapped(tmp_path):
+    fake = _house()
+    la = _assets(tmp_path, fake, ROOM)
+    assert la.sync()[0]["status"] == "active"
+    a = la.registry.get("lake-bedroom")
+    assert (a.entity, a.name, a.tags) == ("room", "Bedroom", {"temperature": "lake/sensor.bedroom"})  # not the guest room's
+    _add_sensor(fake, "3")
+    assert la.sync()[0]["result"] == "unchanged"  # both are there: the one it reads stays
+    _remove(fake, "d1", "t1", "o1")
+    assert la.sync()[0]["result"] == "updated"
+    b = la.registry.get("lake-bedroom")
+    assert (b.entity, b.status, b.tags) == ("room", "active", {"temperature": "lake/sensor.new_3"})
+
+
+def test_a_place_with_two_sensors_waits_until_lattice_says_which_measures_it(tmp_path):
+    fake = _house()
+    _add_sensor(fake, "3")
+    la = _assets(tmp_path, fake, ROOM)
+    row = la.sync()[0]
+    assert row["status"] == "review" and "lake/sensor.bedroom, lake/sensor.new_3" in row["note"]
+    assert "lake/sensor.new_3" in la.sync()[0]["note"]  # still said on the next sync
+    fake.rels.append(("measures", "t3", "room"))
+    assert la.sync()[0]["status"] == "active"
+    assert la.registry.get("lake-bedroom").tags == {"temperature": "lake/sensor.new_3"}
+
+
+def test_where_narrows_a_places_sensors(tmp_path):
+    fake = _house()
+    _add_sensor(fake, "3", platform="eufy")
+    la = _assets(tmp_path, fake, ROOM | {"where": {"platform": "zha"}})
+    la.sync()
+    assert la.registry.get("lake-bedroom").tags == {"temperature": "lake/sensor.bedroom"}
+
+
+def test_one_sensor_reported_twice_is_one_sensor(tmp_path):
+    """Two integrations see the same sensor, and Lattice has merged its two devices into one."""
+    fake = _house()
+    fake.things["t1b"] = _sensor("bedroom_cloud", platform="ecobee")
+    fake.rels.append(("part_of", "t1b", "d1"))
+    la = _assets(tmp_path, fake, ROOM)
+    assert la.sync()[0]["status"] == "active"
+
+
+def test_a_sensors_own_place_wins_over_its_devices(tmp_path):
+    fake = _house()
+    fake.things["probe"] = _sensor("probe")  # part of the bedroom's device, but its probe is in the guest room
+    fake.rels += [("part_of", "probe", "d1"), ("located_in", "probe", "guest")]
+    _remove(fake, "t1")
+    la = _assets(tmp_path, fake, ROOM)
+    assert la.sync()[0]["status"] == "review"
+
+
+def _field() -> GraphLattice:
+    wells = {f"w{i}": ("well", f"field/GL-0{i}", {}, {"el": f"GL-0{i}"}) for i in range(1, 5)}
+    tags = {f"c{i}": ("tag", f"field/GL-0{i}.cp", {"attribute": "casing_p"}, {"scada": f"GL-0{i}.cp"}) for i in range(1, 5)}
+    return GraphLattice({"glc": ("station", "field/GLC", {}, {"el": "GLC"}), **wells, **tags},
+                        [("part_of", f"c{i}", f"w{i}") for i in range(1, 5)]
+                        + [("lift_gas_from", f"w{i}", "glc") for i in range(1, 4)])  # w4 isn't on the station
+
+
+def test_a_select_follows_the_register(tmp_path):
+    fake = _field()
+    la = _assets(tmp_path, fake,
+                 {"select": {"kind": "well", "lift_gas_from": "el=GLC"}, "id": "{name}", "limits": {"casing_p": {"low": 920}}},
+                 {"entity": "el=GL-02", "id": "gl-02", "limits": {"casing_p": {"low": 800}}},  # its own entry wins
+                 tag_scheme="scada", role_attribute="attribute")
+    assert {r["asset"]: r["status"] for r in la.sync()} == {"gl-01": "active", "gl-02": "active", "gl-03": "active"}
+    assert la.registry.get("gl-02").setpoints == {"casing_p": {"low": 800}}
+    assert la.registry.get("gl-01").tags == {"casing_p": "GL-01.cp"}
+    fake.rels.append(("lift_gas_from", "w4", "glc"))
+    fake.rels.remove(("lift_gas_from", "w3", "glc"))
+    assert {r["asset"]: r["result"] for r in la.sync()} == {
+        "gl-01": "unchanged", "gl-02": "unchanged", "gl-04": "added", "gl-03": "paused"}
+
+
+@pytest.mark.parametrize("asset", [{}, {"entity": "a=1", "place": "b=2"}, {"select": {"lift_gas_from": "a=1"}},
+                                   {"select": {"kind": "well"}, "id": "same-for-all"}])
+def test_an_asset_entry_names_things_one_way(tmp_path, asset):
+    p = tmp_path / "assets.yaml"
+    p.write_text(json.dumps({"lattice": {"url": "http://x"}, "assets": [asset]}))
+    with pytest.raises(ValueError, match="assets\\[0\\]"):
+        LatticeAssetConfig.load(str(p))

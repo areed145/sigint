@@ -8,6 +8,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - A limit's alert carries `reading`: the value past the limit, its unit from Lattice, the limit and since when, so a page can say "57 °F, below 60" (#63).
+- `0` in the terminal console goes to another piece's, in the same browser tab, once `OPS_OS_LINKS` says where the pieces are
+  (areed145/relay#193, #62). A phone's key bar has a button for it.
+- `GET /healthz` answers `{"ok": true}`, as every Ops OS piece does, so Conn can show Sigint's health (#62).
 - `PUT /ops/setups/<site>`: a site's assets and alarm records over the API, checked whole, read from Lattice at once and kept, with no file and no restart. A site's records judge only its own assets. The files keep working (areed145/relay#115).
 - `forecast` on a Lattice asset: Sigint opens a `forecast:<role>` alert when a tag's recent trend crosses a threshold within a horizon, hours before the limit alarms, with `time_to_threshold_s` on the alert. A limit and its forecast are one problem: whichever alerts second is marked as the other's consequence. The new `trend_forecast` detector behind it needs no history (areed145/relay#114).
 - `silent_after` on a Lattice asset's limit: Sigint opens a `silent:<role>` event when the sensor has sent nothing for that long, and closes it when readings return. It covers a sensor that never reported, and a place left without one (areed145/relay#154).

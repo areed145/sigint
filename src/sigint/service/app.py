@@ -291,6 +291,11 @@ def create_app(service: core.MonitorService | None = None) -> FastAPI:
     def health():
         return {"status": "ok", "version": __version__}
 
+    @app.get("/healthz", include_in_schema=False)
+    def healthz():
+        """The same question every Ops OS piece answers, for Conn and for health checks."""
+        return {"ok": True}
+
     @app.get("/detectors", dependencies=deps, **route("GET /detectors"))
     def detectors():
         return core.catalogue()

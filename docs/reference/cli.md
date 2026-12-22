@@ -85,6 +85,9 @@ sigint serve --source "pi+https://pi.example.com/piwebapi?auth=kerberos" --every
 | `--lattice-assets FILE` | Read the assets named in this file from Lattice at start and every `refresh` (else `SIGINT_LATTICE_ASSETS`; see [Sigint in Ops OS](../explanation/ops-os.md)) |
 | `--once` | Make one pass, print the run report as JSON and exit: 0, or 2 if an asset failed. Needs `--source` |
 
+`OPS_OS_LINKS` says where a person opens each piece of Ops OS, such as `conn=:8110,relay=:8096`, for the console's
+[`0` key](https://areed145.github.io/relay/reference/console/#going-to-another-piece). Every piece takes the same value.
+
 `SIGINT_API_KEY`, when set, protects the API (send `X-API-Key`) the UI (open `/ui?key=…` once) and the
 console at `/` (a browser is asked for it once). The Docker image
 runs `sigint serve`; see [Deployment](../how-to/deploy.md).

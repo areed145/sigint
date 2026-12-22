@@ -262,6 +262,7 @@ setting; nothing on the plant changes. On a plain `--file`, Tune back-tests the 
 | `x` | Explore the highlighted asset or the `--file` |
 | `n` | Onboard assets: source, review, fit |
 | `p` | Start or stop the scheduler inside the console |
+| `0` | Go to another piece of Ops OS, once `OPS_OS_LINKS` [says where they are](https://areed145.github.io/relay/reference/console/#going-to-another-piece) |
 | `r` | Refresh now |
 | `?` | The keys |
 | `q` | Quit |

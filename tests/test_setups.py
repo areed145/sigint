@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from typing import Any
@@ -337,3 +338,19 @@ def test_an_asset_that_a_person_paused_stays_with_its_site(state):
     assert {r["result"] for r in got["assets"]} == {"error"}
     a = s.registry.get("bedroom")
     assert a.source["setup"] == "lake" and a.status == "paused"
+
+
+def test_the_assets_file_takes_over_from_a_setup_that_is_gone_but_not_from_one_that_names_it(state, tmp_path):
+    p = tmp_path / "assets.yaml"
+    p.write_text(json.dumps({"lattice": {"url": "http://lattice"}, "assets": [ROOM]}))
+    file = LatticeAssets.from_file(str(p), state)
+    file.fetch = _house()
+    s = _setups(state)
+    s.put("lake", {"assets": [ROOM]})
+    s.registry.set_status("bedroom", "paused")
+    assert "already in lake's setup" in file.sync()[0]["note"]
+    s.remove("lake")
+    s.registry.set_status("bedroom", "paused")  # paused again by a person: nobody marks it as dropped any more
+    assert file.sync()[0]["result"] == "updated"
+    a = s.registry.get("bedroom")
+    assert "setup" not in a.source and a.status == "paused"

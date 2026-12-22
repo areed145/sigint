@@ -1131,15 +1131,41 @@ def test_an_asset_that_a_person_paused_stays_paused(tmp_path):
     spec = la.cfg.assets.pop()
     la.sync()
     la.cfg.assets.append(spec)  # it left, and came back
+    assert "paused by a person" in la.sync()[0]["note"]
     la.sync()
-    la.sync()
-    assert status() == "paused"
+    assert status() == "paused" and not la.registry.get("lake-bedroom").dropped
     la.registry.set_status("lake-bedroom", "active")
     la.sync()
     assert status() == "active"
     before = la.registry.get("lake-bedroom").cursor
     assert run(5) == []  # the same alert, open all along
     assert la.registry.get("lake-bedroom").cursor > before
+    la.cfg.assets[0]["limits"] = {"temperature": {"low": 72}}
+    assert la.sync()[0]["status"] == "active" and status() == "active"
+
+
+def test_a_pause_or_a_resume_during_a_sync_is_kept(tmp_path, monkeypatch):
+    la, *_ = _cold_room(tmp_path)
+    spec = la.cfg.assets.pop()
+    la.registry.set_status("lake-bedroom", "paused")
+    la.sync()
+    la.cfg.assets.append(spec)
+    read = la.upstream_of
+
+    def meanwhile(status: str) -> None:
+        def upstream_of(eid: str, known: list[str]) -> list[str]:
+            la.registry.set_status("lake-bedroom", status)
+            return read(eid, known)
+
+        monkeypatch.setattr(la, "upstream_of", upstream_of)
+
+    meanwhile("active")
+    la.sync()
+    assert la.registry.get("lake-bedroom").status == "active"
+    meanwhile("paused")
+    spec["limits"] = {"temperature": {"low": 72}}
+    la.sync()
+    assert la.registry.get("lake-bedroom").status == "paused"
 
 
 def test_a_pause_during_a_run_is_kept(tmp_path):

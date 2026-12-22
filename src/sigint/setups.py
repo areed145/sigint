@@ -187,13 +187,13 @@ class Setups:
             if setup.get("refresh"):
                 _duration("refresh", setup["refresh"])
             reader = LatticeAssets(cfg, self.registry, self.monitors, fetch=self.fetch, setup=site,
-                                   holder=lambda a: self._holder(a, site))  # fmt: skip
+                                   holder=lambda a: self.holder(a, site))  # fmt: skip
             kept = (setup, reader)
         return kept[1]
 
-    def _holder(self, a: Asset, site: str) -> str | None:
-        """Who else has an asset, or None when ``site`` may take it: it is new, its own, or whoever it came from no
-        longer names it. One that didn't come from Lattice is a person's, paused or not."""
+    def holder(self, a: Asset, site: str | None) -> str | None:
+        """Who else has an asset, or None when ``site`` (None: the assets file) may take it: it is new, its own,
+        or whoever it came from no longer names it. One that didn't come from Lattice is a person's, paused or not."""
         other = a.source.get("setup")
         if other == site:
             return None
@@ -213,7 +213,7 @@ class Setups:
         ids |= {i: f"{s.site}'s setup" for s in others if s.site != site for i in _ids(s.setup.get("assets") or [])}
         for i in _ids(setup.get("assets") or []):
             old = self.registry.get(i)
-            if had := ids.get(i) or (self._holder(old, site) if old is not None else None):
+            if had := ids.get(i) or (self.holder(old, site) if old is not None else None):
                 raise LookupError(f"asset {i!r} is already in {had}")
         try:
             books = self.books() or [AlarmBook.load()]

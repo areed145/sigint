@@ -203,6 +203,11 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
     def take_down(site: str):
         return guard(ops.setups.remove, site).to_dict()
 
+    @r.get("/readings", summary="What a thing in Lattice has for an alarm to watch: each reading's role, unit, value now "
+                                "and range in the last day")
+    def readings(entity: Annotated[str, Query(description="A Lattice reference or id")], namespace: str | None = None):
+        return guard(ops.readings, entity, namespace)
+
     @r.get("/alarms", summary="The alarms made one at a time, and whether each is being watched")
     def alarms():
         return ops.setups.alarms()

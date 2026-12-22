@@ -219,3 +219,43 @@ def test_the_route(state, tmp_path, monkeypatch):
     assert len(c.post("/ops/alarms/try?since=7D", json=DAMP).json()["times"]) == 3
     assert c.post("/ops/alarms/try?since=99D", json=DAMP).status_code == 422
     assert c.get("/ops/alarms").json() == []
+
+
+def test_a_burst_that_was_over_before_isnt_the_start(state):
+    """Two bursts just before the first run: only the one that is still going is sent, so its start is its own."""
+    since = END - pd.Timedelta("1D")
+    s = _week()
+    for a, b in ((-50, -45), (-5, 40)):
+        s[(s.index >= since + pd.Timedelta(minutes=a)) & (s.index < since + pd.Timedelta(minutes=b))] = 90
+    alarm = DAMP | {"limit": {"high": 80}}
+    [got] = _setups(state).try_alarm(alarm, _Source(s), since="1D", until=END)["times"]
+    assert got["start"].startswith("2026-12-19T23:55") and got["end"].startswith("2026-12-20T00:39")
+
+
+def test_what_a_thing_has_to_watch(state):
+    both = pd.DataFrame({TAG: _week(), f"{TAG}_occupancy": float("nan")})
+    both.iloc[-3000, 1] = 1.0  # last heard of two days ago
+
+    class Source:
+        name = "fake"
+
+        def read(self, tags: list[str], start: Any, end: Any) -> pd.DataFrame:
+            return both[(both.index >= start) & (both.index <= end)][tags]
+
+        def last(self, tags: list[str], before: Any, after: Any = None) -> pd.DataFrame:
+            return both[both.index < before][tags].dropna().tail(1)
+
+    s, d1 = _setups(state), "ha_device=lake/x"
+    s.fetch.things["d1"] = ("device", "lake/Bedroom Sensor", {}, {"ha_device": "lake/x"})
+    got = s.readings(d1, Source(), now=END)
+    assert got["name"] == "lake/Bedroom Sensor" and got["site"] == "lake"
+    occupancy, temperature = got["readings"]
+    assert (occupancy["role"], occupancy["now"], occupancy["steps"]) == ("occupancy", 1.0, True)
+    assert (temperature["role"], temperature["steps"]) == ("temperature", False)
+    assert 69 <= temperature["low"] <= temperature["now"] <= temperature["high"] <= 71
+    assert all(r["now"] is None for r in s.readings(d1)["readings"])  # no historian
+    assert s.registry.all() == [] and s._readers == {}
+    with pytest.raises(KeyError, match="no single entity"):
+        s.readings("ha_device=lake/y")
+    with pytest.raises(ConnectionError, match="Lattice"):
+        _setups(state, _down).readings(d1)

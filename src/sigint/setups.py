@@ -382,6 +382,48 @@ class Setups:
             raise ConnectionError(f"it couldn't be tried: {row.get('note') or row['result']}")
         return {"class": record.cls, "priority": record.priority, **times_off(asset, store, source, since, until, every)}
 
+    def readings(self, entity: str, source: Any = None, now: Any = None, namespace: str | None = None) -> dict[str, Any]:
+        """What a thing in Lattice has to watch: each of its readings by the role an alarm names it by, with what it is now
+        and was in the last day when there is a historian (``source``). ``steps`` says it is only ever 0 or 1, such as a
+        door."""
+        from .runner import read_history
+
+        where = self._where() | ({"namespace": namespace} if namespace else {})
+        reader = self._reader(key_of("readings"), {**where, "assets": [{"entity": entity, "id": "readings"}]})
+        try:
+            eid = reader.resolve(entity)
+            if eid is None:
+                raise KeyError(f"Lattice has no single entity for {entity}")
+            ent, tags = reader.tags_of(eid)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise KeyError(f"Lattice has no {entity}") from e
+            raise ConnectionError(f"Lattice can't be read: {e}") from e
+        except OSError as e:
+            raise ConnectionError(f"Lattice can't be read: {e}") from e
+        rows = {role: {"role": role, "tag": tag, "unit": reader._units.get(tag), "now": None, "at": None, "low": None,
+                       "high": None, "steps": False} for role, tag in sorted(tags.items())}  # fmt: skip
+        if source is not None and tags:
+            end = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC")
+            wanted = sorted(set(tags.values()))
+            try:
+                day = read_history(source, wanted, since="1D", until=end)
+                quiet = [t for t in wanted if t not in day or day[t].dropna().empty]
+                last = getattr(source, "last", None)
+                older = last(quiet, end) if last is not None and quiet else pd.DataFrame()
+            except Exception as e:  # any source error
+                raise ConnectionError(f"the historian can't be read: {type(e).__name__}: {e}"[:300]) from e
+            for row in rows.values():
+                frame = older if row["tag"] in quiet else day
+                s = pd.to_numeric(frame[row["tag"]], errors="coerce") if row["tag"] in frame else pd.Series(dtype=float)
+                s = s[s.abs() < math.inf].dropna().sort_index()
+                if len(s):
+                    row |= {"now": float(s.iloc[-1]), "at": pd.Timestamp(s.index[-1]).isoformat(), "low": float(s.min()),
+                            "high": float(s.max()), "steps": not row["unit"] and bool(s.isin([0, 1]).all())}  # fmt: skip
+        sites = {t.split("/", 1)[0] for t in tags.values() if "/" in t}
+        return {"entity": str(ent.get("id") or eid), "name": str(ent.get("name") or eid), "namespace": reader.cfg.namespace,
+                "site": sites.pop() if len(sites) == 1 else None, "readings": list(rows.values())}  # fmt: skip
+
     def _where(self) -> dict[str, str]:
         """Where in Lattice an alarm looks when it doesn't say: where the assets file does."""
         lat = self.lattice

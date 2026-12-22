@@ -141,13 +141,20 @@ class Ops:
 
     def try_alarm(self, alarm: dict[str, Any], since: str = "7D") -> dict[str, Any]:
         """When an alarm would have gone off in the past ``since``, at the pace the scheduler runs."""
-        if not self.source:
+        source = self._historian()
+        if source is None:
             raise LookupError("this Sigint reads no historian, so there is no past to try an alarm on")
+        every = str((self.scheduler() or {}).get("every") or "15min")
+        return self.setups.try_alarm(alarm, source, since=since, until=self.now, every=every)
+
+    def readings(self, entity: str, namespace: str | None = None) -> dict[str, Any]:
+        """What a thing in Lattice has for an alarm to watch."""
+        return self.setups.readings(entity, self._historian(), now=self.now, namespace=namespace)
+
+    def _historian(self) -> Any:
         from .runner import source_from_url
 
-        every = str((self.scheduler() or {}).get("every") or "15min")
-        source = source_from_url(self.source) if isinstance(self.source, str) else self.source
-        return self.setups.try_alarm(alarm, source, since=since, until=self.now, every=every)
+        return source_from_url(self.source) if isinstance(self.source, str) and self.source else self.source or None
 
     def scheduler(self) -> dict | None:
         return self.scheduler_status() if callable(self.scheduler_status) else None

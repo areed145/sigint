@@ -65,6 +65,55 @@ class SetupBody(BaseModel):
     records: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class LimitBody(BaseModel):
+    """A value outside a range: below ``low`` or above ``high``, for ``on_delay``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    low: float | None = None
+    high: float | None = None
+    on_delay: str | None = Field(None, examples=["10min"], description="How long it has to stay outside")
+    holds: bool = Field(False, description="For a tag that reports only when it changes, such as a door")
+
+
+class ForecastBody(BaseModel):
+    """A trend on course to pass ``low`` or ``high`` within ``horizon``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    low: float | None = None
+    high: float | None = None
+    horizon: str = Field(examples=["6h"])
+    window: str | None = Field(None, description="How much of the past the trend is read from; a quarter of the horizon")
+    on_delay: str | None = None
+
+
+class AlarmBody(BaseModel):
+    """One alarm: the reading it watches, the one thing that is wrong with it, and what that means."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entity: str | None = Field(None, examples=["ha_entity=lake/binary_sensor.front_door"],
+                               description="What it watches: a Lattice reference or id. This or place")
+    place: str | None = Field(None, description="Where it watches: the one sensor there with this role")
+    where: dict[str, Any] | None = Field(None, description="Attributes that say which of a place's sensors")
+    role: str = Field(examples=["door"], description="Which of its readings, such as temperature")
+    site: str | None = Field(None, description="Its Relay site; its tag's when left out")
+    namespace: str | None = Field(None, description="The Lattice namespace it is in; the assets file's when left out")
+    tag_scheme: str | None = None
+    role_attribute: str | None = None
+    limit: LimitBody | None = None
+    silent_after: str | None = Field(None, examples=["6h"], description="It has sent nothing for this long")
+    forecast: ForecastBody | None = None
+    summary: str = Field(examples=["The front door has been open for 10 minutes"], description="What a page starts with")
+    cause: str = ""
+    consequence: str = ""
+    severity: str | None = Field(None, description="minor, major or severe; major when left out")
+    response: str = Field("", description="What to do about it. Without one it is an alert, not an alarm")
+    respond_within: str | None = Field(None, examples=["30min"])
+    class_: str | None = Field(None, alias="class", description="alarm, alert or event; from the response when left out")
+
+
 def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
     """The ``/ops`` API over ``ops``: JSON for scripts and CI, and the console's calls for ``sigint --connect``."""
     r = APIRouter(prefix="/ops", tags=["Operations"], dependencies=[Depends(auth)] if auth else [])
@@ -76,6 +125,8 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
             raise HTTPException(404, str(e.args[0] if e.args else e)) from e
         except LookupError as e:
             raise HTTPException(409, str(e.args[0] if e.args else e)) from e
+        except ConnectionError as e:
+            raise HTTPException(502, str(e.args[0] if e.args else e)) from e
         except ValueError as e:
             raise HTTPException(422, str(e.args[0] if e.args else e)) from e
 
@@ -151,6 +202,29 @@ def ops_router(ops: Ops, auth: Any = None) -> APIRouter:
     @r.delete("/setups/{site}", summary="Take a site's setup away; its assets are paused and keep their history")
     def take_down(site: str):
         return guard(ops.setups.remove, site).to_dict()
+
+    @r.get("/alarms", summary="The alarms made one at a time, and whether each is being watched")
+    def alarms():
+        return ops.setups.alarms()
+
+    @r.post("/alarms/try", summary="When an alarm that isn't saved would have gone off in the past (since, up to 31D). "
+                                   "Nothing is saved or sent")
+    def try_alarm(body: AlarmBody, since: str = "7D"):
+        return guard(ops.try_alarm, body.model_dump(by_alias=True, exclude_unset=True), since=since)
+
+    @r.get("/alarms/{alarm_id}", summary="One alarm, with the version to send back when changing it")
+    def alarm(alarm_id: str):
+        return guard(ops.setups.alarm, alarm_id)
+
+    @r.put("/alarms/{alarm_id}", summary="Add an alarm, or change the version of it you name (dry_run only checks). "
+                                         "409 when someone changed it since")
+    def put_alarm(alarm_id: str, body: AlarmBody, version: int | None = None, dry_run: bool = False):
+        sent = body.model_dump(by_alias=True, exclude_unset=True)
+        return guard(ops.setups.put_alarm, alarm_id, sent, version=version, dry_run=dry_run)
+
+    @r.delete("/alarms/{alarm_id}", summary="Take the version of an alarm you name away; its history is kept")
+    def remove_alarm(alarm_id: str, version: int):
+        return guard(ops.setups.remove_alarm, alarm_id, version)
 
     @r.get("/runs", summary="The run log, newest first")
     def runs(n: Annotated[int, Query(ge=1, le=1000)] = 50):

@@ -153,6 +153,9 @@ class AlarmRecord:
         return cls(**{k: v for k, v in d.items() if k in known})
 
 
+ALARM = "alarm:"  # starts the ``setup`` of an alarm made on its own (sigint.single_alarms)
+
+
 @dataclass
 class AlarmBook:
     """Every alarm record, and the KPI targets."""
@@ -180,6 +183,8 @@ class AlarmBook:
     def find(self, **fields: Any) -> AlarmRecord | None:
         """The first record that matches ``asset``, ``monitor``, ``entity``, ``kind`` and the like."""
         mine = self.owner(str(fields.get("asset"))) if self.owner else None
+        if mine is not None and mine.startswith(ALARM):  # it was made with its own record: a general one doesn't speak for it
+            return next((r for r in self.records if r.setup == mine and r.matches(fields)), None)
         return next((r for r in self.records if r.setup in (None, mine) and r.matches(fields)), None)
 
     def classify(self, **fields: Any) -> dict[str, Any]:

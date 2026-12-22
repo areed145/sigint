@@ -113,6 +113,70 @@ missing, such as a limit with no tag. `?dry_run=true` checks the setup and chang
 [Onboard a site](https://areed145.github.io/relay/how-to/onboard-a-site/) sends this along with what the other pieces
 need.
 
+## One alarm on its own
+
+A setup suits a folder in Git. A person changing one alarm on a phone shouldn't have to send the whole site, so Sigint
+also takes one alarm at a time:
+
+```bash
+curl -X PUT http://sigint:8000/ops/alarms/front-door-open -H "X-API-Key: $SIGINT_API_KEY" \
+  -H "Content-Type: application/json" -d @front-door-open.json
+```
+
+```json
+{"entity": "ha_entity=lake/binary_sensor.front_door", "role": "door",
+ "limit": {"high": 0.5, "on_delay": "10min", "holds": true},
+ "summary": "The front door has been open for 10 minutes",
+ "consequence": "The heat gets out", "response": "Close it, or ask who is there",
+ "respond_within": "30min", "severity": "major"}
+```
+
+It watches one reading (`role`) of an `entity` or a `place`, and exactly one thing is wrong with it:
+
+| Field | It goes off when |
+|---|---|
+| `limit` | the value is below `low` or above `high` for `on_delay` |
+| `silent_after` | the sensor has sent nothing for that long |
+| `forecast` | its trend is on course to pass `low` or `high` within `horizon` |
+
+Two things wrong are two alarms, because what to do about a cold room isn't what to do about a dead sensor. The rest is
+its alarm record; one with no `response` is an alert rather than an alarm.
+
+- **A change names the version it changes**: `PUT /ops/alarms/<id>?version=3`. If someone changed it first, Sigint answers
+  409 and keeps theirs. Without a version it only adds. Sending the same alarm again changes nothing.
+- **Alarms are kept beside the setups.** Sending a site's setup, or taking it away, leaves them as they are.
+- **Lattice has to have what it watches.** An unknown thing or role is refused with 422, and 502 means Lattice can't be
+  read. Nothing is saved then. `?dry_run=true` makes the same checks and saves nothing.
+- **Each has an asset of its own**, `alarm-<id>`, so changing one never disturbs another. Its record comes before the
+  records file's.
+- **An open alert goes on when you change the limit or the words.** When you change what the alarm watches, or it becomes an
+  alarm where it was an alert, the open one closes with `reason: monitor_removed` and what is wrong now opens a new one.
+- `DELETE /ops/alarms/<id>?version=3` takes it away. Its history stays, and an open alert closes at the next run.
+- `GET /ops/alarms` lists them with their versions and whether each is being watched.
+
+### Try it on the past
+
+`POST /ops/alarms/try?since=7D` takes the same body and says when the alarm would have gone off, before it is saved:
+
+```json
+{"class": "alarm", "priority": "high", "since": "2026-12-14T06:00:00+00:00", "until": "2026-12-21T06:00:00+00:00", "every_s": 900.0,
+ "times": [{"at": "2026-12-18T01:15:00+00:00", "start": "2026-12-18T01:00:00+00:00", "end": "2026-12-18T03:00:00+00:00"}],
+ "readings": {"count": 10081, "first": "2026-12-14T06:00:00+00:00", "last": "2026-12-21T06:00:00+00:00", "unit": "°F",
+              "drawn": [["2026-12-14T06:00:00+00:00", 69.8, 70.4]]}}
+```
+
+Each of `times` is an alert Sigint would have sent: `at` is when, `start` is when that stretch of trouble began, and `end` is
+null when it is still going on. One that comes back within the hour is sent again, so it has an entry for each stretch.
+`drawn` has the lowest and highest reading of each stretch of time, enough for a small chart. Check `readings.first` before you
+trust a quiet result: a sensor added yesterday has no week to try.
+
+The alarm runs as it does live, on what the historian holds (an hour to 31 days), at the scheduler's times. Over a long
+stretch it skips some of those, and `every_s` says how far apart they were: a trend is tried every half hour over a week,
+because it is slow to work out. Nothing is saved, published or paged, and one alarm is tried at a time (409 when another takes
+too long). A knock-on isn't marked: it is one alarm on its own.
+
+Sigint doesn't say who hears about an alarm. That is Dispatch's.
+
 ## Forecasts
 
 A limit says nothing about a slow problem until it is crossed. `forecast` watches the trend, so the alert comes while

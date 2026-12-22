@@ -1,0 +1,221 @@
+"""When an alarm that isn't saved would have gone off in the past (areed145/relay#198)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+from test_ops_os import _house
+from test_setups import _down, _setups
+from test_single_alarms import DAMP
+
+from sigint import tryout
+from sigint.events import EventLog
+from sigint.runner import Runner
+
+END = pd.Timestamp("2026-12-21 00:00", tz="UTC")
+TAG = "lake/sensor.bedroom"
+
+
+@pytest.fixture
+def state(tmp_path, monkeypatch) -> str:
+    monkeypatch.setenv("LATTICE_URL", "http://lattice")
+    monkeypatch.delenv("SIGINT_ALARMS", raising=False)
+    return f"sqlite:///{tmp_path}/s.db"
+
+
+def _week(**spans: tuple[str, str, float]) -> pd.Series:
+    """Eight days a minute apart at about 70, with each span at a value of its own."""
+    idx = pd.date_range(END - pd.Timedelta("8D"), END, freq="1min")
+    s = pd.Series(70 + np.sin(np.arange(len(idx)) / 200), index=idx)
+    for a, b, v in spans.values():
+        s[(s.index >= pd.Timestamp(a, tz="UTC")) & (s.index < pd.Timestamp(b, tz="UTC"))] = v
+    return s
+
+
+class _Source:
+    name = "fake"
+
+    def __init__(self, s: pd.Series, last: bool = False) -> None:
+        self.s, self.reads = s, 0
+        if last:
+            self.last = lambda tags, before, after=None: s[s.index < before].tail(1).to_frame(TAG)
+
+    def read(self, tags: list[str], start: Any, end: Any) -> pd.DataFrame:
+        self.reads += 1
+        return self.s[(self.s.index >= start) & (self.s.index <= end)].to_frame(TAG)
+
+
+HOT = {
+    "long": ("2026-12-18 06:00", "2026-12-18 08:00", 90.0),
+    "short": ("2026-12-19 06:00", "2026-12-19 06:05", 90.0),  # over before its delay
+    "twice": ("2026-12-20 01:00", "2026-12-20 02:00", 95.0),
+    "again": ("2026-12-20 02:20", "2026-12-20 03:00", 95.0),  # within the gap that is one event
+}
+
+
+def _live(state: str, alarm: dict[str, Any], source: _Source, since: str = "3D", end: pd.Timestamp = END) -> list[Any]:
+    """When the live alarm opens an alert over the same stretch, and the start of the event it is about."""
+    s, sent = _setups(state), []
+
+    class Sink:
+        def send(self, a: Any) -> None:
+            if a.transition == "open":
+                sent.append((now.isoformat(), pd.Timestamp(a.start).isoformat()))
+
+    s.put_alarm("hot", alarm)
+    a = s.registry.get("alarm-hot")
+    start = END - pd.Timedelta(since)
+    a.watched_since = a.created = start.timestamp()
+    s.registry.put(a)
+    r = Runner(s.registry, s.monitors, source, events=EventLog.from_url(state, sinks=[Sink()]))
+    for now in pd.date_range(start, END, freq="15min")[1:]:
+        r.run_once(now=now)
+    return sent
+
+
+@pytest.mark.parametrize(
+    ("alarm", "source", "n"),
+    [
+        (DAMP, _Source(_week(**HOT)), 3),
+        (DAMP | {"limit": {"high": 80, "on_delay": "10min", "holds": True}}, _Source(_week(**HOT)[::7], last=True), 3),
+        (DAMP | {"limit": None, "silent_after": "3h"},
+         _Source(_week()[lambda s: (s.index < "2026-12-19 00:00+00:00") | (s.index > "2026-12-19 09:00+00:00")]), 1),
+    ],
+)  # fmt: skip
+def test_it_says_what_the_live_alarm_would_have_sent(state, alarm, source, n):
+    got = _setups(state).try_alarm(alarm, source, since="3D", until=END)
+    live = _live(state, alarm, source)
+    assert [t["at"] for t in got["times"]] == [at for at, _ in live] and len(live) == n
+    # one that opens again is the same event live, so its alert says when that began; here it is when it came back
+    assert all(t["start"] == start or t["start"].startswith("2026-12-20T02:2") for t, (_, start) in zip(got["times"], live))
+    assert all(t["end"] and t["at"] >= t["start"] for t in got["times"])
+
+
+def test_one_that_comes_and_goes_has_each_stretch(state):
+    """Two bursts between two runs are one event, which closes and opens again in the one run."""
+    day = "2026-12-19 "
+    s = _week(
+        a=(day + "06:01", day + "06:04", 90.0), b=(day + "06:08", day + "06:20", 90.0), c=(day + "07:01", day + "07:20", 90.0)
+    )
+    alarm = DAMP | {"limit": {"high": 80}}
+    got = _setups(state).try_alarm(alarm, _Source(s), since="3D", until=END)["times"]
+    want = [("06:15", "06:01", "06:03"), ("06:15", "06:08", "06:19"), ("07:15", "07:01", "07:19")]
+    assert [tuple(t[k][11:16] for k in ("at", "start", "end")) for t in got] == want
+    assert [t["at"] for t in got] == [at for at, _ in _live(state, alarm, _Source(s))]
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_the_runs_it_skips_change_nothing(state, monkeypatch, seed):
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range(END - pd.Timedelta("4D"), END, freq=["1min", "10min", "17min"][seed % 3])
+    s = pd.Series(70.0, index=idx)[rng.random(len(idx)) > 0.1 * (seed % 2)]
+    for at, hours in zip(rng.uniform(0, 90, 6), rng.exponential(5, 6), strict=True):
+        a = idx[0] + pd.Timedelta(hours=at)
+        s[(s.index >= a) & (s.index < a + pd.Timedelta(hours=hours))] = 90
+    alarm = DAMP | {"limit": {"high": 80, "on_delay": ["0min", "10min", "2h"][seed // 2]}}
+    quick = _setups(state).try_alarm(alarm, _Source(s), since="2D", until=END)
+    monkeypatch.setattr("sigint.tryout._busy", lambda v, limit, start, runs: np.ones(len(runs), bool))
+    monkeypatch.setattr("sigint.tryout._steady", lambda v, limit, start, runs, step: np.zeros(len(runs), bool))
+    assert quick == _setups(state).try_alarm(alarm, _Source(s), since="2D", until=END) and quick["times"]
+
+
+def test_runs_are_on_the_clock_and_one_try_at_a_time(state, monkeypatch):
+    s = _week()[lambda x: (x.index <= "2026-12-19 00:00+00:00") | (x.index > "2026-12-19 03:05+00:00")]
+    quiet = DAMP | {"limit": None, "silent_after": "3h"}
+    for off in ("0min", "2min", "7min"):
+        got = _setups(state).try_alarm(quiet, _Source(s), since="3D", until=END - pd.Timedelta(off))
+        assert [t["at"][:16] for t in got["times"]] == ["2026-12-19T03:00"]
+    assert _setups(state).try_alarm(DAMP, _Source(s), since="31D", until=END)["every_s"] == 45 * 60
+    monkeypatch.setattr("sigint.tryout.WAIT", 0.01)
+    with tryout._turn, pytest.raises(LookupError, match="another alarm"):
+        _setups(state).try_alarm(DAMP, _Source(s), until=END)
+
+
+def test_a_door_last_heard_of_long_ago_is_asked_for_once(state):
+    source, asked = _Source(pd.Series([1.0], index=[END - pd.Timedelta("40D")])), []
+
+    def last(tags: list[str], before: Any, after: Any = None) -> pd.DataFrame:
+        asked.append(before)
+        return source.s[source.s.index < before].to_frame(TAG)
+
+    source.last = last
+    door = DAMP | {"limit": {"high": 0.5, "on_delay": "10min", "holds": True}}
+    assert len(_setups(state).try_alarm(door, source, until=END)["times"]) == 1 and len(asked) == 1
+
+
+def test_a_trend_is_tried_too(state):
+    s = _week()
+    ramp = (s.index >= "2026-12-19 00:00+00:00") & (s.index < "2026-12-19 12:00+00:00")
+    s[ramp] = np.linspace(70, 79, ramp.sum())
+    alarm = DAMP | {"limit": None, "forecast": {"high": 80, "horizon": "3h", "on_delay": "15min"}}
+    got = _setups(state).try_alarm(alarm, _Source(s), since="3D", until=END)
+    assert got["times"] and got["times"][0]["start"].startswith("2026-12-19")
+
+
+def test_what_was_open_before_and_what_still_is(state):
+    source = _Source(_week(a=("2026-12-13 20:00", "2026-12-14 04:00", 90.0), b=("2026-12-20 22:00", "2026-12-22 00:00", 90.0)))
+    first, last = _setups(state).try_alarm(DAMP, source, until=END)["times"]
+    assert first["end"].startswith("2026-12-14T03:59") and last["end"] is None  # it is still going on
+
+
+def test_nothing_is_saved_or_sent(state):
+    s = _setups(state)
+    week = _week(**HOT)
+    week.iloc[-50] = np.inf  # not a number that JSON has
+    got = s.try_alarm(DAMP, _Source(week), until=END)
+    assert s.alarms() == [] and s.registry.all() == [] and s._readers == {} and s.monitors.keys() == []
+    assert EventLog.from_url(state).all() == []
+    assert (got["class"], got["priority"]) == ("alarm", "normal")
+    r = got["readings"]
+    assert r["count"] == 7 * 24 * 60 + 1 and len(r["drawn"]) <= 301 and max(hi for _, _, hi in r["drawn"]) == 95
+
+
+def test_little_or_no_past_is_said(state):
+    few = _setups(state).try_alarm(DAMP, _Source(_week()[-60:]), until=END)
+    assert few["times"] == [] and few["readings"]["count"] == 60 and few["readings"]["first"].startswith("2026-12-20T23")
+    none = _setups(state).try_alarm(DAMP, _Source(_week()[:0]), until=END)
+    assert none["readings"] == {"count": 0, "first": None, "last": None, "unit": None, "drawn": []}
+
+
+def test_what_cant_be_tried_is_refused(state):
+    s = _setups(state)
+    for bad in ("soon", "7", "0D", "60D", "", "100ns"):
+        with pytest.raises(ValueError, match="since"):
+            s.try_alarm(DAMP, _Source(_week()), since=bad, until=END)
+    with pytest.raises(ValueError):
+        s.try_alarm(DAMP | {"limit": {}}, _Source(_week()), until=END)
+
+    with pytest.raises(ValueError, match="can't be watched"):
+        s.try_alarm(
+            DAMP | {"limit": None, "forecast": {"high": 80, "horizon": "3h", "window": "1ns"}}, _Source(_week()), until=END
+        )
+
+    class Broken(_Source):
+        def read(self, *a: Any) -> pd.DataFrame:
+            raise TimeoutError("slow")
+
+    with pytest.raises(ConnectionError, match="historian can't be read"):
+        s.try_alarm(DAMP, Broken(_week()), until=END)
+    with pytest.raises(ConnectionError, match="Lattice"):
+        _setups(state, _down).try_alarm(DAMP, _Source(_week()), until=END)
+
+
+def test_the_route(state, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from sigint.headless import build
+
+    monkeypatch.delenv("SIGINT_API_KEY", raising=False)
+    h = build(state)
+    h.ops.setups.fetch = _house()
+    assert TestClient(h.app).post("/ops/alarms/try", json=DAMP).status_code == 409  # it reads no historian
+    _week(**HOT).rename_axis("timestamp").to_frame(TAG).to_csv(tmp_path / "d.csv")
+    h = build(state, source=f"file:{tmp_path}/d.csv")
+    h.ops.setups.fetch, h.ops.now = _house(), END
+    c = TestClient(h.app)
+    assert len(c.post("/ops/alarms/try?since=7D", json=DAMP).json()["times"]) == 3
+    assert c.post("/ops/alarms/try?since=99D", json=DAMP).status_code == 422
+    assert c.get("/ops/alarms").json() == []

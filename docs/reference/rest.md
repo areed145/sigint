@@ -403,9 +403,14 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `GET` | `/ops/setups/{site}` | What one site adds, and what became of its assets when Lattice was last read |
 | `PUT` | `/ops/setups/{site}` | Set a site up: replace its assets and alarm records, and read the assets from Lattice (dry_run only checks) |
 | `DELETE` | `/ops/setups/{site}` | Take a site's setup away; its assets are paused and keep their history |
+| `GET` | `/ops/alarms` | The alarms made one at a time, and whether each is being watched |
+| `POST` | `/ops/alarms/try` | When an alarm that isn't saved would have gone off in the past (since, up to 31D). Nothing is saved or sent |
+| `GET` | `/ops/alarms/{alarm_id}` | One alarm, with the version to send back when changing it |
+| `PUT` | `/ops/alarms/{alarm_id}` | Add an alarm, or change the version of it you name (dry_run only checks). 409 when someone changed it since |
+| `DELETE` | `/ops/alarms/{alarm_id}` | Take the version of an alarm you name away; its history is kept |
 | `GET` | `/ops/runs` | The run log, newest first |
 | `GET` | `/ops/health` | Runner health: scheduler, and per asset the last pull, lag, state and events |
-| `GET` | `/ops/scheduler` | The scheduler in this process (`sigint serve --source`) |
+| `GET` | `/ops/scheduler` | The scheduler in this process (sigint serve --source) |
 | `GET` | `/ops/sinks` | Where events are forwarded |
 | `POST` | `/ops/sinks/test` | Send a test alert through each sink and report delivery |
 | `GET` | `/ops/explore` | Load the data behind asset:ID or file:PATH |

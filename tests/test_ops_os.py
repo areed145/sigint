@@ -1269,3 +1269,32 @@ def test_an_asset_that_is_running_elsewhere_keeps_its_alerts_until_the_next_run(
     with la.store.lease("asset/lake-bedroom", ttl=60, owner="another runner"):
         assert run(2) == []
     assert run(3) == [("close", "limits:temperature")]
+
+
+def test_a_busy_asset_isnt_a_failed_read_of_lattice(tmp_path, monkeypatch):
+    from sigint.assets import Asset
+
+    la, run, *_ = _cold_room(tmp_path)
+    run(1)
+    la.wait = 0
+    la.registry.put(Asset(id="gone", tags={}, source={"lattice": la.cfg.namespace, "ref": "x=y"}))
+    la.cfg.assets[0]["limits"] = {"temperature": {"low": 60}}
+    with la.store.lease("asset/lake-bedroom", ttl=60, owner="another runner"):
+        for _ in range(4):
+            assert [r["result"] for r in la.sync()] == ["waiting"]  # and nothing is paused meanwhile
+            assert la.tries == 0 and la.due()
+
+    fetch = la.fetch
+
+    def down(url):
+        raise OSError("connection refused")
+
+    la.fetch = down
+    la.sync()
+    now = la.last_sync
+    monkeypatch.setattr("sigint.lattice_assets.time.time", lambda: now + 59)
+    assert la.tries == 1 and not la.due()
+    monkeypatch.setattr("sigint.lattice_assets.time.time", lambda: now + 61)
+    assert la.due()
+    la.fetch = fetch
+    assert sorted(r["result"] for r in la.sync()) == ["paused", "updated"]

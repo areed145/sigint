@@ -421,14 +421,16 @@ class LatticeAssets:
                             "note": f"{type(e).__name__}: {e}"[:300],
                         }
                     )
-                    if not isinstance(e, Claimed):
-                        failed = True
                     if busy:
                         self.again = True
-                    elif sel:  # it may have moved here from another site's select, which hasn't let go of it
+                        continue
+                    if not isinstance(e, Claimed):
+                        failed = True
+                    if sel:  # it may have moved here from another site's select, which hasn't let go of it
                         retry = True
+        whole = not failed and not self.again  # every entry was read and applied, so what is missing is gone
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
-            if self._mine(a) and a.id not in seen and not a.dropped and not failed:
+            if self._mine(a) and a.id not in seen and not a.dropped and whole:
                 self.registry.set_status(a.id, "paused", dropped=True)
                 rows.append({"asset": a.id, "entity": a.entity, "result": "paused", "note": "no longer in Lattice or the config"})
         self.tries = self.tries + 1 if failed or retry else 0

@@ -36,7 +36,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
 
-from .assets import Asset, AssetRegistry, check_held, check_silence, held_report, run_asset, runnable, upstream_first
+from .assets import Asset, AssetRegistry, check_held, check_silence, held_report, run_asset, runnable, settle_owed, upstream_first
 from .state import MemoryStore, StateStore, make_store
 
 log = logging.getLogger("sigint.runner")
@@ -332,7 +332,7 @@ class Runner:
             return {"asset": asset_id, "status": "removed", "ran": 0, "events": 0, "alerts": 0, "errors": 0,
                     "note": "removed during the run"}
         tags = list(a.tags.values())
-        row = {"asset": a.id, "status": a.status, "ran": 0, "events": 0, "alerts": 0, "errors": 0, "rows_read": 0,
+        row: dict[str, Any] = {"asset": a.id, "status": a.status, "ran": 0, "events": 0, "alerts": 0, "errors": 0, "rows_read": 0,
                "note": ""}
         watched = pd.Timestamp(a.watched_since, unit="s", tz="UTC") if a.watched_since else None
         cursor, windows, held = a.cursor, self._windows(a, now), list(dict.fromkeys(a.tags[r] for r in a.holds()))
@@ -357,6 +357,10 @@ class Runner:
             newest = data.index.max()
             a.cursor = str(max(newest, _aware(a.cursor)) if a.cursor else newest)
             a.last_data = a.cursor
+        if self.events is not None and not row["rows_read"]:
+            if owed := settle_owed(a, self.store, self.events):
+                row["errors"] += len(owed)
+                row["owed_error"] = "; ".join(f"{k}: {v}" for k, v in owed.items())[:300]
         if held and windows and not self._judge_held(a, now, row, cursor, held, windows, heard, watched):
             a.cursor = cursor  # so the next run reads it all again: monitors skip the rows they have seen
         if self.events is not None and not row.get("read_error"):  # a source that can't be read says nothing of its sensors
@@ -373,7 +377,7 @@ class Runner:
                     row["shadow_started"] = started
             except Exception as e:  # shadows are advisory: never fail the asset for them
                 row["shadow_error"] = f"{type(e).__name__}: {e}"[:300]
-        if not row["rows_read"] and not row.get("read_error"):
+        if not row["rows_read"] and not row.get("read_error") and not row["errors"]:
             row["note"] = "no new data"
         last = _aware(a.last_data) if a.last_data else None
         row["stale"] = bool((last is None and a.cursor is None and a.created < (now - self.stale_after).timestamp())

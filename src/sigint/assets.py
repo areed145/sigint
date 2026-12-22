@@ -31,6 +31,7 @@ import re
 import time
 import warnings
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from typing import Any
 
 import pandas as pd
@@ -662,6 +663,15 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
     for m in a.monitors:
         if m.status != "fitted" or m.name in held:
             continue
+        try:
+            mon = Monitor(m.monitor_id, store=monitor_store)
+            if events is not None and mon.owed:  # what an earlier run found and couldn't save comes first
+                mon.settle_owed(events.commit, events.send)
+                mon = Monitor(m.monitor_id, store=monitor_store)  # a label may have come back while it was sent
+        except Exception as e:
+            errors += 1
+            per[m.name] = {"error": f"{type(e).__name__}: {e}"[:300]}
+            continue
         X = raw if (frame is None or m.source == "discovered") else frame
         if m.columns and set(m.columns) <= set(X.columns):
             # a historian returns tags polled at their own times, joined with gaps: rows where none of this monitor's
@@ -670,8 +680,10 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
             if X.empty:
                 continue
         try:
-            mon = Monitor(m.monitor_id, store=monitor_store)
-            res = mon.process(X)
+            res = mon.process(X, owe=partial(_owe, a, m, mon, X, events, present, raw, pairs.get(m.name), over_before)
+                              if events is not None else None)
+            if events is not None:
+                mon.settle_owed(events.commit, events.send)
             ev = res.details.get("events")
             n_ev = 0 if ev is None else len(ev)
             n_al = len(res.details.get("alerts", []))
@@ -684,14 +696,6 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
             if res.details.get("waiting_on"):
                 per[m.name]["waiting_on"] = list(res.details["waiting_on"])
             ran, n_events, alerts = ran + 1, n_events + n_ev, alerts + n_al
-            if events is not None and len(res.scores):
-                cols = m.columns or list(a.tags.values())
-                events.record(a.id, m, ev, res.threshold, tags=[c for c in cols if c in raw.columns] or present,
-                              through=res.scores.index.max(), notify=not (a.trial or res.details.get("provisional")),
-                              entity=a.entity, asset_name=a.name, upstream=a.upstream,
-                              time_to_threshold=getattr(mon.pipeline.detector, "time_to_threshold", None),
-                              paired=pairs.get(m.name), over_before=over_before,
-                              reading=_past_limit(a, m, X, res.scores.index.max()))
         except Exception as e:  # one failing monitor must not stop the asset
             errors += 1
             per[m.name] = {"error": f"{type(e).__name__}: {e}"[:300]}
@@ -700,6 +704,34 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
     if registry is not None:
         registry.put(a)
     return _row(a, ran, n_events, alerts, errors)
+
+
+def _owe(a: Asset, m: MonitorEntry, mon: Monitor, X: pd.DataFrame, events: Any, present: list[str], raw: pd.DataFrame,
+         paired: str | None, over_before: Any, res: Any) -> str | None:
+    """What a monitor's result changes in the event log, saved with the monitor until the log has it."""
+    if not len(res.scores):
+        return None
+    cols, through = m.columns or list(a.tags.values()), res.scores.index.max()
+    return events.record(a.id, m, res.details.get("events"), res.threshold, tags=[c for c in cols if c in raw.columns] or present,
+                         through=through, notify=not (a.trial or res.details.get("provisional")), entity=a.entity,
+                         asset_name=a.name, upstream=a.upstream, paired=paired,
+                         time_to_threshold=getattr(mon.pipeline.detector, "time_to_threshold", None),
+                         over_before=over_before, reading=_past_limit(a, m, X, through), plan=True)
+
+
+def settle_owed(a: Asset, monitor_store: StateStore, events: Any) -> dict[str, str]:
+    """Record and send what an asset's monitors found in a run that couldn't save it, for a run that read nothing new.
+    Returns what went wrong, per monitor."""
+    failed: dict[str, str] = {}
+    held = {f"limits:{r}" for r in a.holds()}
+    for m in a.monitors:
+        if m.status == "fitted" and m.name not in held:
+            try:
+                if monitor_store.get(m.monitor_id) is not None:
+                    Monitor(m.monitor_id, store=monitor_store).settle_owed(events.commit, events.send)
+            except Exception as e:
+                failed[m.name] = f"{type(e).__name__}: {e}"[:300]
+    return failed
 
 
 def _past_limit(a: Asset, m: MonitorEntry, X: pd.DataFrame, through: Any) -> dict[str, Any] | None:

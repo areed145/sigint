@@ -45,6 +45,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An alert is no longer lost when the state store fails partway through a run, such as on a locked database. What a monitor found is saved in the same write as the monitor, and recorded and sent by the next run if this one can't, also after a restart. The Relay sink keeps what its outbox couldn't take and queues it when the store is back (#76).
 - A run that fails as a whole, such as on a locked state store, no longer ends the scheduler: it is logged and tried again at the next slot. `/health/scheduler`, the console and the UI say `failing` meanwhile, and after two in a row `/health` and `/healthz` answer 503 until a run succeeds (#70).
 - An unexpected error on one asset no longer ends the scheduler for all of them. It is logged and shown on that asset (`run failing`), the others carry on, and the next run tries it again. If the scheduler itself ends, `/health` and `/healthz` answer 503 with the reason, where they kept saying ok (#68).
 - Adding an asset no longer pages about what was over before Sigint first looked at it: those events are kept, not sent (#65).

@@ -284,6 +284,8 @@ def test_a_things_readings_are_found_as_its_sites_setup_finds_them(state, monkey
     h.ops.setups.fetch = house
     c = TestClient(h.app)
     assert c.get("/ops/readings?entity=lt-1").json()["readings"][0]["tag"] == "lake/sensor.p1"
+    h.ops.setups.put("lake", {"tag_scheme": "tag", "assets": []})  # in the namespace that is meant when none is named
+    assert c.get("/ops/readings?entity=lt-1").json()["readings"][0]["tag"] == "field/P1.PV"
     h.ops.setups.put("field", {"namespace": "wells", "tag_scheme": "tag", "role_attribute": "measures", "assets": []})
     got = c.get("/ops/readings?entity=lt-1&namespace=wells").json()
     assert [(r["role"], r["tag"]) for r in got["readings"]] == [("flow", "field/P1.PV")] and "/ns/wells/" in asked[-1]

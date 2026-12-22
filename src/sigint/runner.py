@@ -33,7 +33,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
 
-from .assets import Asset, AssetRegistry, check_silence, run_asset, runnable, upstream_first
+from .assets import Asset, AssetRegistry, check_held, check_silence, run_asset, runnable, upstream_first
 from .state import MemoryStore, StateStore, make_store
 
 log = logging.getLogger("sigint.runner")
@@ -277,7 +277,9 @@ class Runner:
     # ------------------------------------------------------------------ one asset
     def _windows(self, a: Asset, now: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
         floor = now - self.max_lookback
-        start = (pd.Timestamp(a.cursor) - self.overlap) if a.cursor else now - self.first_lookback
+        # a tag that reports only changes may have last done so days ago, and that is what it still is
+        first = self.max_lookback if a.holds() else self.first_lookback
+        start = (pd.Timestamp(a.cursor) - self.overlap) if a.cursor else now - first
         start = max(_aware(start), floor)
         out = []
         while start < now:
@@ -314,6 +316,7 @@ class Runner:
         tags = list(a.tags.values())
         row = {"asset": a.id, "status": a.status, "ran": 0, "events": 0, "alerts": 0, "errors": 0, "rows_read": 0,
                "note": ""}
+        watched = pd.Timestamp(a.watched_since, unit="s", tz="UTC") if a.watched_since else None
         for start, end in self._windows(a, now):
             try:
                 data = self._read(tags, start, end)
@@ -324,7 +327,7 @@ class Runner:
             if data is None or data.empty or not data.notna().any().any():
                 continue
             data = _utc(data).dropna(how="all")
-            r = run_asset(a, data, self.store, events=self.events)
+            r = run_asset(a, data, self.store, events=self.events, over_before=watched)
             row["ran"] = max(row["ran"], r["ran"])  # monitors run, not monitor-windows
             for k in ("events", "alerts", "errors"):
                 row[k] += r[k]
@@ -333,6 +336,10 @@ class Runner:
             a.cursor = str(max(newest, _aware(a.cursor)) if a.cursor else newest)
             a.last_data = a.cursor
         if self.events is not None and not row.get("read_error"):  # a source that can't be read says nothing of its sensors
+            try:
+                check_held(a, now, self.events)
+            except Exception as e:  # never fail the asset's other monitors for it
+                row["held_error"] = f"{type(e).__name__}: {e}"[:300]
             try:
                 silent = check_silence(a, now, self.events)
                 if silent:
@@ -351,6 +358,7 @@ class Runner:
         last = _aware(a.last_data) if a.last_data else None
         row["stale"] = bool((last is None and a.cursor is None and a.created < (now - self.stale_after).timestamp())
                             or (last is not None and now - last > self.stale_after))
+        row["stale"] = row["stale"] and not a.quiet_is_normal
         row["cursor"] = a.cursor
         latest = self.registry.get(a.id)  # keep a status change made while this asset was running
         if latest is not None:

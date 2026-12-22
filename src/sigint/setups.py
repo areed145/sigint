@@ -112,8 +112,9 @@ def _check_assets(assets: list[dict[str, Any]]) -> None:
         for what in ("limits", "forecast"):
             for role, given in (a.get(what) or {}).items():
                 where, lim = f"{what}.{role}", given or {}
-                if what == "limits" and (unknown := sorted(set(lim) - {"low", "high", "on_delay", "silent_after"})):
-                    raise ValueError(f"{where} has no {', '.join(unknown)}: it takes low, high, on_delay and silent_after")
+                if what == "limits" and (unknown := sorted(set(lim) - {"low", "high", "on_delay", "silent_after", "holds"})):
+                    keys = "low, high, on_delay, silent_after and holds"
+                    raise ValueError(f"{where} has no {', '.join(unknown)}: it takes {keys}")
                 for k in ("low", "high"):
                     v = lim.get(k)
                     if v is not None and (isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v)):

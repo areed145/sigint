@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `holds: true` on a Lattice asset's limit, for a tag that reports only when it changes, such as a door or a lock: its last reading lasts until the next one, so a door left open alerts after `on_delay` though it says nothing more. Such an asset is never called stale (#65).
+- An asset's `entity` can be one tag, such as `ha_entity=lake/sensor.x`, for a device with several of a kind (#65).
 - `PUT /ops/setups/<site>`: a site's assets and alarm records over the API, checked whole, read from Lattice at once and kept, with no file and no restart. A site's records judge only its own assets. The files keep working (areed145/relay#115).
 - `forecast` on a Lattice asset: Sigint opens a `forecast:<role>` alert when a tag's recent trend crosses a threshold within a horizon, hours before the limit alarms, with `time_to_threshold_s` on the alert. A limit and its forecast are one problem: whichever alerts second is marked as the other's consequence. The new `trend_forecast` detector behind it needs no history (areed145/relay#114).
 - `silent_after` on a Lattice asset's limit: Sigint opens a `silent:<role>` event when the sensor has sent nothing for that long, and closes it when readings return. It covers a sensor that never reported, and a place left without one (areed145/relay#154).
@@ -33,6 +35,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Adding an asset no longer pages about what was over before Sigint first looked at it: those events are kept, not sent (#65).
 - Sigint tries Lattice again a minute after it first fails to answer, also when an asset was busy for a while before that. Each sync that found an asset being run, or one that another site has, counted as a failed read, so the first real one could wait up to `refresh` (an hour) (#56).
 - A Lattice asset that a person paused stays paused until a person resumes it. The next sync, or a change to its limits, used to set it active again. One paused before this version is resumed once more, since nothing says who paused it: pause it again (#57).
 - The alerts of an asset that leaves Lattice or the config close at the next run, with the reason `monitor_removed`. They stayed open for as long as the asset was paused. One that a person paused still keeps its alerts (#53).

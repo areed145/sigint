@@ -159,6 +159,41 @@ Home Assistant sends a reading only when the value changes, so pick a time longe
 the historian can't be read at all, nothing is called silent. Give it a record that matches `silent:*`, like any other
 alarm, or nobody hears of it.
 
+## Doors, locks and other on/off tags
+
+A temperature sensor sends readings all day. A door sends one when it opens and then nothing until it closes, so a
+limit with `on_delay` never sees it stay open. `holds: true` on a limit says that the tag reports only changes, and its
+last reading lasts until the next one:
+
+```yaml
+- entity: ha_entity=lake/binary_sensor.front_door
+  id: lake-front-door
+  limits:
+    door: {high: 0.5, on_delay: 10min, holds: true}        # 1 is open
+- entity: ha_entity=lake/lock.front_door_lock
+  id: lake-front-door-lock
+  limits:
+    front_door_lock: {low: 0.5, on_delay: 30min, holds: true}   # 0 is unlocked
+```
+
+Sigint judges numbers, so the historian has to hold 1 and 0. Relay's InfluxDB bridge writes them when its route says
+which word is which (its `values`). A lock has no `device_class` in Home Assistant, so its role is the last part of its
+entity id.
+
+The alert opens at the first run after `on_delay` is over, starts when the door opened, and closes when it shuts. What
+the door last said is kept with the asset, so a restart of Sigint changes nothing. "Unavailable" is not a reading: a
+door that was shut stays shut and one that was open stays open, until it says otherwise. Because silence is normal
+here, such an asset is never called stale. To hear of a dead sensor, watch its battery, or add a long `silent_after`,
+such as `14d`.
+
+An entry can name one Home Assistant entity, as here, instead of its device. Do that for a device with several tags of
+one kind, such as a weather station with a temperature, a dew point and a feels-like.
+
+## What was over before Sigint looked
+
+When Sigint first reads an asset it goes back a day or more, so it may find last night's cold spell or yesterday's open
+door. What had ended before the asset was watched is kept in the event log and not sent. What is still going is sent.
+
 ## Knock-on alarms
 
 One failure sets off others: a compressor trips, the header it feeds loses pressure, and every well on the header

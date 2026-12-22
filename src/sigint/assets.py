@@ -134,6 +134,7 @@ class Asset:
     entity: str | None = None  # the Lattice id this asset is, when it came from Lattice
     name: str | None = None  # a display name (Lattice's), for alerts
     upstream: list[str] = field(default_factory=list)  # Lattice ids whose failure reaches this asset, nearest first
+    units: dict[str, str] = field(default_factory=dict)  # tag -> the unit its readings are in, where Lattice says
     seen: dict[str, str] = field(default_factory=dict)  # tag -> its newest reading's time (UTC)
     holding: dict[str, dict[str, Any]] = field(default_factory=dict)  # tag -> its last reading, for a limit that ``holds``
     watched_since: float | None = None  # when it began reading the tags it has now
@@ -684,7 +685,8 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
                               through=res.scores.index.max(), notify=not res.details.get("provisional"),
                               entity=a.entity, asset_name=a.name, upstream=a.upstream,
                               time_to_threshold=getattr(mon.pipeline.detector, "time_to_threshold", None),
-                              paired=pairs.get(m.name), over_before=over_before)
+                              paired=pairs.get(m.name), over_before=over_before,
+                              reading=_past_limit(a, m, X, res.scores.index.max()))
         except Exception as e:  # one failing monitor must not stop the asset
             errors += 1
             per[m.name] = {"error": f"{type(e).__name__}: {e}"[:300]}
@@ -693,6 +695,28 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
     if registry is not None:
         registry.put(a)
     return _row(a, ran, n_events, alerts, errors)
+
+
+def _past_limit(a: Asset, m: MonitorEntry, X: pd.DataFrame, through: Any) -> dict[str, Any] | None:
+    """The newest reading a limit scored, when it is past the limit: what is wrong now, in the tag's own numbers. A
+    score doesn't say that to a person. ``since`` is the first of the readings past it in a row, and ``whole`` that all
+    of this run's are, so it may have begun before. None for any other monitor, whose score isn't about one reading."""
+    if m.source != "limits" or not m.columns or m.columns[0] not in X.columns:
+        return None
+    tag, lim = m.columns[0], a.setpoints.get(m.name.split(":", 1)[-1]) or {}
+    got = pd.to_numeric(X[tag], errors="coerce").dropna()
+    got = got[got.index <= through].sort_index(kind="stable")
+    if got.empty:
+        return None
+    value, low, high = float(got.iloc[-1]), _float(lim.get("low")), _float(lim.get("high"))
+    side, limit = ("below", low) if low is not None and value < low else ("above", high)
+    if limit is None or (side == "above" and value <= limit):
+        return None
+    past = [bool(v < limit if side == "below" else v > limit) for v in got]
+    first = len(past) - past[::-1].index(False) if False in past else 0
+    unit = a.units.get(tag)
+    return {"value": value, "at": _utc_ts(got.index[-1]).isoformat(), "side": side, "limit": limit,
+            "since": _utc_ts(got.index[first]).isoformat(), "whole": all(past), **({"unit": unit} if unit else {})}
 
 
 def check_silence(a: Asset, now: Any, events: Any) -> list[str]:

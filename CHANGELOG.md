@@ -9,6 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - `holds: true` on a Lattice asset's limit, for a tag that reports only when it changes, such as a door or a lock: its last reading lasts until the next one, so a door left open alerts after `on_delay` though it says nothing more. One opened before Sigint's first look is found with InfluxDB's last reading, however old. An `on_delay` that isn't a duration is now refused when the file is read. Such an asset is never called stale (#65).
 - An asset's `entity` can be one tag, such as `ha_entity=lake/sensor.x`, for a device with several of a kind (#65).
+- A limit's alert carries `reading`: the value past the limit, its unit from Lattice, the limit and since when, so a page can say "57 °F, below 60" (#63).
 - `0` in the terminal console goes to another piece's, in the same browser tab, once `OPS_OS_LINKS` says where the pieces are
   (areed145/relay#193, #62). A phone's key bar has a button for it.
 - `GET /healthz` answers `{"ok": true}`, as every Ops OS piece does, so Conn can show Sigint's health (#62).

@@ -835,3 +835,21 @@ def test_a_historian_that_is_down_calls_nothing_silent(tmp_path):
 def test_silent_after_must_be_a_duration():
     with pytest.raises(ValueError, match="silent_after"):
         LatticeAssetConfig(url="http://x", assets=[{"entity": "a=1", "limits": {"t": {"silent_after": "soon"}}}])
+
+
+def test_a_second_excursion_soon_after_the_first_opens_again(tmp_path):
+    la = _assets(tmp_path, _house(), ROOM | {"limits": {"temperature": {"low": 60, "on_delay": "15min"}}})
+    la.sync()
+    got: list[Any] = []
+
+    class Sink:
+        def send(self, a: Any) -> None:
+            got.append((a.transition, a.id))
+
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/ev.db", namespace="events"), sinks=[Sink()])
+    t = pd.Timestamp("2026-12-20")
+    for i, v in enumerate([68] * 6 + [57] * 6 + [62] * 6 + [57] * 12 + [68] * 3):  # polled every 5 minutes
+        df = pd.DataFrame({"lake/sensor.bedroom": [float(v)]}, index=[t + pd.Timedelta(minutes=5 * i)])
+        run_asset(la.registry.get("lake-bedroom"), df, la.store, la.registry, events=log)
+    assert [tr for tr, _ in got] == ["open", "close", "open", "close"]
+    assert len({i for _, i in got}) == 1  # one event, opened twice

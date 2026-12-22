@@ -65,7 +65,7 @@ class _Log(EventLog):
     def open(self) -> bool:
         return bool(self.times) and self.times[-1]["end"] is None
 
-    def record(self, asset: str, monitor: Any, events: pd.DataFrame | None, *args: Any, **kw: Any) -> list[Any]:
+    def record(self, asset: str, monitor: Any, events: pd.DataFrame | None, *args: Any, plan: bool = False, **kw: Any) -> Any:
         known = {r.id for r in self.all()}
         out = super().record(asset, monitor, events, *args, **kw)
         spans = [] if events is None or events.empty else events.sort_values("start")[["start", "end"]].values.tolist()
@@ -80,7 +80,7 @@ class _Log(EventLog):
             elif transition == "close" and self.times:
                 again = any(t == "open" and r is rec for t, r in out[i + 1 :])
                 self.times[-1]["end"] = _utc(spans[-2][1] if again and len(spans) > 1 else rec.end).isoformat()
-        return out
+        return None if plan else out  # it is in memory and recorded already, so a monitor has nothing to owe
 
 
 def _busy(values: pd.Series, limit: dict[str, Any], start: pd.Timestamp, runs: list[pd.Timestamp]) -> np.ndarray:

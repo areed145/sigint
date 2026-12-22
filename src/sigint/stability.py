@@ -75,6 +75,7 @@ STABILITY: dict[str, tuple[str, str]] = {
     "connectors.pi_sim": (EXPERIMENTAL, "PI Web API simulator (AF + data archive) for demos and tests"),
     "service.api_docs": (BETA, "REST endpoint descriptions"),
     "service.app": (BETA, "REST API may change"),
+    "service.callers": (BETA, "who a request is from; the same rules as Dispatch and Helm"),
     "service.core": (BETA, "REST/MCP shared layer"),
     "service.mcp_server": (BETA, "MCP tool set may change"),
     "cli": (BETA, "`sigint` opens the console; `sigint serve` and `sigint mcp` run headless"),

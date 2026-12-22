@@ -15,7 +15,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..ops import Ops, ansi, jsonable
-from .callers import Actor, ActorKind, Installer, May, Worker, asking
+from .callers import Actor, ActorKind, Installer, May, Reader, Worker, asking
 
 
 class StatusBody(BaseModel):
@@ -133,6 +133,11 @@ def ops_router(ops: Ops) -> APIRouter:
         if who.name and ActorKind.of(who.name) is ActorKind.AGENT:
             raise HTTPException(403, f"{who.name} is an agent, and what is watched is a person's to change")
 
+    def no_file(who: Actor, target: str | None) -> None:
+        """A file on this machine can hold anything, and an error about one quotes it, so reading isn't enough to open one."""
+        if target and target.startswith("file:") and May.SETUP not in who.may:
+            raise HTTPException(403, "opening a file on the server takes a caller with may: [setup]")
+
     def guard(fn, *a, **kw):
         try:
             return fn(*a, **kw)
@@ -170,8 +175,7 @@ def ops_router(ops: Ops) -> APIRouter:
         return guard(ops.set_status, asset_id, body.status).to_dict()
 
     @r.delete("/assets/{asset_id}", summary="Remove an asset and its monitors' state (its events stay)")
-    def remove(who: Worker, asset_id: str):
-        not_an_agent(who)
+    def remove(who: Installer, asset_id: str):
         guard(ops.remove, asset_id)
         return {"removed": asset_id}
 
@@ -274,15 +278,18 @@ def ops_router(ops: Ops) -> APIRouter:
 
     @r.post("/sinks/test", summary="Send a test alert through each sink and report delivery")
     def sinks_test(who: Worker):
+        not_an_agent(who)
         return jsonable(guard(ops.test_sinks))
 
     @r.get("/explore", summary="Load the data behind asset:ID or file:PATH")
-    def explore(target: str):
+    def explore(who: Reader, target: str):
+        no_file(who, target)
         return guard(ops.explore, target)
 
     @r.get("/explore/tune", summary="Back-test the i-th monitor of an asset (or detector on a file) over a "
                                     "threshold grid")
-    def tune(target: str, i: int = 0):
+    def tune(who: Reader, target: str, i: int = 0):
+        no_file(who, target)
         bt = guard(ops.tune, target, i)
         return jsonable({**bt.to_dict(), "monitor": getattr(bt, "monitor", None)})
 
@@ -291,14 +298,14 @@ def ops_router(ops: Ops) -> APIRouter:
         return {"count": guard(ops.tune_count, target)}
 
     @r.post("/onboard", summary="Onboard from a source in one go (plan, then fit), as a background job")
-    def onboard(who: Worker, body: OnboardBody):
+    def onboard(who: Installer, body: OnboardBody):
         jid = ops.start_job("onboard", lambda progress: jsonable(ops.onboard(
             body.source, hierarchy=body.hierarchy, since=body.since or "30D", only=body.only, templates=body.templates,
             dry_run=body.dry_run, progress=progress)))
         return {"job": jid}
 
     @r.post("/onboard/plan", summary="Find the assets and plan their monitors, without fitting (a job)")
-    def onboard_plan(who: Worker, body: PlanBody):
+    def onboard_plan(who: Installer, body: PlanBody):
         def run(progress):
             pid, plan = ops.onboard_plan(body.source, body.hierarchy, body.since or "30D", progress)
             return {"plan_id": pid, "plan": [{"asset": a.to_dict(), "registered": reg} for a, reg in plan]}
@@ -306,11 +313,11 @@ def ops_router(ops: Ops) -> APIRouter:
         return {"job": ops.start_job("plan", run)}
 
     @r.post("/onboard/{plan_id}/replan", summary="Plan one asset of a plan again with another template")
-    def onboard_replan(who: Worker, plan_id: str, body: ReplanBody):
+    def onboard_replan(who: Installer, plan_id: str, body: ReplanBody):
         return guard(ops.onboard_replan, plan_id, body.asset, body.template).to_dict()
 
     @r.post("/onboard/{plan_id}/fit", summary="Fit and register the assets of a plan (a job)")
-    def onboard_fit(who: Worker, plan_id: str, body: FitBody | None = None):
+    def onboard_fit(who: Installer, plan_id: str, body: FitBody | None = None):
         body = body or FitBody()
         guard(ops._plan, plan_id)
         jid = ops.start_job("fit", lambda progress: jsonable(ops.onboard_fit(plan_id, body.only, body.templates,
@@ -326,10 +333,11 @@ def ops_router(ops: Ops) -> APIRouter:
 
     @r.get("/view/{name}", response_class=PlainTextResponse,
            summary="A console panel drawn as ANSI text at ?width= (for `sigint --connect`)")
-    def view(name: str, width: Annotated[int, Query(ge=40, le=400)] = 120, id: str | None = None, target: str | None = None,
-             tab: str | None = None, mode: str | None = None, scores: bool | None = None,
+    def view(who: Reader, name: str, width: Annotated[int, Query(ge=40, le=400)] = 120, id: str | None = None,
+             target: str | None = None, tab: str | None = None, mode: str | None = None, scores: bool | None = None,
              detector: int | None = None, window: int | None = None, tune: int | None = None,
              height: int | None = None, keys: bool | None = None):
+        no_file(who, target)
         p = {k: v for k, v in {"id": id, "target": target, "tab": tab, "mode": mode, "scores": scores,
                                "detector": detector, "window": window, "tune": tune, "height": height,
                                "keys": keys}.items() if v is not None}

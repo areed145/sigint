@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from jwt.algorithms import RSAAlgorithm  # noqa: E402
 
 from sigint.ops import Ops  # noqa: E402
-from sigint.service.app import create_app  # noqa: E402
+from sigint.service.app import create_app, exposure_warning  # noqa: E402
 from sigint.service.callers import Access, Door, NoKeys, SignInError  # noqa: E402
 from sigint.service.ops_api import ops_router  # noqa: E402
 from sigint.setups import Setups  # noqa: E402
@@ -90,6 +90,31 @@ def test_an_alarm_says_who_saved_it_and_an_agent_only_drafts(client):
     assert c.delete(on, headers=seer).status_code == 403
     assert c.post(f"{on}/monitors/m/threshold", json={"value": 1e9}, headers=seer).status_code == 403
     assert c.delete(f"{url}?version=2", headers=conn).status_code == 200
+
+
+def test_reading_opens_no_file_and_an_agent_onboards_nothing(client, tmp_path):
+    c, wall, seer = client(), bear("w4ll"), bear("s33r")
+    secret = tmp_path / ".env"
+    secret.write_text("A=1\nSIGINT_API_KEY=supersecret\n")
+    for who in (wall, seer):
+        for path in ("explore", "explore/tune", "view/explore"):
+            r = c.get(f"/ops/{path}", params={"target": f"file:{secret}"}, headers=who)
+            assert r.status_code == 403 and "supersecret" not in r.text
+    for path, body in (("onboard", {"source": "x"}), ("onboard/plan", {"source": "x"}), ("onboard/p/fit", {}),
+                       ("onboard/p/replan", {"asset": "a"}), ("sinks/test", {})):  # fmt: skip
+        assert c.post(f"/ops/{path}", json=body, headers=seer).status_code == 403
+
+
+def test_a_socket_needs_someone_who_may_change_a_monitor(client):
+    from starlette.websockets import WebSocketDisconnect
+
+    c = client({"callers": CALLERS, "sign_in": SIGN_IN})
+    for token in ("s33r", signed()):
+        with c.websocket_connect("/monitors/x/ws", headers=bear(token)):
+            pass
+    for token in ("w4ll", "shared", "junk"):
+        with pytest.raises(WebSocketDisconnect), c.websocket_connect("/monitors/x/ws", headers=bear(token)):
+            pass
 
 
 def test_a_name_that_is_only_given(client):
@@ -164,6 +189,9 @@ def test_the_file_and_what_has_no_token(tmp_path, monkeypatch):
     monkeypatch.setenv("SIGINT_ACCESS", str(path))
     door = Door(Access.load())
     assert not door.open and door.who("") is None and door.who("${SEER}") is None
+    assert exposure_warning("0.0.0.0") is None
+    path.write_text("")
+    assert Door(Access.load()).open and "no SIGINT_API_KEY" in exposure_warning("0.0.0.0")
     monkeypatch.delenv("SIGINT_ACCESS")
     assert Door(Access.load()).open
 

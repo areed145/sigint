@@ -26,6 +26,7 @@ from importlib import resources
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -44,7 +45,7 @@ def exposure_warning(host: str | None, open_console: bool = False) -> str | None
     (``open_console``), else None."""
     if (host or "").strip("[]") in _LOOPBACK:
         return None
-    if os.environ.get("SIGINT_API_KEY") or os.environ.get("SIGINT_ACCESS"):
+    if os.environ.get("SIGINT_API_KEY") or not Access.load().empty:
         return (f"sigint is listening on {host} and its console asks for no sign-in: anyone who can reach this port can "
                 "label events, tune monitors and remove assets in it. The API still asks for the key."
                 if open_console else None)
@@ -434,7 +435,7 @@ def create_app(service: core.MonitorService | None = None, access: Access | None
     @app.websocket("/monitors/{series_id:path}/ws")
     async def monitor_ws(ws: WebSocket, series_id: str):
         """Send ``{"data": {...}}`` messages; receive the processed result for each."""
-        ok, proto = ws_key_ok(ws)
+        ok, proto = await run_in_threadpool(ws_key_ok, ws)  # it may have to ask the provider for its keys
         if not ok:
             await ws.close(code=4401)
             return

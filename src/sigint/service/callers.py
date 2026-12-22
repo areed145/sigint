@@ -7,13 +7,14 @@ Three ways in, checked in this order:
   its word for it. Once ``sign_in`` is on, the shared key may only read.
 * **a person's sign-in**: an ID token from an OpenID Connect provider, checked here against the provider's published keys.
 
-The callers and the provider are in the file that ``SIGINT_ACCESS`` (or ``sigint serve --access``) names. With no file and no
+The callers and the provider are in the file that ``SIGINT_ACCESS`` names. With no file and no
 key, everything is open and names are taken as given.
 """
 
 from __future__ import annotations
 
 import hmac
+import http.client
 import json
 import logging
 import os
@@ -52,8 +53,8 @@ class ActorKind(StrEnum):
 
 
 class May(StrEnum):
-    WORK = "work"  # label, tune, pause and onboard, and keep draft alarms
-    SETUP = "setup"  # change what a site adds, and which alarms run
+    WORK = "work"  # label, tune and pause, and keep draft alarms
+    SETUP = "setup"  # change what is watched: assets, what a site adds, and which alarms run
 
 
 class Denied(PermissionError):
@@ -116,6 +117,10 @@ class Access(_Model):
     callers: list[Caller] = Field(default_factory=list)
     sign_in: SignInConfig | None = None
 
+    @property
+    def empty(self) -> bool:
+        return not (self.callers or self.sign_in)
+
     @field_validator("callers")
     @classmethod
     def _apart(cls, v: list[Caller]) -> list[Caller]:
@@ -157,7 +162,7 @@ class Actor:
         if self.name is None:
             raise Denied("the shared key may only read once sign-in is on: sign in, or use your own token")
         if right is May.SETUP and May.WORK in self.may:
-            raise Denied(f"{self.name} may not change a site's setup or an alarm that isn't a draft: that takes a caller with "
+            raise Denied(f"{self.name} may not change what is watched: that takes a caller with "
                          "may: [setup], or a role in sign_in.setup")
         raise Denied(f"{self.name} may only read")
 
@@ -209,7 +214,7 @@ class SignIn:
                     self._fetch()
                     self._read = time.monotonic()
                     self._next, self._failed = self._read + REFETCH, False
-                except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+                except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError) as e:
                     self._next, self._failed = time.monotonic() + RETRY, True
                     log.warning("can't read the sign-in keys of %s: %s", self.cfg.issuer, e)
         if key := self._keys.get(kid):
@@ -308,6 +313,8 @@ def _needs(right: May) -> Callable[[Actor], Actor]:
     return check
 
 
-# What a route asks for: someone who may change something, or someone who may change what is watched and who is told.
+# What a route asks for: anyone let in, someone who may change something, or someone who may change what is
+# watched.
 working, setting_up = _needs(May.WORK), _needs(May.SETUP)
+Reader = Annotated[Actor, Depends(asking)]
 Worker, Installer = Annotated[Actor, Depends(working)], Annotated[Actor, Depends(setting_up)]

@@ -133,6 +133,7 @@ class Asset:
     last_data: str | None = None  # when the source last returned data for this asset
     entity: str | None = None  # the Lattice id this asset is, when it came from Lattice
     name: str | None = None  # a display name (Lattice's), for alerts
+    upstream: list[str] = field(default_factory=list)  # Lattice ids whose failure reaches this asset, nearest first
 
     @property
     def tag_map(self) -> dict[str, str]:
@@ -544,7 +545,7 @@ def run_assets(data: pd.DataFrame, registry: AssetRegistry, monitor_store: State
     :class:`~sigint.events.EventLog`) every event is also kept, for the console's Alerts tab.
     """
     rows = []
-    for a in registry.all():
+    for a in (a for level in upstream_first(registry.all()) for a in level):
         if ids is not None and a.id not in ids:
             continue
         if not runnable(a, include_review):
@@ -552,6 +553,17 @@ def run_assets(data: pd.DataFrame, registry: AssetRegistry, monitor_store: State
             continue
         rows.append(run_asset(a, data, monitor_store, registry, events=events))
     return rows
+
+
+def upstream_first(assets: list[Asset]) -> list[list[Asset]]:
+    """The assets in groups, causes before consequences: an asset comes after every asset upstream of it, so when both
+    alert in one run the upstream alert is there to be named. Assets in one group don't depend on each other (unless
+    they are in a loop) and can run at the same time."""
+    watched = {a.entity for a in assets if a.entity}
+    groups: dict[int, list[Asset]] = {}
+    for a in assets:  # ``upstream`` is everything upstream, not only the next one, so counting it orders a chain
+        groups.setdefault(len((watched & set(a.upstream)) - {a.entity}), []).append(a)
+    return [groups[n] for n in sorted(groups)]
 
 
 def runnable(asset: Asset, include_review: bool = False) -> bool:
@@ -622,7 +634,7 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
                 cols = m.columns or list(a.tags.values())
                 events.record(a.id, m, ev, res.threshold, tags=[c for c in cols if c in raw.columns] or present,
                               through=res.scores.index.max(), notify=not res.details.get("provisional"),
-                              entity=a.entity, asset_name=a.name)
+                              entity=a.entity, asset_name=a.name, upstream=a.upstream)
         except Exception as e:  # one failing monitor must not stop the asset
             errors += 1
             per[m.name] = {"error": f"{type(e).__name__}: {e}"[:300]}

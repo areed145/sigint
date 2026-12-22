@@ -11,6 +11,10 @@ event and monitor:
   planned work). The label is also written to the monitor's own feedback, where
   :meth:`~sigint.state.Monitor.tune_threshold` and the console's Tune tab use it.
 
+An event that opens while an alert is active on something upstream of its asset (``Asset.upstream``, read from Lattice)
+is marked as its consequence: ``consequence_of`` names the first alert of the chain and ``root_entity`` what that one is
+about. It is marked, never dropped: whoever reads the alert decides what to do with it.
+
 What Sigint does not keep here, by design: who was told, who acknowledged, tickets. Those belong downstream (see
 *The boundary*); the sinks hand each opened, escalated and closed event over to them.
 """
@@ -21,6 +25,7 @@ import hashlib
 import json
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -60,6 +65,9 @@ class EventRecord:
     labelled_at: float | None = None
     entity: str | None = None  # the asset's Lattice id, when it has one
     name: str | None = None  # the asset's display name
+    consequence_of: str | None = None  # the event at the root of the chain this one is a knock-on of
+    root_entity: str | None = None  # the Lattice id that event is about
+    sent: bool = True  # False: a provisional monitor's event, kept but not sent to the sinks
 
     @property
     def duration(self) -> pd.Timedelta:
@@ -89,7 +97,8 @@ class EventRecord:
                      threshold=self.threshold, message=msg,
                      details={"asset": self.asset, "monitor": self.monitor, "tags": self.tags, "label": self.label,
                               "entities": [self.entity] if self.entity else [], "name": self.name or self.asset,
-                              "peak_time": self.peak_time})
+                              "peak_time": self.peak_time, "consequence_of": self.consequence_of,
+                              "root_entity": self.root_entity})
 
 
 def _key(asset: str, monitor: str, start: Any) -> str:
@@ -101,6 +110,32 @@ def _ts(v: Any) -> pd.Timestamp | None:
         return None
     t = pd.Timestamp(v)
     return t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+
+
+def root_of(rec: EventRecord, events: list[EventRecord], upstream: list[str],
+            raised: Callable[[EventRecord], bool] = lambda e: True) -> tuple[str, str | None] | None:
+    """The ``(event id, entity)`` at the root of the chain ``rec`` is a knock-on of, or None when nothing upstream of it
+    was alerting when it started.
+
+    Upstream alerts are compared by when they were active, not by whether they are open now, so a backlog scored in one
+    go gives the same answer as live data. Of several, the latest to start is the likeliest cause (one that has been
+    open for days caused nothing new), and its own mark is followed, so every alert in a chain names the first-out.
+    An event nobody was told about can't be a cause: a provisional monitor's, one a person called false, or one
+    ``raised`` says no to."""
+    up, start = set(upstream) - {rec.entity}, _ts(rec.start)
+
+    def active_at(e: EventRecord, t: pd.Timestamp) -> bool:
+        began, ended = _ts(e.start), _ts(e.end)
+        return began is not None and began <= t and (e.open or (ended is not None and ended >= t))
+
+    active = [e for e in events if start is not None and e.entity in up and e.id != rec.id and e.sent
+              and e.label != "false" and active_at(e, start) and raised(e)]
+    if not active:
+        return None
+    cause = max(active, key=lambda e: (_ts(e.start), e.id))
+    if cause.consequence_of == rec.id:
+        return None
+    return (cause.consequence_of, cause.root_entity) if cause.consequence_of else (cause.id, cause.entity)
 
 
 class EventLog:
@@ -117,6 +152,7 @@ class EventLog:
         self.store, self.merge_gap, self.keep = store, pd.Timedelta(merge_gap), keep
         self.sinks = list(sinks or [])
         self._lock = threading.Lock()
+        self._book: Any = None  # the alarm records, read the first time something may be a knock-on
 
     @classmethod
     def from_url(cls, url: str | None, **kw) -> EventLog:
@@ -178,16 +214,20 @@ class EventLog:
 
     def record(self, asset: str, monitor: Any, events: pd.DataFrame | None, threshold: Any = None,
                tags: list[str] | None = None, through: Any = None, notify: bool = True,
-               entity: str | None = None, asset_name: str | None = None) -> list[tuple[str, EventRecord]]:
+               entity: str | None = None, asset_name: str | None = None,
+               upstream: list[str] | None = None) -> list[tuple[str, EventRecord]]:
         """Add one monitor's events from one run. ``through`` is the last timestamp scored: an event that reaches
-        it is left open. Returns the transitions, ``("open" | "escalate" | "close", record)``, already sent to
-        the sinks (unless ``notify`` is False: a provisional monitor's events are kept but not sent)."""
+        it is left open. ``upstream`` is the Lattice ids whose failure reaches this asset: an event that opens while
+        one of them is alerting is marked as its consequence (:func:`root_of`). Returns the transitions,
+        ``("open" | "escalate" | "close", record)``, already sent to the sinks (unless ``notify`` is False: a
+        provisional monitor's events are kept but not sent)."""
         name, mid = getattr(monitor, "name", str(monitor)), getattr(monitor, "monitor_id", str(monitor))
         thr = float(threshold) if isinstance(threshold, (int, float, np.floating)) and np.isfinite(threshold) else None
         through_t = _ts(through)
         out: list[tuple[str, EventRecord]] = []
         with self._lock:
-            mine = [r for r in self.all() if r.asset == asset and r.monitor == name]
+            every = self.all()
+            mine = [r for r in every if r.asset == asset and r.monitor == name]
             last = max(mine, key=lambda r: _ts(r.end)) if mine else None
             rows = [] if events is None or len(events) == 0 else events.sort_values("start").to_dict("records")
             for e in rows:
@@ -220,7 +260,9 @@ class EventLog:
                                       severity=severity_of(peak, thr), detector=getattr(monitor, "detector", None),
                                       kind=getattr(monitor, "kind", None), tags=list(tags or []),
                                       points=int(e.get("n_points", 0) or 0), open=still, entity=entity,
-                                      name=asset_name)
+                                      name=asset_name, sent=notify)
+                    if upstream and (root := root_of(rec, every, upstream, self._raised)) is not None:
+                        rec.consequence_of, rec.root_entity = root
                     out.append(("open", rec))
                     if not still:
                         out.append(("close", rec))
@@ -278,6 +320,18 @@ class EventLog:
             out.append((r, round(s, 3)))
         out.sort(key=lambda x: x[1], reverse=True)
         return out[:n]
+
+    def _raised(self, rec: EventRecord) -> bool:
+        """Whether an event has an alarm record of class ``alarm`` or ``alert``. One without a record is class
+        ``event``: kept, but nobody sees it, so nothing may be called its consequence."""
+        if self._book is None:
+            from .alarm_records import AlarmBook
+
+            # the sink that publishes the alerts knows the records it classes them by
+            self._book = next((b for s in self.sinks if (b := getattr(s, "book", None)) is not None), None) or AlarmBook.load()
+        got = self._book.classify(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, kind="anomaly",
+                                  name=rec.name or rec.asset)
+        return got["class"] != "event"
 
     def _prune(self) -> None:
         keys = self.store.keys()

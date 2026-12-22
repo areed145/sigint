@@ -15,6 +15,10 @@ opened it, so the case, the page and any command it leads to share one chain. Ea
 one before it as its causation (``updated`` and ``closed`` name the alert's previous message); ``opened`` comes from
 readings, not from a message, so it has none.
 
+An alert that is a knock-on of another carries ``consequence_of`` (the id of the first alert in the chain),
+``root_entity`` (what that one is about) and ``root_correlation`` (its chain of messages). It is still published: what
+to do with it is up to whoever reads it.
+
 Dispatch's triage comes back the other way: ``work.<site>.case.triaged`` names the alert it started from, and the
 decision's label (``true``, ``false``, ``consequential``) is put on the event, so the alarm's thresholds and KPIs learn
 from every triage. Sigint reads the label; it never asks Dispatch anything.
@@ -86,6 +90,10 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
             data[k] = rec[k]
     if d.get("time_to_threshold_s") is not None:
         data["time_to_threshold_s"] = float(d["time_to_threshold_s"])
+    if d.get("consequence_of"):
+        data["consequence_of"] = d["consequence_of"]
+        if d.get("root_entity"):
+            data["root_entity"] = d["root_entity"]
     if a.transition == "close":
         data = {"alert_id": a.id, "monitor": monitor, "asset": asset, "reason": "cleared", "ended": a.end, "class": rec["class"]}
     return kind, data, entities
@@ -132,6 +140,11 @@ class Outbox:
             }
             self.store.put(f"msg/{time.time_ns():020d}-{env_id}", json.dumps(msg).encode())
         return env_id
+
+    def correlation(self, alert_id: str) -> str | None:
+        """The correlation of an alert's messages: the id of the one that opened it."""
+        corr = self.store.get(f"corr/{alert_id}")
+        return corr.decode() if corr else None
 
     def pending(self) -> list[tuple[str, dict[str, Any]]]:
         with self._lock:
@@ -233,6 +246,8 @@ class RelaySink:
     # -- alerts out ------------------------------------------------------------------------------------------
     def send(self, a: Alert) -> None:
         kind, data, entities = alert_payload(a, self.book)
+        if data.get("consequence_of") and (corr := self.outbox.correlation(data["consequence_of"])):
+            data["root_correlation"] = corr
         self.outbox.add(kind, data, entities, a.id)
         sent = self.flush()
         if self.outbox.pending():

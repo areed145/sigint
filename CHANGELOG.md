@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Knock-on alarms (areed145/relay#98): an alert that opens while another is active on something upstream of it, along
+  the relations Lattice's ontology marks with `impact`, carries `consequence_of`, `root_entity` and
+  `root_correlation`, naming the first alert of the chain. It is marked, never dropped. Runs go through the assets
+  causes first, and `sigint ops alarms` counts a marked alarm as consequential unless a person labelled it otherwise.
 - The shared developer kit's work tracking: bug and gap issue forms, a pull request template that links its issue, a Triage workflow that keeps the `needs triage` label honest, a Drills workflow that runs the five drills in `relay/drill/` against each change, and a shorter "Working here" section in `CLAUDE.md`.
 - Alerts on Relay: a `relay+nats://` sink publishes `sigint.<site>.alert.opened`, `.updated` and `.closed` through an
   outbox in the state store, with one correlation per alert, and the kinds ship in the package (Ops OS #10, #12).

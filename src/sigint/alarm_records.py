@@ -196,7 +196,8 @@ class AlarmBook:
         """Priority distribution of alarm-class events against the targets, and how triage labelled each record.
 
         ``events`` are :class:`~sigint.events.EventRecord` (or dicts with ``asset``, ``monitor``, ``entity`` and
-        ``label``). Declined (``false``) alarms count against their record as false alarms."""
+        ``label``). An unlabelled alarm that Sigint marked as a knock-on (``consequence_of``) counts as consequential;
+        a person's label wins. Declined (``false``) alarms count against their record as false alarms."""
         by_priority: Counter[str] = Counter()
         by_record: dict[str, Counter[str]] = {}
         unrecorded = 0
@@ -208,7 +209,7 @@ class AlarmBook:
                 continue
             c = by_record.setdefault(r.id, Counter())
             c["events"] += 1
-            c[f"label_{d.get('label') or 'none'}"] += 1
+            c[f"label_{d.get('label') or ('consequential' if d.get('consequence_of') else 'none')}"] += 1
             if r.cls == "alarm":
                 by_priority[r.priority] += 1
         n = sum(by_priority.values())

@@ -27,6 +27,8 @@ import uuid
 from collections import OrderedDict
 from typing import Any
 
+import pandas as pd
+
 DETECTORS = ("robust_z", "ewma", "pca", "mahalanobis", "isolation_forest", "matrix_profile")
 WINDOWS = (None, "7D", "3D", "1D", "6h")
 VIEWS = ("home", "health", "runs", "asset", "event", "sinks", "detectors", "explore")
@@ -138,6 +140,26 @@ class Ops:
         from .incidents import health
 
         return health(self.registry, self.runs(40), self.event_log, now=self.now, stale_after=stale_after)
+
+    def alarms(self) -> list[dict[str, Any]]:
+        """The alarms made one at a time. A trial says when it would have gone off."""
+        return self._trials(self.setups.alarms())
+
+    def alarm(self, alarm_id: str) -> dict[str, Any]:
+        return self._trials([self.setups.alarm(alarm_id)])[0]
+
+    def _trials(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if ids := [r["asset"] for r in rows if r["stage"] == "trial"]:
+            times: dict[str, list[dict[str, Any]]] = {}
+            began = {i: a.created for i in ids if (a := self.registry.get(i)) is not None}
+            for e in self.event_log.query(asset=ids):
+                if not e.open and e.asset in began and pd.Timestamp(e.end).timestamp() < began[e.asset]:
+                    continue  # over before the trial began: an alarm that is on says nothing of those either
+                times.setdefault(e.asset, []).append({"event": e.id, "start": e.start, "end": None if e.open else e.end})
+            for r in rows:
+                if r["stage"] == "trial":
+                    r["times"] = times.get(r["asset"], [])
+        return rows
 
     def try_alarm(self, alarm: dict[str, Any], since: str = "7D") -> dict[str, Any]:
         """When an alarm would have gone off in the past ``since``, at the pace the scheduler runs."""

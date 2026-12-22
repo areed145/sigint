@@ -17,11 +17,17 @@ and taken away the way a site's are. It has an asset of its own, ``alarm-<id>``,
 alarm's state, and its record comes before any other, so a general record in the file can't speak for it. Made to watch
 something else, or to be an alarm where it was an alert, it gets a new one (``alarm-<id>.<version>``): what the old one has
 open closes, and what is wrong now is news.
+
+``stage`` says how far along it is. A ``draft`` is kept and does nothing, so it may be unfinished. A ``trial`` runs for real
+until ``trial_until`` and after, and its events are kept but never sent to a sink. Left out it is ``on``. Only a person ends a
+trial, and turning it on gives it a new asset, so what is wrong at that moment is news.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+import pandas as pd
 
 from .alarm_records import ALARM, AlarmRecord
 
@@ -29,6 +35,8 @@ THING = ("entity", "place", "where", "site", "role")
 WRONG = ("limit", "silent_after", "forecast")
 MEANS = ("summary", "cause", "consequence", "severity", "response", "respond_within", "class")
 LATTICE = ("namespace", "tag_scheme", "role_attribute")
+STAGE = ("stage", "trial_until")
+LONGEST = pd.Timedelta("31D")  # a trial
 
 
 def key_of(alarm_id: str) -> str:
@@ -44,11 +52,55 @@ def whose(key: str) -> str:
 def tidy(alarm: dict[str, Any]) -> dict[str, Any]:
     """The alarm as it is kept: without what was left empty, or the spaces around a text."""
     sent = {k: v.strip() if isinstance(v, str) else v for k, v in alarm.items()}
-    return {k: v for k, v in sent.items() if v is not None and not (v == "" and k in (*THING, *MEANS, *LATTICE))}
+    if sent.get("stage") == "on":
+        del sent["stage"]
+    return {k: v for k, v in sent.items() if v is not None and not (v == "" and k in (*THING, *MEANS, *LATTICE, *STAGE))}
+
+
+def stage_of(alarm: dict[str, Any]) -> str:
+    return str(alarm.get("stage") or "on")
+
+
+def check_stage(what: str, alarm: dict[str, Any], was: dict[str, Any] | None, now: pd.Timestamp | None = None) -> None:
+    """Refuse a stage an alarm can't go to from what it ``was``. One that is on would fall silent unseen."""
+    stage, until = stage_of(alarm), alarm.get("trial_until")
+    if stage not in ("draft", "trial", "on"):
+        raise ValueError(f"{what}: stage is draft, trial or on, not {stage!r}")
+    if was is not None and stage_of(was) == "on" and stage != "on":
+        raise ValueError(f"{what} is on, so it can't become a {stage}: pause it, or take it away")
+    if (stage == "trial") != (until is not None):
+        raise ValueError(f"{what}: a trial needs trial_until, when it is over" if stage == "trial"
+                         else f"{what}: only a trial has trial_until")  # fmt: skip
+    if stage != "trial" or (was is not None and was.get("trial_until") == until):
+        return
+    now = now if now is not None else pd.Timestamp.now(tz="UTC")
+    end = until_of(alarm)
+    if end is None:
+        raise ValueError(f"{what}: trial_until must be a time with its zone, such as 2026-12-29T18:00:00Z, not {until!r}")
+    if not now < end <= now + LONGEST:
+        raise ValueError(f"{what}: a trial ends in the next {LONGEST.days} days, not at {until}")
+
+
+def until_of(alarm: dict[str, Any]) -> pd.Timestamp | None:
+    """When a trial is over, or None when it doesn't say in a way anyone could read."""
+    try:
+        end = pd.Timestamp(alarm["trial_until"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return end if end.tzinfo is not None else None
+
+
+def known(alarm_id: str, alarm: dict[str, Any]) -> None:
+    """Refuse a field that no alarm has."""
+    if unknown := sorted(set(alarm) - {*THING, *WRONG, *MEANS, *LATTICE, *STAGE}):
+        raise ValueError(f"alarm {alarm_id!r} has no {', '.join(unknown)}")
 
 
 def same_news(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """Whether two setups of one alarm watch the same thing for the same people, so an alert that is open goes on."""
+
+    if not a["assets"] or not b["assets"]:  # a draft watches nothing
+        return False
 
     def of(s: dict[str, Any]) -> Any:
         [asset], [record] = s["assets"], s["records"]
@@ -63,8 +115,7 @@ def setup_of(alarm_id: str, alarm: dict[str, Any], defaults: dict[str, str], ass
     """The alarm as a setup with one asset and one record; ``ValueError`` when it can't be one. ``defaults`` say where in
     Lattice to look, for an alarm that doesn't."""
     what = f"alarm {alarm_id!r}"
-    if unknown := sorted(set(alarm) - {*THING, *WRONG, *MEANS, *LATTICE}):
-        raise ValueError(f"{what} has no {', '.join(unknown)}")
+    known(alarm_id, alarm)
     if bool(alarm.get("entity")) == bool(alarm.get("place")):
         raise ValueError(f"{what} needs an entity or a place (a Lattice reference or id), and not both")
     for k in ("entity", "place", "site", "role", *LATTICE):
@@ -85,6 +136,8 @@ def setup_of(alarm_id: str, alarm: dict[str, Any], defaults: dict[str, str], ass
 
     asset: dict[str, Any] = {"id": asset_id}
     asset |= {k: alarm[k] for k in ("entity", "place", "where", "site") if alarm.get(k)}
+    if stage_of(alarm) == "trial":
+        asset["trial"] = True
     kind = given[0]
     if kind == "silent_after":
         asset["limits"], monitor = {role: {"silent_after": alarm[kind]}}, f"silent:{role}"

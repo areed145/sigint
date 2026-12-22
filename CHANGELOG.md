@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- An alarm made on its own can be a draft, which may be unfinished and does nothing, or on trial, where it runs on live readings
+  and tells nobody: `stage` and `trial_until` on `PUT /ops/alarms/<id>`. `GET /ops/alarms` lists when a trial would have gone
+  off. A trial never turns itself on (areed145/relay#221).
 - `GET /ops/readings?entity=` lists what a thing in Lattice has for an alarm to watch: each reading's role, unit, value now and range in the last day, for a screen where a person makes one, and `GET /ops/alarms` has the name of what each alarm watches and its unit (areed145/relay#200).
 - `POST /ops/alarms/try?since=7D` says when an alarm that isn't saved would have gone off in the past, and for how long, with the readings to draw. It runs the alarm as it would run live, in memory, so nothing is saved, published or paged (areed145/relay#198).
 - `PUT /ops/alarms/<id>` adds or changes one alarm on its own: what it watches, the one thing that is wrong with it (a limit, a sensor that stopped, or a trend) and what that means. A change names the version it changes and is refused when someone else changed it first. Alarms are kept beside each site's setup, so sending the setup again leaves them (areed145/relay#199).
@@ -58,3 +61,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - VS Code picks this folder's own `.venv`: the dev kit no longer sets `python.defaultInterpreterPath` to `${workspaceFolder}/...`, which reported an invalid interpreter in the multi-root workspace, and the dev container writes `/workspaces/ops-os.code-workspace` (areed145/relay#133).
 - A tag polled between other tags (a historian's joined rows, with gaps) alarms: each monitor sees only the rows
   where its own tags have a value, so a limit's `on_delay` is met by a sparse SCADA poll instead of never.
+### Changed
+
+- The alarm KPIs leave out events that nobody was told about: a trial's, those of a monitor that
+  was still learning, and what was over before its asset was watched (areed145/relay#221).
+

@@ -78,6 +78,7 @@ from typing import Any
 
 import pandas as pd
 
+from .alarm_records import ALARM
 from .assets import Asset, AssetRegistry, MonitorEntry
 from .state import Monitor, StateStore
 
@@ -514,6 +515,8 @@ class LatticeAssets:
             want["site"] = str(spec["site"])
         if self.setup is not None:
             want["setup"] = self.setup
+        if spec.get("trial") and str(self.setup).startswith(ALARM):  # never a site's own asset: nobody would hear of it
+            want["trial"] = True
         reasons = list(notes)
         if missing:
             reasons.append(f"no tag for limit(s) {', '.join(missing)} in Lattice")
@@ -548,6 +551,20 @@ class LatticeAssets:
         a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream, units=units)
         with self._alone(asset_id):
             return self._register(a, limits, forecasts, reasons, missing, unread)
+
+    def carry_seen(self, old: Asset, new_id: str) -> None:
+        """Tell an alarm's new asset when its readings were last heard, as the one before it knew. A sensor that has been dead
+        for days would count as silent only from now otherwise."""
+        with self._alone(new_id):
+            new = self.registry.get(new_id)
+            since = str(pd.Timestamp(old.watched_since or old.created, unit="s", tz="UTC"))
+            if new is not None and (know := {t: old.seen.get(t, since) for t in new.tags.values() if t in old.tags.values()}):
+                new.seen = know | new.seen
+                trends = new.source.get("forecast")
+                only_silence = not trends and all(set(lim) <= {"silent_after"} for lim in new.setpoints.values())
+                if only_silence and new.tags == old.tags and new.cursor is None:  # what it says must be since then: read on
+                    new.cursor = old.cursor
+                self.registry.put(new)
 
     @contextmanager
     def _alone(self, asset_id: str) -> Iterator[None]:

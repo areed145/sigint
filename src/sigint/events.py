@@ -71,7 +71,7 @@ class EventRecord:
     name: str | None = None  # the asset's display name
     consequence_of: str | None = None  # the event at the root of the chain this one is a knock-on of
     root_entity: str | None = None  # the Lattice id that event is about
-    sent: bool = True  # False: a provisional monitor's event, kept but not sent to the sinks
+    sent: bool = True  # False: a provisional monitor's event or a trial's, kept but not sent to the sinks
     stale_since: str | None = None  # while open: its site has been quiet since then, so nobody knows if it still holds
 
     time_to_threshold_s: float | None = None  # a forecast's, as of the last run that extended it
@@ -277,8 +277,8 @@ class EventLog:
         last reading, for an event that is carried on past it: only a newer one ends its staleness. ``reading`` is a limit's
         newest reading, when that is past it, kept on the event while it is open. Returns the transitions,
         ``("open" | "escalate" | "close", record)``, already sent to the sinks (unless ``notify`` is False: a
-        provisional monitor's events are kept but not sent). With ``plan`` nothing is written or sent: what would be is
-        returned, for :meth:`commit`, or None when nothing would."""
+        provisional monitor's events and a trial's are kept but not sent). With ``plan`` nothing is written or sent: what
+        would be is returned, for :meth:`commit`, or None when nothing would."""
         name, mid = getattr(monitor, "name", str(monitor)), getattr(monitor, "monitor_id", str(monitor))
         thr = float(threshold) if isinstance(threshold, (int, float, np.floating)) and np.isfinite(threshold) else None
         through_t, over_t = _ts(through), _ts(over_before)

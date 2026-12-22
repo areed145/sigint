@@ -160,6 +160,11 @@ class Asset:
         silent = {f"silent:{r}" for r, lim in self.setpoints.items() if isinstance(lim, dict) and lim.get("silent_after")}
         return {m.name for m in self.monitors} | silent
 
+    @property
+    def trial(self) -> bool:
+        """It is an alarm on trial (:mod:`sigint.single_alarms`): its events are kept, and nobody is told."""
+        return bool(self.source.get("trial"))
+
     def holds(self) -> dict[str, dict[str, Any]]:
         """The limits, by role, on tags that report only when they change (``holds: true``), such as a door's."""
         return {r: lim for r, lim in self.setpoints.items() if isinstance(lim, dict) and lim.get("holds") and r in self.tags}
@@ -708,9 +713,10 @@ def _owe(a: Asset, m: MonitorEntry, mon: Monitor, X: pd.DataFrame, events: Any, 
         return None
     cols, through = m.columns or list(a.tags.values()), res.scores.index.max()
     return events.record(a.id, m, res.details.get("events"), res.threshold, tags=[c for c in cols if c in raw.columns] or present,
-                         through=through, notify=not res.details.get("provisional"), entity=a.entity, asset_name=a.name,
-                         upstream=a.upstream, time_to_threshold=getattr(mon.pipeline.detector, "time_to_threshold", None),
-                         paired=paired, over_before=over_before, reading=_past_limit(a, m, X, through), plan=True)
+                         through=through, notify=not (a.trial or res.details.get("provisional")), entity=a.entity,
+                         asset_name=a.name, upstream=a.upstream, paired=paired,
+                         time_to_threshold=getattr(mon.pipeline.detector, "time_to_threshold", None),
+                         over_before=over_before, reading=_past_limit(a, m, X, through), plan=True)
 
 
 def settle_owed(a: Asset, monitor_store: StateStore, events: Any) -> dict[str, str]:
@@ -769,7 +775,7 @@ def check_silence(a: Asset, now: Any, events: Any) -> list[str]:
             out.append(role)
             ev = pd.DataFrame({"start": [start], "end": [now], "peak_score": [1.0], "peak_time": [start], "n_points": [0]})
         events.record(a.id, f"silent:{role}", ev, None, tags=[tag] if tag else [], through=now, entity=a.entity,
-                      asset_name=a.name, upstream=a.upstream)
+                      asset_name=a.name, upstream=a.upstream, notify=not a.trial)
     return out
 
 
@@ -843,7 +849,7 @@ def _check_held(a: Asset, role: str, lim: dict[str, Any], m: Any, now: Any, even
             through += pd.Timedelta("1us")
         events.record(a.id, m, pd.DataFrame(runs) if runs else None, 0.5, tags=[tag], through=through,
                       entity=a.entity, asset_name=a.name, upstream=a.upstream, over_before=over_before,
-                      heard=readings[-1][0])
+                      heard=readings[-1][0], notify=not a.trial)
     a.holding[tag] = holding  # last, so what couldn't be recorded is judged again
     return len(runs)
 

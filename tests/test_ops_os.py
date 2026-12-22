@@ -1415,6 +1415,8 @@ class Door:
         return pd.DataFrame({self.tag: s[(s.index >= start) & (s.index <= end)]}) if len(s) else pd.DataFrame()
 
     def last(self, tags: list[str], before: pd.Timestamp, after: pd.Timestamp | None = None) -> pd.DataFrame:
+        if after is not None and after >= before:
+            raise ValueError("cannot query an empty range")  # as InfluxDB does
         return self.read(tags, after or pd.Timestamp(0, tz="UTC"), before - pd.Timedelta("1ns")).tail(1)
 
 
@@ -1594,6 +1596,21 @@ def test_a_late_reading_counts_though_another_tag_moved_on(tmp_path):
     la.registry.put(a)
     door.says("10:00", 1)  # written two hours late
     assert run("12:00") == ["open"]
+
+
+def test_a_door_beside_another_tag_is_read_without_errors(tmp_path):
+    door = Door()
+    run, _, la = _front_door(tmp_path, door)
+    a = la.registry.get("front-door")
+    a.tags["temperature"] = "lake/sensor.t"
+    la.registry.put(a)
+    door.says("08:00", 0)
+    door.says("08:50", 1)
+    assert run("08:55", "09:00", "09:05") == ["open"]
+    door.says("09:07", 0)
+    assert run("09:10", "09:15", "12:00") == ["close"]
+    a = la.registry.get("front-door")
+    assert (a.last_run["errors"], a.cursor) == (0, "2026-12-20 09:07:00+00:00")
 
 
 def test_influx_is_asked_for_the_last_reading_however_old():

@@ -385,6 +385,8 @@ class Runner:
                 known = a.holding.get(t)
                 if known and not skipped and len(a.tags) == 1:
                     continue  # the cursor is this tag's own, so everything after it was read
+                if known and _aware(known["at"]) >= first:
+                    continue  # whatever is newer is in what was just read
                 try:
                     before = _utc(last([t], first, _aware(known["at"]) if known else None))
                     before = before.dropna(how="all").tail(1)  # a tag can have several series, each with its last

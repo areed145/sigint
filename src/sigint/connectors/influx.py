@@ -96,6 +96,8 @@ class InfluxSource:
     def last(self, tags: list[str], before: pd.Timestamp, after: pd.Timestamp | None = None) -> pd.DataFrame:
         """Each tag's newest reading before ``before``, however old, or since ``after``. A tag can have several series
         (its unit or its Lattice entity changed), so there can be more than one row for it."""
+        if after is not None and after >= before:  # Flux refuses an empty range
+            return pd.DataFrame(columns=list(tags))
         return self._query(flux(self.bucket, list(tags), after, before, self.field, last=True), tags)
 
     def _query(self, query: str, tags: list[str]) -> pd.DataFrame:

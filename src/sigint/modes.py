@@ -74,8 +74,9 @@ class Modes:
             past = old["past"] if old is not None else []
             changed = old is None or (old["mode"], old["since"]) != (mode, since)
             if changed:
-                was = data.get("was")  # null with the same mode: Relay had forgotten it, and nothing says it was another
-                if old is not None and was not in (old["mode"], mode) and not (was is None and old["mode"] == mode):
+                was = data.get("was")  # null with the same mode: Relay had forgotten it, and nothing says it was another,
+                forgot = old is not None and was is None and old["mode"] == mode and _t(since) <= _t(old["said"]) + GOOD_FOR
+                if old is not None and was not in (old["mode"], mode) and not forgot:  # unless it was silent for too long
                     # one in between was never heard
                     past = [*past, {"mode": None, "since": old["said"]}]
                 past = [p for p in past if _t(p["since"]) < _t(since)][-KEEP:] + [{"mode": mode, "since": since}]
@@ -131,12 +132,12 @@ class Modes:
         ends = [_t(p["since"]) for p in past[1:]] + [None]
         return [p for p, until in zip(past, ends, strict=True) if _t(p["since"]) <= last and (until is None or first < until)]
 
-    def applied(self, wanted: list[str], site: str | None, spans: list[list[str]]) -> bool:
-        """Whether, by what is known now, an alarm for the modes ``wanted`` applied during one of ``spans``, or may have. What
-        was before the oldest mode kept says nothing new."""
+    def applied(self, site: str | None, spans: list[tuple[str, str, list[str]]]) -> bool:
+        """Whether, by what is known now, an alarm applied during one of ``spans``, or may have: each has its start, its end and
+        the modes the alarm was for. What was before the oldest mode kept says nothing new."""
         kept = self.get(site) if site else None
         return kept is not None and any(
-            not p["mode"] or p["mode"] in wanted for s, e in spans for p in self._during(kept, _t(s), _t(e))
+            not p["mode"] or p["mode"] in wanted for s, e, wanted in spans for p in self._during(kept, _t(s), _t(e))
         )
 
 
@@ -166,4 +167,5 @@ class Holding:
     def wrongly(self, event: Any) -> bool:
         """Whether ``event`` was held back by a mode its site turns out not to have been in all along."""
         why = event.suppressed or {}
-        return self.modes.applied(why.get("only") or [], self._site(event), why.get("spans") or [])
+        spans = [(s[0], s[1], (s[2] if len(s) > 2 else why.get("only")) or []) for s in why.get("spans") or []]
+        return self.modes.applied(self._site(event), spans)

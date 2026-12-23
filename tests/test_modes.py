@@ -209,6 +209,18 @@ def test_changing_an_alarms_modes_tells_nothing_of_what_is_over(state):
     assert h.told.got == []
 
 
+def test_changing_an_alarms_modes_hides_nothing_that_is_still_owed(state):
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(70, 90, 70)
+    h.runner.modes.put(_in("away", h.now - pd.Timedelta("14min"), "home"))  # word of it comes late, and it is home again
+    h.runner.modes.put(_in("home", h.now, "away"))
+    h.setups.put_alarm("bedroom-hot", ALARM | {"modes": ["away", "asleep"]}, version=1)
+    h.run(70, 90, 70)  # at home, within the hour
+    assert h.told.got == ["open", "close"]
+
+
 def test_one_asset_that_fails_keeps_no_other_waiting(state, monkeypatch):
     h = _House(state, AWAY)
     h.setups.put_alarm("a-first", AWAY)
@@ -431,7 +443,7 @@ def test_all_the_times_it_was_held_back_are_kept(tmp_path):
         ev = {"start": [IDX[0] + start * m], "end": [IDX[0] + end * m], "peak_score": [1.5]}
         x.log.record("a", "limits:x", pd.DataFrame(ev), 0.5, through=IDX[0] + through * m)
         [rec] = x.log.all()
-        return [((pd.Timestamp(s) - IDX[0]) / m, (pd.Timestamp(e) - IDX[0]) / m) for s, e in rec.suppressed["spans"]]
+        return [((pd.Timestamp(s) - IDX[0]) / m, (pd.Timestamp(e) - IDX[0]) / m) for s, e, _ in rec.suppressed["spans"]]
 
     assert spans(0, 15, 15) == [(0, 15)]
     assert spans(16, 30, 30) == [(0, 30)]  # it went on between the runs
@@ -440,7 +452,7 @@ def test_all_the_times_it_was_held_back_are_kept(tmp_path):
     assert spans(5, 6, 60) == [(0, 40), (42, 43), (5, 6)]  # read late
     assert spans(4, 5.5, 60) == [(0, 40), (42, 43), (4, 6)]
     x.log.hold = lambda e, s, t: {"mode": "home", "since": SINCE, "only": ["asleep"], "span": [str(s), str(t)]}
-    assert spans(61, 62, 70) == [(61, 62)]  # its alarm is for another mode now, which says nothing of those before
+    assert spans(4, 5, 70) == [(0, 40), (42, 43), (4, 6), (4, 5)]  # its alarm is for another mode now: those apart
 
 
 def test_a_label_does_not_undo_what_is_told_meanwhile(tmp_path):
@@ -528,6 +540,9 @@ def test_a_mode_relay_had_forgotten_leaves_no_gap():
     assert m.judged(("away",), "lake", T - 5 * h, T - 4 * h)[0]["mode"] == "home"
     m.put(_in("asleep", T - h / 2))
     assert m.judged(("away",), "lake", T - h * 0.7, T - h * 0.6)[0] is None  # which it was before that, nobody knows
+    m.now = lambda: T + 144 * h
+    m.put(_in("asleep", T + 143 * h))  # nobody had said it for days
+    assert m.judged(("away",), "lake", T + 96 * h, T + 97 * h)[0] is None
 
 
 def test_a_mode_from_a_clock_that_was_ahead_does_not_outlast_it():

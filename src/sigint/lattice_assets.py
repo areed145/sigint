@@ -63,6 +63,7 @@ Assets Lattice no longer knows are paused, never deleted, so their history stays
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import os
@@ -136,6 +137,8 @@ class LatticeAssetConfig:
             forecasts_of(a)
             if a.get("conditions") is not None:
                 conditions.checked(a["conditions"])
+                if beside := [k for k in ("select", "limits", "forecast") if a.get(k)]:  # whose reading would a limit mean?
+                    raise ValueError(f"conditions need an asset of their own, without {' or '.join(beside)}")
             for role, lim in (a.get("limits") or {}).items():
                 if not isinstance((lim or {}).get("holds", False), bool):
                     raise ValueError(f"limits.{role}.holds must be true or false, not {lim['holds']!r}")
@@ -538,8 +541,8 @@ class LatticeAssets:
             tags: dict[str, str] = {}
             for c in conditions.leaves(joined):
                 if c.get("tag") and c["tag"] not in tags.values():
-                    n = sum(k == c["role"] or k.startswith(f"{c['role']} ") for k in tags)
-                    tags[f"{c['role']} {n + 1}" if n else c["role"]] = c["tag"]
+                    names = (c["role"] if n == 1 else f"{c['role']} {n}" for n in itertools.count(1))
+                    tags[next(k for k in names if k not in tags)] = c["tag"]
         elif spec.get("place"):
             roles = list(dict.fromkeys(str(r) for k in ("limits", "forecast") for r in spec.get(k) or {}))
             old = self.registry.get(asset_id(self._api(f"/entities/{urllib.parse.quote(eid)}")))

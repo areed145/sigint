@@ -54,6 +54,7 @@ kinds:
               required: ["true", met]
               properties:
                 entity: {type: string, description: The Lattice id it is a reading of}
+                place: {type: string, description: "The place it was looked for in, when Lattice no longer has it"}
                 name: {type: string}
                 role: {type: string, description: Which of its readings}
                 tag: {type: string}
@@ -108,6 +109,7 @@ kinds:
               required: ["true", met]
               properties:
                 entity: {type: string, description: The Lattice id it is a reading of}
+                place: {type: string, description: "The place it was looked for in, when Lattice no longer has it"}
                 name: {type: string}
                 role: {type: string, description: Which of its readings}
                 tag: {type: string}

@@ -28,6 +28,7 @@ from __future__ import annotations
 import heapq
 import math
 import re
+import sys
 from bisect import bisect_right
 from collections.abc import Iterator
 from typing import Any
@@ -89,8 +90,8 @@ def _reading(node: dict[str, Any], what: str) -> dict[str, Any]:
         raise ValueError(f"{what}.holds must be true or false, not {node['holds']!r}")
     for k in ("low", "high"):
         v = node.get(k, 0)
-        if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v):
-            raise ValueError(f"{what}.{k} must be a number, not {v!r}")
+        if isinstance(v, bool) or not isinstance(v, int | float) or not abs(v) <= sys.float_info.max:
+            raise ValueError(f"{what}.{k} must be a number, not {str(v)[:40]}")
     if "low" not in node and "high" not in node:
         raise ValueError(f"{what} needs a low or a high")
     if "low" in node and "high" in node and node["low"] >= node["high"]:
@@ -101,7 +102,7 @@ def _reading(node: dict[str, Any], what: str) -> dict[str, Any]:
 def _duration(what: str, given: Any, zero: bool) -> None:
     """Refuse a duration that isn't one. A bare number would be read as nanoseconds."""
     try:
-        d = pd.Timedelta(given) if isinstance(given, str) and not re.fullmatch(r"[\d.\s]*", given) else pd.NaT
+        d = pd.Timedelta(given) if isinstance(given, str) and re.fullmatch(r"(\s*\d+(\.\d+)?\s*[A-Za-z]+\s*)+", given) else pd.NaT
     except ValueError:
         d = pd.NaT
     if not (d > pd.Timedelta(0) or (zero and d == pd.Timedelta(0))):
@@ -283,8 +284,8 @@ def _seen(found: list[tuple[str, dict[str, Any], bool]], lines: dict[str, _Leaf]
         is_true, since = lines[p].when(t)
         rows = readings.get(leaf.get("tag") or "", [])
         i = bisect_right(rows, (t, math.inf)) - 1
-        row: dict[str, Any] = {k: leaf[k] for k in ("entity", "name", "role", "tag", "unit", "low", "high", "on_delay", "holds")
-                               if leaf.get(k) is not None}  # fmt: skip
+        row: dict[str, Any] = {k: leaf[k] for k in ("name", "tag", "unit", *READING)
+                               if leaf.get(k) is not None and k not in ("where", "stale_after")}  # fmt: skip
         row |= {"not": True} if negated else {}
         row |= {"true": is_true, "met": None if is_true is None else is_true != negated}
         row |= {"value": rows[i][1], "at": rows[i][0].isoformat()} if i >= 0 else {}

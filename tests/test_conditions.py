@@ -240,6 +240,8 @@ def test_a_sensor_that_leaves_lattice_is_said(state):
     ({"all": [DOOR | {"high": None}]}, "needs a low or a high"),
     ({"all": [DOOR | {"high": True}]}, "must be a number"),
     ({"all": [DOOR | {"high": float("nan")}]}, "must be a number"),
+    ({"all": [DOOR | {"high": 10**400}]}, "must be a number"),
+    ({"all": [DOOR | {"on_delay": "+10"}]}, "must be a duration"),
     ({"all": [DOOR | {"low": 1}]}, "a low below its high"),
     ({"all": [DOOR | {"on_delay": "10"}]}, "must be a duration"),
     ({"all": [DOOR | {"on_delay": 600}]}, "must be a duration"),
@@ -258,6 +260,49 @@ def test_conditions_that_cant_work_are_refused(state, given, why):
         with pytest.raises(ValueError, match=why):
             s.put_alarm("freezing", FREEZING | {"conditions": given}, dry_run=dry)
     assert s.alarms() == []
+
+
+@pytest.mark.parametrize("gone", ["door", "tape"])
+def test_what_is_left_is_judged_when_an_input_leaves_lattice(state, gone):
+    """Either one open is enough, so the one that is still there opens the alert. It can't close it: the other may be open."""
+    left = {"door": "tape", "tape": "door"}[gone]
+    source = _Source(**{left: [(-900, 0), (130, 1), (200, 0)], gone: [(-900, 0)]})
+    s, told = _live(state, FREEZING | {"conditions": {"any": [DOOR | {"on_delay": None}, TAPE]}}, source, 60)
+    del s._readers["alarm:freezing"][1].fetch.things[{"door": "dr", "tape": "tp"}[gone]]
+    s.put_alarm("freezing", s.alarm("freezing")["alarm"], version=1)
+    s.sync()
+    if gone == "door":  # it is about the door, which isn't there to be about: nothing can be read of it
+        assert s.status()["errors"] == 1
+        return
+    r = Runner(s.registry, s.monitors, source, events=EventLog.from_url(state, sinks=[told]))
+    for m in range(65, 301, 5):
+        source.now = at(m)
+        r.run_once(now=source.now)
+    assert told.said == [("open", 130.0)]
+    got = s.alarm("freezing")
+    assert got["status"] == "review" and got["unsure"] and "no single entity" in got["note"] and s.status()["errors"] == 1
+
+
+def test_a_draft_no_one_can_read_hides_no_other(state):
+    s = _setups(state, _porch())
+    huge = {"stage": "draft", "summary": "x", "conditions": {"all": [DOOR | {"high": 10**400}]}}
+    assert "must be a number" in s.put_alarm("bad", huge)["note"]
+    s.put_alarm("freezing", FREEZING)
+    assert len(s.alarms()) == 2
+    s.remove_alarm("bad", 1)
+
+
+def test_conditions_are_an_assets_only_alarm_and_each_reading_is_kept(state):
+    s = _setups(state, fake := _porch())
+    asset = {"entity": "ha_entity=lake/sensor.door", "id": "x", "conditions": {"all": [DOOR]}}
+    for beside in ({"limits": {"temperature": {"low": 5}}}, {"forecast": {"temperature": {"low": 5, "horizon": "6h"}}}):
+        with pytest.raises(ValueError, match="asset of their own"):
+            s.put("lake", {"assets": [asset | beside]})
+    fake.things |= {"a": _sensor("a", "temperature 2"), "b": _sensor("b"), "c": _sensor("c")}
+    two = [COLD | {"entity": f"ha_entity=lake/sensor.{x}", "role": r} for x, r in
+           (("a", "temperature 2"), ("b", "temperature"), ("c", "temperature"))]  # fmt: skip
+    s.put("lake", {"assets": [asset | {"conditions": {"all": two}}]})
+    assert sorted(s.registry.get("x").tags.values()) == [f"lake/sensor.{x}" for x in "abc"]
 
 
 @pytest.mark.parametrize("more", [{"limit": {"high": 1}}, {"role": "door"}, {"where": {"platform": "zha"}}])

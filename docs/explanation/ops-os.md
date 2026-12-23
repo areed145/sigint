@@ -185,10 +185,15 @@ deep.
   Unknown matters only when the rest doesn't settle it: a shut door closes the alert above whatever the thermometer says.
 - **The alarm says when it can't tell**: `unsure: true`, with the silent input in `note`. Nobody is paged for that. Give a
   sensor that must not go silent an alarm of its own with `silent_after`.
+- **An input that leaves Lattice is silent too.** The rest is still judged. The alarm is in `review` with the reason in `note`,
+  and the health check counts an error. When it is the thing the alarm is about that leaves, the alarm is paused, as any is.
+- **An alert can stay open because an input is silent.** With `any`, one condition that is no longer met doesn't clear the
+  alert while another is unknown. It clears when that one is heard again and isn't met.
 - **Changing a condition starts afresh.** The open alert closes with `reason: monitor_removed`, and if the new conditions are
   met it opens a new one. New words leave it open.
 
-An asset in a site's setup or the assets file takes `conditions` too, and its records match `monitor: conditions`. An older
+An asset in a site's setup or the assets file takes `conditions` too, in place of `limits` and `forecast`, and its records match
+`monitor: conditions`. Changing them there leaves an open alert open if the new ones are met, as with a limit. An older
 Sigint doesn't know them and watches nothing, so take these alarms away before going back to one. Register the kinds again at
 the Relay hub when you update, since the alert carries a new field.
 

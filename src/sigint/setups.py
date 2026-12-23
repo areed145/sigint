@@ -390,9 +390,11 @@ class Setups:
                        "note": "; ".join(why + a.reasons)}  # fmt: skip
         if a is not None and a.conditions:
             watched["conditions"] = a.judged.get("conditions") or conditions.leaves(a.conditions)
-            if a.status == "active" and (quiet := conditions.silent(a.judged)):
-                gone = [f"{c.get('name')} {c['role']}" + (f" since {c['at']}" if c.get("at") else "") for c in quiet]
-                watched |= {"note": f"it can't tell: no reading of {', '.join(gone)}", "unsure": True}
+            if (a.status == "active" or a.partly_watched) and (quiet := conditions.silent(a.judged)):
+                named = [(c.get("name") or c.get("entity") or c.get("place"), c) for c in quiet]
+                gone = [f"{x} {c['role']}" + (f" since {c['at']}" if c.get("at") else "") for x, c in named]
+                note = "; ".join([*a.reasons, f"it can't tell: no reading of {', '.join(gone)}"])
+                watched |= {"note": note, "unsure": True}
         if head["stage"] == "trial":
             end = until_of(sent)
             head["over"] = end is None or end <= pd.Timestamp.now(tz="UTC")
@@ -404,7 +406,7 @@ class Setups:
             setup = setup_of(alarm_id, alarm, self._where(), "draft")
             _check_assets(setup["assets"])
             records_of(key_of(alarm_id), setup)
-        except (AttributeError, TypeError, ValueError) as e:
+        except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as e:  # one draft can't hide the others
             return str(e)
         return ""
 
@@ -607,7 +609,9 @@ class Setups:
     @staticmethod
     def failed(key: str, row: dict[str, Any]) -> bool:
         """Whether a read is worth a warning. An alarm whose thing is gone isn't watched, and nobody else would say so."""
-        return row["result"] == "error" or (row["result"] == "not found" and key.startswith(ALARM))
+        if row["result"] == "error" or not key.startswith(ALARM):
+            return bool(row["result"] == "error")
+        return row["result"] == "not found" or (bool(row.get("note")) and "paused" not in (row["result"], row.get("status")))
 
     def status(self) -> dict[str, Any]:
         """For the health check, which asks for no key: how many sites and alarms, and how many assets couldn't be read."""

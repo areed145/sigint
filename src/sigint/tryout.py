@@ -9,6 +9,7 @@ two instead of half a minute. One alarm is tried at a time, since a try takes it
 
 from __future__ import annotations
 
+import copy
 import threading
 from typing import Any
 
@@ -22,7 +23,8 @@ from .runner import DataSource, Runner, read_history
 from .state import StateStore
 
 SHORTEST, LONGEST = pd.Timedelta("1h"), pd.Timedelta("31D")
-MOST_RUNS = 1000  # a long stretch at a quick pace is stepped through more slowly than live
+MOST_RUNS = 1000  # a long stretch at a quick pace is stepped through more slowly than live, when too much is going on in it
+MOST_LIVE = 400  # runs that can't be skipped before a long stretch is taken to be such a one
 MOST_TRENDS = 340  # a trend has no quiet runs to skip: a week every half hour
 POINTS = 300  # buckets the readings are drawn from
 WAIT = 20.0  # seconds to wait for a try that is running
@@ -175,7 +177,6 @@ def _run(asset: Asset, store: StateStore, source: DataSource, span: pd.Timedelta
          ) -> dict[str, Any]:  # fmt: skip
     end = _utc(until) if until is not None else pd.Timestamp.now(tz="UTC")
     start = end - span
-    told, registry = _Log(), AssetRegistry(_memory())
     asset.watched_since = asset.created = start.timestamp()
     lookback = pd.Timedelta("7D") if asset.carried() else pd.Timedelta("1D")  # what a runner first reads
     limits = {**asset.setpoints, **(asset.source.get("forecast") or {})}
@@ -188,33 +189,57 @@ def _run(asset: Asset, store: StateStore, source: DataSource, span: pd.Timedelta
     data = data.reindex(columns=tags).astype(float)
     data.index = pd.DatetimeIndex(data.index, tz="UTC") if data.empty else data.index
     asset.tags = {r: t for r, t in asset.tags.items() if t in tags}
-    registry.put(asset)
-    r = Runner(registry, store, _Past(source, data), events=told, workers=1, retries=0,
-               run_log=_memory(), keep_runs=1)  # fmt: skip
+    fitted, past = {k: store.get(k) for k in store.keys()}, _Past(source, data)
     trend = bool(asset.source.get("forecast"))
-    step = every * int(np.ceil(max(1.0, span / every / (MOST_TRENDS if trend else MOST_RUNS))))
-    runs = [t for t in pd.date_range(start.ceil(every), end, freq=step) if t > start]  # on the clock, as live
-    if not runs or runs[-1] < end:
-        runs.append(end)
+    whole = data
     if asset.conditions:
-        last, first = getattr(r.source, "last", None), data.index.min() if len(data) else end
+        last, first = getattr(past, "last", None), data.index.min() if len(data) else end
         older = [x for t in tags if last is not None and (x := last([t], first)) is not None and not x.empty]
-        busy, steady = _met(asset, pd.concat([*older, data]).sort_index() if older else data, start, runs)
-    else:
-        [limit] = asset.setpoints.values() if not trend else [{}]
+        whole = pd.concat([*older, data]).sort_index() if older else data
+    [limit] = asset.setpoints.values() if not trend and not asset.conditions else [{}]
+
+    def plan(step: pd.Timedelta) -> tuple[list[pd.Timestamp], np.ndarray, np.ndarray]:
+        """The runs ``step`` apart, on the clock as live, with what :func:`_busy` and :func:`_steady` say of each."""
+        runs = [t for t in pd.date_range(start.ceil(every), end, freq=step) if t > start]
+        if not runs or runs[-1] < end:
+            runs.append(end)
+        if asset.conditions:
+            return runs, *_met(asset, whole, start, runs)
         busy = np.ones(len(runs), bool) if trend else _busy(data[tag].dropna(), limit, start, runs)
-        steady = ~busy if trend else _steady(data[tag].dropna(), limit, start, runs, step)
-    ran = start
-    for i, now in enumerate(runs):
-        same = steady if told.open else ~busy
-        if i > 0 and i + 1 < len(runs) and same[i] and same[i + 1] and runs[i + 1] - ran < pd.Timedelta("20h"):
-            continue
-        ran = told.now = now
-        rep = r.run_once(now=now)
-        if bad := rep.failed:
-            row = next(x for x in rep.rows if x["asset"] in bad)
-            why = row.get("read_error") or row.get("run_error") or row.get("held_error") or asset.id
-            raise ConnectionError(f"it couldn't be tried: {why}")
+        return runs, busy, ~busy if trend else _steady(data[tag].dropna(), limit, start, runs, step)
+
+    def through(step: pd.Timedelta, most: int | None) -> _Log | None:
+        """What a runner told, going through the runs ``step`` apart. None when more than ``most`` can't be skipped."""
+        runs, busy, steady = plan(step)
+        if most is not None and np.count_nonzero(busy & ~steady) > most:
+            return None  # seen before it starts
+        told, registry, kept = _Log(), AssetRegistry(_memory()), _memory()
+        for k, v in fitted.items():
+            if v is not None:
+                kept.put(k, v)
+        registry.put(copy.deepcopy(asset))
+        r = Runner(registry, kept, past, events=told, workers=1, retries=0, run_log=_memory(), keep_runs=1)
+        ran, n = start, 0
+        for i, now in enumerate(runs):
+            same = steady if told.open else ~busy
+            if i > 0 and i + 1 < len(runs) and same[i] and same[i + 1] and runs[i + 1] - ran < pd.Timedelta("20h"):
+                continue
+            n += 1
+            if most is not None and n > most:
+                return None
+            ran = told.now = now
+            rep = r.run_once(now=now)
+            if bad := rep.failed:
+                row = next(x for x in rep.rows if x["asset"] in bad)
+                why = row.get("read_error") or row.get("run_error") or row.get("held_error") or asset.id
+                raise ConnectionError(f"it couldn't be tried: {why}")
+        return told
+
+    step, wide = every, every * int(np.ceil(max(1.0, span / every / (MOST_TRENDS if trend else MOST_RUNS))))
+    told = through(step, None if wide == every else MOST_LIVE)
+    if told is None:
+        told = through(step := wide, None)
+    assert told is not None
 
     def readings(tag: str) -> dict[str, Any]:
         seen = data[tag][data.index >= start].dropna()

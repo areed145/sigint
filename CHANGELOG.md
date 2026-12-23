@@ -61,6 +61,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Trying an alarm on the past week steps at the pace the scheduler runs, so its times are no later than the real ones. It widens the
+  steps only when more than 400 of them can't be passed over as uneventful (#99).
 - The alert of a limit that `holds` carries its `reading`, when the tag has a unit, so a page about a thermometer that stays
   cold says how cold (#101).
 - Alerts that were waiting for Relay when Sigint stopped go out as soon as it starts, in order, instead of with the next alert, which

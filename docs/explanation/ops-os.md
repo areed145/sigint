@@ -252,9 +252,9 @@ null when it is still going on. One that comes back within the hour is sent agai
 `drawn` has the lowest and highest reading of each stretch of time, enough for a small chart. Check `readings.first` before you
 trust a quiet result: a sensor added yesterday has no week to try.
 
-The alarm runs as it does live, on what the historian holds (an hour to 31 days), at the scheduler's times. Over a long
-stretch it skips some of those, and `every_s` says how far apart they were: a trend is tried every half hour over a week,
-because it is slow to work out. Nothing is saved, published or paged, and one alarm is tried at a time (409 when another takes
+The alarm runs as it does live, on what the historian holds (an hour to 31 days), at the scheduler's times. When
+too much is going on in a long stretch (more than 400 runs it can't pass over) it skips some, and `every_s` says how far apart they were: a trend
+is tried every half hour over a week, because it is slow to work out. Nothing is saved, published or paged, and one alarm is tried at a time (409 when another takes
 too long). A knock-on isn't marked: it is one alarm on its own.
 
 Sigint doesn't say who hears about an alarm. That is Dispatch's.

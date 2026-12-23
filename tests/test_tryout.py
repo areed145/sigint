@@ -128,10 +128,19 @@ def test_runs_are_on_the_clock_and_one_try_at_a_time(state, monkeypatch):
     for off in ("0min", "2min", "7min"):
         got = _setups(state).try_alarm(quiet, _Source(s), since="3D", until=END - pd.Timedelta(off))
         assert [t["at"][:16] for t in got["times"]] == ["2026-12-19T03:00"]
-    assert _setups(state).try_alarm(DAMP, _Source(s), since="31D", until=END)["every_s"] == 45 * 60
     monkeypatch.setattr("sigint.tryout.WAIT", 0.01)
     with tryout._turn, pytest.raises(LookupError, match="another alarm"):
         _setups(state).try_alarm(DAMP, _Source(s), until=END)
+
+
+def test_a_week_is_tried_at_the_live_pace_unless_too_much_happened(state, monkeypatch):
+    """At 5 minutes a week has 2,016 runs, of which few have something to judge. An alert is then as late as live, not later."""
+    source = _Source(_week(a=("2026-12-19 06:01", "2026-12-19 08:00", 90.0)))
+    alarm = DAMP | {"limit": {"high": 80, "on_delay": "5min"}}
+    got = _setups(state).try_alarm(alarm, source, until=END, every="5min")
+    assert got["every_s"] == 300 and [t["at"][:16] for t in got["times"]] == ["2026-12-19T06:10"]
+    monkeypatch.setattr("sigint.tryout.MOST_RUNS", 1)
+    assert _setups(state).try_alarm(alarm, source, since="1D", until=END - pd.Timedelta("1D"), every="5min")["every_s"] > 300
 
 
 def test_a_door_last_heard_of_long_ago_is_asked_for_once(state):

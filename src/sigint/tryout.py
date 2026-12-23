@@ -22,7 +22,7 @@ from .runner import DataSource, Runner, read_history
 from .state import StateStore
 
 SHORTEST, LONGEST = pd.Timedelta("1h"), pd.Timedelta("31D")
-MOST_RUNS = 1000  # a long stretch at a quick pace is stepped through more slowly than live
+MOST_RUNS = 1000  # when more than this have something to judge, a long stretch is stepped through more slowly than live
 MOST_TRENDS = 340  # a trend has no quiet runs to skip: a week every half hour
 POINTS = 300  # buckets the readings are drawn from
 WAIT = 20.0  # seconds to wait for a try that is running
@@ -192,18 +192,29 @@ def _run(asset: Asset, store: StateStore, source: DataSource, span: pd.Timedelta
     r = Runner(registry, store, _Past(source, data), events=told, workers=1, retries=0,
                run_log=_memory(), keep_runs=1)  # fmt: skip
     trend = bool(asset.source.get("forecast"))
-    step = every * int(np.ceil(max(1.0, span / every / (MOST_TRENDS if trend else MOST_RUNS))))
-    runs = [t for t in pd.date_range(start.ceil(every), end, freq=step) if t > start]  # on the clock, as live
-    if not runs or runs[-1] < end:
-        runs.append(end)
+    whole = data
     if asset.conditions:
         last, first = getattr(r.source, "last", None), data.index.min() if len(data) else end
         older = [x for t in tags if last is not None and (x := last([t], first)) is not None and not x.empty]
-        busy, steady = _met(asset, pd.concat([*older, data]).sort_index() if older else data, start, runs)
-    else:
-        [limit] = asset.setpoints.values() if not trend else [{}]
+        whole = pd.concat([*older, data]).sort_index() if older else data
+    [limit] = asset.setpoints.values() if not trend and not asset.conditions else [{}]
+
+    def plan(step: pd.Timedelta) -> tuple[list[pd.Timestamp], np.ndarray, np.ndarray]:
+        """The runs ``step`` apart, on the clock as live, with what :func:`_busy` and :func:`_steady` say of each."""
+        runs = [t for t in pd.date_range(start.ceil(every), end, freq=step) if t > start]
+        if not runs or runs[-1] < end:
+            runs.append(end)
+        if asset.conditions:
+            return runs, *_met(asset, whole, start, runs)
         busy = np.ones(len(runs), bool) if trend else _busy(data[tag].dropna(), limit, start, runs)
-        steady = ~busy if trend else _steady(data[tag].dropna(), limit, start, runs, step)
+        return runs, busy, ~busy if trend else _steady(data[tag].dropna(), limit, start, runs, step)
+
+    step = every
+    runs, busy, steady = plan(step)
+    most = MOST_TRENDS if trend else MOST_RUNS
+    if np.count_nonzero(busy & ~steady) > most:  # the rest are skipped, so only these take time
+        step = every * int(np.ceil(max(1.0, span / every / most)))
+        runs, busy, steady = plan(step)
     ran = start
     for i, now in enumerate(runs):
         same = steady if told.open else ~busy

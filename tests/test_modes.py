@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from typing import Any
 
 import pandas as pd
@@ -84,7 +85,7 @@ class _House:
     def mode(self, mode: str, ago: str = "0min") -> None:
         """The house has been in ``mode`` since a while ago, and Relay says so now."""
         if self.runner.modes.put(_in(mode, self.now - pd.Timedelta(ago), self.was)):
-            self.runner.release()
+            self.runner.release(read=True)
         self.was = mode
 
 
@@ -98,7 +99,7 @@ def test_an_alarm_that_does_not_apply_is_kept_and_nobody_is_told(state):
     since = T.isoformat()
     h.run(70)
     rec = h.run(90)
-    assert rec.open and rec.held and not rec.sent and rec.suppressed == {"mode": "home", "since": since}
+    assert rec.open and rec.held and not rec.sent and (rec.suppressed["mode"], rec.suppressed["since"]) == ("home", since)
     assert h.setups.alarm("bedroom-hot")["suppressed"] == {"mode": "home", "since": since}
     h.run(120)  # it gets worse
     rec = h.run(70)
@@ -140,6 +141,19 @@ def test_what_happens_while_away_is_told_though_the_same_was_held_back_at_home(s
     assert h.told.got == ["open", "close"] and len(h.runner.events.all()) == 1
 
 
+def test_a_burst_while_away_is_told_though_one_was_held_back_before_and_someone_is_home_again(state):
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    assert h.run(70, 90, 70).held
+    h.mode("away")
+    h.now += pd.Timedelta("14min")
+    h.mode("home")
+    h.now -= pd.Timedelta("14min")
+    h.run(70, 90, 70)
+    assert h.told.got == ["open", "close"] and len(h.runner.events.all()) == 1
+
+
 def test_who_comes_home_before_the_next_run_does_not_silence_what_happened(state):
     h = _House(state, AWAY)
     h.mode("away")
@@ -150,6 +164,78 @@ def test_who_comes_home_before_the_next_run_does_not_silence_what_happened(state
     h.run(70, 90, 70)
     assert h.told.got == ["open", "close"]
     assert h.run(70, 90, 70).open is False and h.told.got == ["open", "close"]  # at home now
+
+
+def test_word_of_a_mode_that_comes_after_the_run_still_tells(state):
+    """Sigint was down while everyone left, or Relay was slow: a run went by the old mode, and what it held back is over."""
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(70, 90, 70)
+    h.run(70)
+    assert h.told.got == [] and not h.runner.events.query()[0].open
+    h.mode("asleep", ago="40min")  # that says nothing new
+    assert h.told.got == []
+    h.was = "home"
+    h.mode("away", ago="35min")
+    assert h.told.got == ["open", "close"]
+    h.run(70)
+    h.mode("home")
+    h.mode("away")
+    assert h.told.got == ["open", "close"]
+
+
+def test_word_of_a_mode_that_comes_late_is_kept_for_a_busy_asset_and_across_a_later_mode(state):
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(70, 90, 70)
+    with h.runner.store.lease("asset/alarm-bedroom-hot", owner="a run"):
+        h.mode("away", ago="14min")
+        h.mode("home")
+    assert h.told.got == []
+    h.run(70)
+    assert h.told.got == ["open", "close"]
+
+
+def test_changing_an_alarms_modes_tells_nothing_of_what_is_over(state):
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(70, 90, 70)
+    h.run(70)
+    h.setups.put_alarm("bedroom-hot", ALARM | {"modes": ["home"]}, version=1)
+    h.run(70)
+    assert h.told.got == []
+
+
+def test_leaving_pages_nobody_for_what_ended_since_the_last_run(state):
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    assert h.run(90).open
+    h.now += pd.Timedelta("10min")
+    h.room.said.update({t: 70.0 for t in pd.date_range(T + pd.Timedelta("31min"), h.now, freq="1min")})
+    h.mode("away")
+    assert h.told.got == [] and not h.runner.events.query()[0].open
+
+
+def test_a_paused_or_removed_alarm_says_nothing_when_the_mode_changes(state):
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(90)
+    a = h.runner.registry.get("alarm-bedroom-hot")
+    h.runner.registry.put(replace(a, status="paused"))
+    h.mode("away")
+    assert h.told.got == []
+    h.runner.registry.put(replace(a, status="active", monitors=[]))
+    h.runner.release()
+    assert h.told.got == []
+    h.setups.remove_alarm("bedroom-hot", version=1)
+    h.mode("asleep")
+    h.runner.run_once(now=h.now)
+    assert h.told.got == [] and not h.runner.events.query(open_only=True)
 
 
 def test_an_alarm_that_opens_again_is_judged_by_the_mode_it_is_then(state):
@@ -276,6 +362,7 @@ def test_a_run_that_is_repeated_neither_hides_nor_repeats_what_was_told(tmp_path
     x.home = False
     x.log.release("a")
     x.home = True
+    x.log.set_label(x.log.all()[0].id, "true")
     x.log.send(x.log.commit(x.record(1, 3, plan=True)))
     assert x.sink.got == ["open", "close"]
 
@@ -289,6 +376,19 @@ def test_a_monitor_that_tells_nobody_yet_is_told_of_once_it_does(tmp_path):
     assert x.sink.got == ["open"]
 
 
+def test_whether_its_monitor_tells_is_as_of_the_last_run(tmp_path):
+    x = _Log(tmp_path)
+    x.record(1, 1)
+    x.record(2, 2, score=9.0, notify=False)  # on trial again
+    x.home = False
+    x.log.release("a")
+    assert x.sink.got == [] and x.log.all()[0].suppressed == {
+        "mode": "home",
+        "since": SINCE,
+        "until": x.log.all()[0].suppressed["until"],
+    }
+
+
 def test_what_was_held_back_causes_nothing_and_closes_unheard(tmp_path):
     from sigint.events import root_of
 
@@ -300,8 +400,34 @@ def test_what_was_held_back_causes_nothing_and_closes_unheard(tmp_path):
     x.record(2, 2, "b")
     [b] = [e for e in x.log.all() if e.asset == "b"]
     assert root_of(b, [held], ["up"]) is None
+    x.home = True
     x.log.close_unwatched("a", set())
-    assert x.sink.got == ["open"]  # b's
+    assert x.sink.got == ["open"] and not x.log.query(asset="a")[0].open  # b's
+
+
+def test_what_was_held_back_and_ended_in_a_gap_closes_unheard(tmp_path):
+    x = _Log(tmp_path)
+    x.record(1, 1)
+    ev = {"start": [IDX[0] - pd.Timedelta("1D")], "end": [IDX[0]], "peak_score": [1.5]}  # not a continuation of it
+    x.log.record("a", "limits:x", pd.DataFrame(ev), 0.5, through=IDX[3])
+    x.log.record("a", "limits:x", None, 0.5, through=IDX[4])
+    assert x.sink.got == [] and not x.log.query(open_only=True)
+
+
+def test_what_a_run_still_owes_is_settled_before_anything_is_told(state, monkeypatch):
+    import sigint.runner as runner_
+
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(90)
+    monkeypatch.setattr(runner_, "settle_owed", lambda *a: {"limits": "the store is away"})
+    h.runner.modes.put(_in("away", h.now, "home"))
+    h.runner.release()
+    assert h.told.got == []
+    monkeypatch.undo()
+    h.runner.release()
+    assert h.told.got == ["open"]
 
 
 def test_a_change_of_mode_waits_for_an_asset_that_is_running(state):
@@ -333,6 +459,16 @@ def test_modes_are_kept_in_order_and_with_what_was_missed():
     assert held(T - 5 * h, T - 4 * h) is None and held(T - 10 * h, T) is None
     assert held(T + 50 * h, T + 51 * h) == "asleep"  # from a clock that is ahead
     assert m.judged(("asleep",), "lake", T - 3 * h, T)[0] is None
+
+
+def test_a_mode_from_a_clock_that_was_ahead_does_not_outlast_it():
+    m, h = Modes(make_store(None), now=lambda: T), pd.Timedelta("1h")
+    m.put(_in("home", T + 3 * h))
+    assert m.get("lake")["since"] == T.isoformat()
+    m.now = lambda: T + h / 6
+    assert not m.put(_in("home", T + 3 * h, "home")) and m.get("lake")["since"] == T.isoformat()
+    m.now = lambda: T + h
+    assert m.put(_in("away", T + h / 2, "home")) and m.all()[0]["mode"] == "away"
 
 
 def test_a_mode_that_cannot_be_judged_holds_nothing_back():

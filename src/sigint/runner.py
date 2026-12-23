@@ -302,18 +302,24 @@ class Runner:
             r.events.hold = Holding(r.modes, r.registry, r.events.record_of)
         return r
 
-    def release(self) -> None:
-        """Tell of the alerts that were held back by a mode and aren't any more. A run does first, and a change of mode.
-        An asset that is running elsewhere waits for the next run."""
+    def release(self, read: bool = False) -> None:
+        """Tell of the alerts that were held back by a mode and aren't any more: after a run, and with ``read`` when a mode
+        changes. That reads the asset first, so nobody hears of what ended since the last run. An asset that is running
+        elsewhere waits for the next run, and a paused one until it is watched again."""
         if self.events is None:
             return
         try:
-            for asset_id in sorted({r.asset for r in self.events.all() if r.open and r.held}):
+            for asset_id in sorted({r.asset for r in self.events.releasable()}):
                 with self.store.lease(f"asset/{asset_id}", ttl=self.lease_ttl) as ok:
                     a = self.registry.get(asset_id)
-                    if not ok or (a is not None and settle_owed(a, self.store, self.events)):  # it may owe the end of one
+                    if not ok or a is None or a.status == "paused":
                         continue
-                    for r in self.events.release(asset_id):
+                    if read and runnable(a, self.include_review):
+                        self._run_asset(asset_id, self.modes.now() if self.modes is not None else pd.Timestamp.now(tz="UTC"))
+                        a = self.registry.get(asset_id) or a
+                    if settle_owed(a, self.store, self.events):  # it may owe the end of one
+                        continue
+                    for r in self.events.release(asset_id, a.watching()):
                         log.info("%s on %s isn't held back by its site's mode any more", r.monitor, r.asset)
         except Exception as e:  # never fail a run for it: the next one tries again
             log.warning("could not tell of what was held back: %s", e)
@@ -511,7 +517,6 @@ class Runner:
         t0 = time.perf_counter()
         now = _aware(now) if now is not None else pd.Timestamp.now(tz="UTC")
         self._close_unwatched(ids)
-        self.release()
         todo = [[a.id for a in level] for level in upstream_first(
             [a for a in self.registry.all() if (ids is None or a.id in ids) and runnable(a, self.include_review)])]
         rows: list[dict[str, Any]] = []
@@ -529,6 +534,7 @@ class Runner:
                         check_silence(a, now, self.events)
                     except Exception as e:
                         log.warning("silence check failed for %s: %s", a.id, e)
+        self.release()
         rep = RunReport(started=now.isoformat(timespec="seconds"), seconds=time.perf_counter() - t0,
                         source=getattr(self.source, "name", type(self.source).__name__), rows=rows,
                         every=self.every)

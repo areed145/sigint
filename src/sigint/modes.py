@@ -14,7 +14,8 @@ In any other mode what it finds is still an event, with ``suppressed`` saying wh
 then. An alert somebody was already told of isn't taken back.
 
 What an alarm finds is judged by the modes its site was in while that went on, not by the mode when Sigint looks, so whoever comes
-home before the next run doesn't silence what happened while they were away.
+home before the next run doesn't silence what happened while they were away. The word of a change can come after the run it
+mattered to, so what was held back is judged again whenever more is known, also when it is over by then.
 
 When in doubt an alarm goes off. Nothing is held back by a mode that isn't known: none was heard, the source took it away, or
 Relay, which says it again each day, hasn't for two. Nor is anything by a record that lists a mode the site doesn't have, since a
@@ -61,12 +62,15 @@ class Modes:
         """Keep what a ``relay.mode.changed`` says. True when the site's mode, or the names it has, changed. One that was
         said before what is kept changes nothing: Relay delivers a message again when it couldn't be handled."""
         site, mode = str(data["site"]), data.get("mode")
-        since, said = _t(data["since"]).isoformat(), _t(data["said"]).isoformat()
+        now = self.now()  # Relay's clock may be ahead, and what it says later must not be taken for older
+        since, said = min(_t(data["since"]), now).isoformat(), min(_t(data["said"]), now).isoformat()
         names = [str(m) for m in data.get("modes") or []]
         with self._lock:
             old = self.get(site)
             if old is not None and _t(said) < _t(old["said"]):
                 return False
+            if old is not None and old["mode"] == mode and _t(data["since"]) > now:
+                since = old["since"]
             past = old["past"] if old is not None else []
             changed = old is None or (old["mode"], old["since"]) != (mode, since)
             if changed:
@@ -101,38 +105,63 @@ class Modes:
         unknown = f"the mode of {site or 'its site'} isn't known, so it applies in every mode"
         if kept is None:
             return None, unknown
-        now = self.now()
-        first = min(_t(start), now) if start is not None else now  # a reading from a clock that is ahead is from now
-        last = max(first, min(_t(end), now)) if end is not None else now
+        first, last = self.span(start, end)
         if last > _t(kept["said"]) + GOOD_FOR:
             return None, unknown
         if kept["modes"] and (wrong := [m for m in wanted if m not in kept["modes"]]):
             return None, f"{site} has no mode {' or '.join(wrong)}, so it applies in every mode"
-        past = kept["past"]
-        if first < _t(past[0]["since"]):
+        if first < _t(kept["past"][0]["since"]):
             return None, unknown
-        ends = [_t(p["since"]) for p in past[1:]] + [None]
-        during = [p for p, until in zip(past, ends, strict=True) if _t(p["since"]) <= last and (until is None or first < until)]
+        during = self._during(kept, first, last)
         if any(not p["mode"] for p in during):
             return None, unknown
         return (None if any(p["mode"] in wanted for p in during) else dict(during[-1])), ""
 
+    def span(self, start: Any = None, end: Any = None) -> tuple[pd.Timestamp, pd.Timestamp]:
+        """From ``start`` to ``end``, or now. A reading from a clock that is ahead is from now."""
+        now = self.now()
+        first = min(_t(start), now) if start is not None else now
+        return first, max(first, min(_t(end), now)) if end is not None else now
+
+    @staticmethod
+    def _during(kept: dict[str, Any], first: pd.Timestamp, last: pd.Timestamp) -> list[dict[str, Any]]:
+        past = kept["past"]
+        ends = [_t(p["since"]) for p in past[1:]] + [None]
+        return [p for p, until in zip(past, ends, strict=True) if _t(p["since"]) <= last and (until is None or first < until)]
+
+    def applied(self, wanted: list[str], site: str | None, spans: list[list[str]]) -> bool:
+        """Whether, by what is known now, an alarm for the modes ``wanted`` applied during one of ``spans``, or may have. What
+        was before the oldest mode kept says nothing new."""
+        kept = self.get(site) if site else None
+        return kept is not None and any(
+            not p["mode"] or p["mode"] in wanted for s, e in spans for p in self._during(kept, _t(s), _t(e))
+        )
+
 
 class Holding:
-    """What holds back what an event did: its alarm record's modes, against its site's then. Given to
-    :class:`~sigint.events.EventLog`."""
+    """What holds back what an event did: its alarm record's modes (``only``), against its site's in the ``span`` it was judged
+    for. Given to :class:`~sigint.events.EventLog`."""
 
     def __init__(self, modes: Modes, registry: Any, record_of: Any) -> None:
         self.modes, self.registry, self.record_of = modes, registry, record_of
 
     def __call__(self, event: Any, start: Any = None, end: Any = None) -> dict[str, Any] | None:
-        from .headless import site_of
-
         try:
             rec = self.record_of(event)
             if rec is None or not rec.modes:
                 return None
-            return self.modes.judged(rec.modes, site_of(event, self.registry.get(event.asset)), start, end)[0]
+            why = self.modes.judged(rec.modes, self._site(event), start, end)[0]
+            return why and why | {"only": list(rec.modes), "span": [t.isoformat() for t in self.modes.span(start, end)]}
         except Exception as e:  # nothing here may keep an alarm from going off
             log.warning("could not tell whether %s applies in this mode, so it does: %s", event.id, e)
             return None
+
+    def _site(self, event: Any) -> str | None:
+        from .headless import site_of
+
+        return site_of(event, self.registry.get(event.asset))
+
+    def wrongly(self, event: Any) -> bool:
+        """Whether ``event`` was held back by a mode its site turns out not to have been in all along."""
+        why = event.suppressed or {}
+        return self.modes.applied(why.get("only") or [], self._site(event), why.get("spans") or [])

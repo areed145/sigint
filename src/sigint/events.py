@@ -39,6 +39,8 @@ from .alerts import Alert, log, normalize_severity, severity_of, severity_rank
 from .state import StateStore, make_store
 
 LABELS = ("true", "false", "known", "consequential")
+_SAME = pd.Timedelta("5min")  # what an open event does this soon after the last run went on in between
+_SPANS = 200  # times an event was held back that are kept, to judge again
 REMOVED = "monitor_removed"  # the close_reason of an event whose monitor was taken away while it was open
 # What a monitor's own feedback (threshold tuning) makes of each label: a consequential alarm was real, but caused by
 # another one, so it is not a false alarm.
@@ -76,7 +78,9 @@ class EventRecord:
 
     time_to_threshold_s: float | None = None  # a forecast's, as of the last run that extended it
     reading: dict[str, Any] | None = None  # a limit's: the newest reading past it, as of the last run that extended it
-    suppressed: dict[str, Any] | None = None  # the mode that held it back and since when; ``until`` once it was told
+    # the mode that held it back and since when; the modes its alarm is for (``only``) and when it went on (``spans``), to judge
+    # it again by; ``until`` once it was told
+    suppressed: dict[str, Any] | None = None
     conditions: list[dict[str, Any]] | None = None  # of joined conditions, each as it was when the whole was last seen true
     close_reason: str | None = None  # why it closed, when that isn't because the readings cleared: REMOVED
 
@@ -94,6 +98,7 @@ class EventRecord:
         """It isn't held back any more. Whoever would have been told of it is, unless its monitor tells nobody."""
         assert self.suppressed is not None
         self.sent = self.sent or not self.suppressed.pop("silent", False)
+        self.suppressed.pop("spans", None)
         self.suppressed["until"] = now
 
     @property
@@ -334,7 +339,7 @@ class EventLog:
                         if rec.stale_since and (end if heard is None else _ts(heard)) > _ts(rec.stale_since):
                             rec.stale_since = None  # newer readings arrived, whatever the site's Relay says
                         if rec.held:
-                            why = self._held_by(rec, start, end, notify)
+                            why = self._held_by(rec, start, end, notify, was_open)
                             if why is not None:  # and so nobody hears what became of it
                                 rec.suppressed = why
                             else:
@@ -438,18 +443,41 @@ class EventLog:
         self._emit([("close", r) for r in out if r.sent and not r.held])
         return out
 
-    def _held_by(self, rec: EventRecord, start: Any, end: Any, notify: bool) -> dict[str, Any] | None:
-        """What holds back what ``rec`` did from ``start`` to ``end``. ``silent`` says nobody would have been told anyway."""
+    def _held_by(self, rec: EventRecord, start: Any, end: Any, notify: bool, was_open: bool = False) -> dict[str, Any] | None:
+        """What holds back what ``rec`` did from ``start`` to ``end``, with all the times it was held back since it was last
+        told. ``silent`` says nobody would have been told anyway."""
         why = self.hold(rec, start, end) if self.hold is not None else None
-        return why | {"silent": True} if why is not None and not notify else why
+        if why is None:
+            return None
+        spans = [list(s) for s in (rec.suppressed or {}).get("spans") or []] if rec.held else []
+        if span := why.pop("span", None):
+            began = _ts(span[0]) - (_SAME if was_open else pd.Timedelta(0))
+            if spans and began <= _ts(spans[-1][1]):  # it went on
+                spans[-1][1] = max(spans[-1][1], span[1], key=_ts)
+            else:
+                spans = [*spans[-_SPANS + 1:], list(span)]
+        return why | ({"spans": spans} if spans else {}) | ({} if notify else {"silent": True})
 
-    def release(self, asset: str) -> list[EventRecord]:
-        """Tell the sinks of an asset's open events that were held back and whose alarm applies now: the mode changed, or
-        the alarm did. Whoever calls it holds the asset's lease, so no run closes one of them meanwhile. Each is told as
-        it is saved, so a store that fails on one leaves the others for next time. Returns those that aren't held any more."""
+    def releasable(self) -> list[EventRecord]:
+        """The events that were held back and shouldn't be: open ones whose alarm applies now, because the mode changed or the
+        alarm did, and any that went on in a mode it does apply in, which wasn't known then."""
+        return [r for r in self.all() if r.held and (self._applies_now(r) or self._wrongly_held(r))]
+
+    def _applies_now(self, r: EventRecord) -> bool:
+        return r.open and (self.hold is None or self.hold(r, None, None) is None)
+
+    def _wrongly_held(self, r: EventRecord) -> bool:
+        wrongly = getattr(self.hold, "wrongly", None)
+        return wrongly is not None and wrongly(r)
+
+    def release(self, asset: str, watching: set[str] | None = None) -> list[EventRecord]:
+        """Tell the sinks of an asset's :meth:`releasable` events, and of the end of those that are over. Those of a monitor
+        that isn't in ``watching`` any more wait to be closed. Whoever calls it holds the asset's lease, so no run closes one
+        of them meanwhile. Each is told as it is saved, so a store that fails on one leaves the others for next time.
+        Returns those that aren't held any more."""
         out = []
-        for r in self.all():
-            if r.asset != asset or not (r.open and r.held) or (self.hold is not None and self.hold(r, None, None) is not None):
+        for r in self.releasable():
+            if r.asset != asset or (watching is not None and r.monitor not in watching):
                 continue
             with self._lock:
                 rec = self.get(r.id)  # a person may have labeled it meanwhile
@@ -459,7 +487,7 @@ class EventLog:
                 self.put(rec)
             out.append(rec)
             if rec.sent:
-                self._emit([("open", rec)])
+                self._emit([("open", rec)] if rec.open else [("open", rec), ("close", rec)])
         return out
 
     def set_stale(self, since: str | None, at: Callable[[EventRecord], bool]) -> list[str]:
@@ -481,11 +509,12 @@ class EventLog:
         ``monitor_store`` the label is also given to the monitor, for threshold tuning."""
         if label is not None and label not in LABELS:
             raise ValueError(f"label must be one of {LABELS}")
-        rec = self.get(event_id)
-        if rec is None:
-            raise KeyError(event_id)
-        rec.label, rec.label_note, rec.labelled_at = label, note, time.time() if label else None
-        self.put(rec)
+        with self._lock:  # or it undoes what a run saves meanwhile
+            rec = self.get(event_id)
+            if rec is None:
+                raise KeyError(event_id)
+            rec.label, rec.label_note, rec.labelled_at = label, note, time.time() if label else None
+            self.put(rec)
         if label and monitor_store is not None and monitor_store.get(rec.monitor_id) is not None:
             from .state import Monitor
 

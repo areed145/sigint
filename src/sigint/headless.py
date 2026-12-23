@@ -255,7 +255,7 @@ def watch_modes(runner: Any, again: float = 30.0) -> int:
     def changed(data: dict[str, Any]) -> None:
         if runner.modes.put(data):
             log.info("%s is in mode %s", data["site"], data.get("mode"))
-            runner.release()
+            runner.release(read=True)
 
     def keep_trying(sink: Any, wait: float) -> None:
         while not sink.stopped.wait(wait):

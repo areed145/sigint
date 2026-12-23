@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- An alarm can join several conditions on different things with `all`, `any` and `not`, each with its own `on_delay`: `conditions`
+  on `PUT /ops/alarms/<id>`, and on an asset in a setup or the assets file. An input that goes silent neither opens an alert nor
+  closes one, and the alarm says which it is (`unsure`, `note`). The alert's new `conditions` list each condition with its value and
+  whether it was met. `POST /ops/alarms/try` takes them too. Register the kinds at the Relay hub again (areed145/relay#197).
 - Sigint can know who is calling: `SIGINT_ACCESS` names a file with a token for each agent and service, and the provider people
   sign in with, as in Dispatch and Helm. Alarms and setups say who saved them last (`by`). An agent may only save drafts, and
   changing any other alarm or a site's setup takes `may: [setup]`. With no file nothing changes, except that a request that

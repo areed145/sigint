@@ -107,6 +107,12 @@ class AlarmBody(BaseModel):
     limit: LimitBody | None = None
     silent_after: str | None = Field(None, examples=["6h"], description="It has sent nothing for this long")
     forecast: ForecastBody | None = None
+    conditions: dict[str, Any] | None = Field(
+        None, examples=[{"all": [{"entity": "ha_entity=lake/binary_sensor.front_door", "role": "door", "high": 0.5, "holds": True,
+                                  "on_delay": "10min"},
+                                 {"entity": "ha_entity=lake/sensor.outside", "role": "temperature", "low": 32}]}],
+        description="Several conditions, on different things if need be, joined with all, any and not. Each names an entity or a "
+                    "place, a role and a low or a high; each, and each join, may have an on_delay")
     summary: str | None = Field(None, examples=["The front door has been open for 10 minutes"],
                                 description="What a page starts with. Only a draft can lack it")
     cause: str = ""

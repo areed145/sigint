@@ -9,8 +9,9 @@ and what that means::
      "response": "Close it, or ask who is there", "respond_within": "30min", "severity": "major"}
 
 ``limit`` says a value is out of range, ``silent_after`` that a sensor stopped reporting, and ``forecast`` that a trend is
-heading past a threshold. An alarm has exactly one, since it has one record: what to do about a cold room isn't what to
-do about a dead sensor.
+heading past a threshold. ``conditions`` joins several limits, on different things if need be (:mod:`sigint.conditions`), and the
+alarm is about the first thing they name unless it has an ``entity`` or a ``place`` of its own. An alarm has exactly one of the
+four, since it has one record: what to do about a cold room isn't what to do about a dead sensor.
 
 An alarm is kept as a setup with one asset and one record (:mod:`sigint.setups`), so it is read from Lattice, run, judged
 and taken away the way a site's are. It has an asset of its own, ``alarm-<id>``, so changing it never touches another
@@ -29,10 +30,11 @@ from typing import Any
 
 import pandas as pd
 
+from . import conditions
 from .alarm_records import ALARM, AlarmRecord
 
 THING = ("entity", "place", "where", "site", "role")
-WRONG = ("limit", "silent_after", "forecast")
+WRONG = ("limit", "silent_after", "forecast", "conditions")
 MEANS = ("summary", "cause", "consequence", "severity", "response", "respond_within", "class")
 LATTICE = ("namespace", "tag_scheme", "role_attribute")
 STAGE = ("stage", "trial_until")
@@ -116,6 +118,10 @@ def setup_of(alarm_id: str, alarm: dict[str, Any], defaults: dict[str, str], ass
     Lattice to look, for an alarm that doesn't."""
     what = f"alarm {alarm_id!r}"
     known(alarm_id, alarm)
+    given = [k for k in WRONG if alarm.get(k) is not None]
+    joined = conditions.checked(alarm["conditions"], f"{what}: conditions") if given == ["conditions"] else None
+    if joined and not alarm.get("entity") and not alarm.get("place"):  # it is about the first thing it names
+        alarm = alarm | {k: v for k, v in conditions.leaves(joined)[0].items() if k in ("entity", "place")}
     if bool(alarm.get("entity")) == bool(alarm.get("place")):
         raise ValueError(f"{what} needs an entity or a place (a Lattice reference or id), and not both")
     for k in ("entity", "place", "site", "role", *LATTICE):
@@ -124,9 +130,10 @@ def setup_of(alarm_id: str, alarm: dict[str, Any], defaults: dict[str, str], ass
     if not isinstance(alarm.get("where") or {}, dict):
         raise ValueError(f"{what}: where takes attributes, such as {{platform: zha}}, not {alarm['where']!r}")
     role = alarm.get("role")
-    if not role:
+    if joined and (extra := [k for k in ("role", "where") if alarm.get(k)]):
+        raise ValueError(f"{what}: each condition has its own {' and '.join(extra)}, so the alarm has none")
+    if not role and not joined and "conditions" not in given:
         raise ValueError(f"{what} needs a role: which of its readings to watch, such as temperature")
-    given = [k for k in WRONG if alarm.get(k) is not None]
     if len(given) != 1:
         raise ValueError(f"{what} needs exactly one of {', '.join(WRONG)}" + (f", not {' and '.join(given)}" if given else ""))
     if alarm.get("silent_after") == "":
@@ -139,7 +146,9 @@ def setup_of(alarm_id: str, alarm: dict[str, Any], defaults: dict[str, str], ass
     if stage_of(alarm) == "trial":
         asset["trial"] = True
     kind = given[0]
-    if kind == "silent_after":
+    if joined:
+        asset["conditions"], monitor = joined, conditions.NAME
+    elif kind == "silent_after":
         asset["limits"], monitor = {role: {"silent_after": alarm[kind]}}, f"silent:{role}"
     else:
         if not isinstance(alarm[kind], dict):

@@ -46,6 +46,29 @@ kinds:
               side: {enum: [below, above]}
               limit: {type: number}
               since: {type: string, description: When the readings went past the limit}
+          conditions:
+            type: array
+            description: "For an alarm that joins several conditions: each as it was when they were last seen to be met together"
+            items:
+              type: object
+              required: ["true", met]
+              properties:
+                entity: {type: string, description: The Lattice id it is a reading of}
+                place: {type: string, description: "The place it was looked for in, when Lattice no longer has it"}
+                name: {type: string}
+                role: {type: string, description: Which of its readings}
+                tag: {type: string}
+                unit: {type: string}
+                low: {type: number}
+                high: {type: number}
+                on_delay: {type: string}
+                holds: {type: boolean}
+                "not": {type: boolean, description: The alarm needs it to be false}
+                "true": {type: [boolean, "null"], description: "Whether it was past its limit for its on_delay; null when silent"}
+                met: {type: [boolean, "null"], description: "Whether it was as the alarm needs it: true, or false under not"}
+                value: {type: number}
+                at: {type: string, description: When that was read}
+                since: {type: string, description: Since when it has been past its limit}
           consequence_of: {type: string, description: The alert_id of the first alert in the chain this one is a knock-on of}
           root_entity: {type: string, description: The Lattice id that first alert is about}
           root_correlation: {type: string, description: The correlation of that first alert's messages}
@@ -78,6 +101,29 @@ kinds:
               side: {enum: [below, above]}
               limit: {type: number}
               since: {type: string, description: When the readings went past the limit}
+          conditions:
+            type: array
+            description: "For an alarm that joins several conditions: each as it was when they were last seen to be met together"
+            items:
+              type: object
+              required: ["true", met]
+              properties:
+                entity: {type: string, description: The Lattice id it is a reading of}
+                place: {type: string, description: "The place it was looked for in, when Lattice no longer has it"}
+                name: {type: string}
+                role: {type: string, description: Which of its readings}
+                tag: {type: string}
+                unit: {type: string}
+                low: {type: number}
+                high: {type: number}
+                on_delay: {type: string}
+                holds: {type: boolean}
+                "not": {type: boolean, description: The alarm needs it to be false}
+                "true": {type: [boolean, "null"], description: "Whether it was past its limit for its on_delay; null when silent"}
+                met: {type: [boolean, "null"], description: "Whether it was as the alarm needs it: true, or false under not"}
+                value: {type: number}
+                at: {type: string, description: When that was read}
+                since: {type: string, description: Since when it has been past its limit}
           consequence_of: {type: string, description: The alert_id of the first alert in the chain this one is a knock-on of}
           root_entity: {type: string, description: The Lattice id that first alert is about}
           root_correlation: {type: string, description: The correlation of that first alert's messages}

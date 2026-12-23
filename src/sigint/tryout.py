@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from . import conditions
 from .assets import Asset, AssetRegistry
 from .events import EventLog
 from .runner import DataSource, Runner, read_history
@@ -35,14 +36,14 @@ class _Past:
         self.name, self.data = "past", data
         before = getattr(source, "last", None)
         if before is not None:  # only a source that can say what a tag last was, however long ago
-            older: list[pd.DataFrame] = []  # from before what was read: asked once, since it can't change
+            older: dict[tuple[str, ...], pd.DataFrame] = {}  # from before what was read: asked once, since it can't change
 
             def last(tags: list[str], until: pd.Timestamp, after: pd.Timestamp | None = None) -> pd.DataFrame:
                 rows = data[data.index < until][tags].dropna(how="all").tail(1)
                 if rows.empty:
-                    if not older:
-                        older.append(before(tags, min(until, data.index.min()) if len(data) else until, after))
-                    rows = older[0]
+                    if tuple(tags) not in older:
+                        older[tuple(tags)] = before(tags, min(until, data.index.min()) if len(data) else until, after)
+                    rows = older[tuple(tags)]
                 return rows if after is None or rows is None or rows.empty else rows[rows.index >= after]
 
             self.last = last
@@ -123,6 +124,19 @@ def _steady(values: pd.Series, limit: dict[str, Any], start: pd.Timestamp, runs:
     return np.asarray((j > i) & (broken[j] == broken[i]) & (at[np.maximum(j - 1, 0)] > now - step))
 
 
+def _met(asset: Asset, data: pd.DataFrame, start: pd.Timestamp, runs: list[pd.Timestamp]) -> tuple[np.ndarray, np.ndarray]:
+    """For joined conditions, what :func:`_busy` and :func:`_steady` say of a limit: the runs since the run before the last in
+    which they were met at some time, and those in which they were met all along."""
+    spans, _ = conditions.judge(asset.conditions or {}, {}, data, runs[-1])
+    now = pd.DatetimeIndex(runs)
+    before = pd.DatetimeIndex([start, start]).append(now)[: len(now)]
+    some, whole = np.zeros(len(now), bool), np.zeros(len(now), bool)
+    for s in spans:
+        some |= (now >= s["start"]) & (before <= s["end"])
+        whole |= (before >= s["start"]) & (now < s["end"])
+    return some, whole
+
+
 def _utc(t: Any) -> pd.Timestamp:
     ts = pd.Timestamp(t)
     return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
@@ -163,15 +177,17 @@ def _run(asset: Asset, store: StateStore, source: DataSource, span: pd.Timedelta
     start = end - span
     told, registry = _Log(), AssetRegistry(_memory())
     asset.watched_since = asset.created = start.timestamp()
-    lookback = pd.Timedelta("7D") if asset.holds() else pd.Timedelta("1D")  # what a runner first reads
-    [tag] = {t for r, t in asset.tags.items() if r in {**asset.setpoints, **(asset.source.get("forecast") or {})}}
+    lookback = pd.Timedelta("7D") if asset.carried() else pd.Timedelta("1D")  # what a runner first reads
+    limits = {**asset.setpoints, **(asset.source.get("forecast") or {})}
+    tags = asset.carried() if asset.conditions else sorted({t for r, t in asset.tags.items() if r in limits})
+    tag = tags[0]
     try:
-        data = read_history(source, [tag], since=str(span + lookback), until=end)
+        data = read_history(source, tags, since=str(span + lookback), until=end)
     except Exception as e:  # any source error
         raise ConnectionError(f"the historian can't be read: {type(e).__name__}: {e}"[:300]) from e
-    data = data.reindex(columns=[tag]).astype(float)
+    data = data.reindex(columns=tags).astype(float)
     data.index = pd.DatetimeIndex(data.index, tz="UTC") if data.empty else data.index
-    asset.tags = {r: t for r, t in asset.tags.items() if t == tag}
+    asset.tags = {r: t for r, t in asset.tags.items() if t in tags}
     registry.put(asset)
     r = Runner(registry, store, _Past(source, data), events=told, workers=1, retries=0,
                run_log=_memory(), keep_runs=1)  # fmt: skip
@@ -180,9 +196,14 @@ def _run(asset: Asset, store: StateStore, source: DataSource, span: pd.Timedelta
     runs = [t for t in pd.date_range(start.ceil(every), end, freq=step) if t > start]  # on the clock, as live
     if not runs or runs[-1] < end:
         runs.append(end)
-    [limit] = asset.setpoints.values() if not trend else [{}]
-    busy = np.ones(len(runs), bool) if trend else _busy(data[tag].dropna(), limit, start, runs)
-    steady = ~busy if trend else _steady(data[tag].dropna(), limit, start, runs, step)
+    if asset.conditions:
+        last, first = getattr(r.source, "last", None), data.index.min() if len(data) else end
+        older = [x for t in tags if last is not None and (x := last([t], first)) is not None and not x.empty]
+        busy, steady = _met(asset, pd.concat([*older, data]).sort_index() if older else data, start, runs)
+    else:
+        [limit] = asset.setpoints.values() if not trend else [{}]
+        busy = np.ones(len(runs), bool) if trend else _busy(data[tag].dropna(), limit, start, runs)
+        steady = ~busy if trend else _steady(data[tag].dropna(), limit, start, runs, step)
     ran = start
     for i, now in enumerate(runs):
         same = steady if told.open else ~busy
@@ -194,19 +215,28 @@ def _run(asset: Asset, store: StateStore, source: DataSource, span: pd.Timedelta
             row = next(x for x in rep.rows if x["asset"] in bad)
             why = row.get("read_error") or row.get("run_error") or row.get("held_error") or asset.id
             raise ConnectionError(f"it couldn't be tried: {why}")
-    seen = data[tag][data.index >= start].dropna()
-    return {
-        "since": start.isoformat(),
-        "until": end.isoformat(),
-        "every_s": step.total_seconds(),
-        "times": told.times,
-        "readings": {
+
+    def readings(tag: str) -> dict[str, Any]:
+        seen = data[tag][data.index >= start].dropna()
+        return {
             "count": int(len(seen)),
             "first": seen.index[0].isoformat() if len(seen) else None,
             "last": seen.index[-1].isoformat() if len(seen) else None,
             "unit": asset.units.get(tag),
             "drawn": _drawn(data[tag], start, end),
-        },
+        }
+
+    joined: dict[str, Any] = {}
+    if asset.conditions:
+        joined["conditions"] = [{k: v for k, v in c.items() if k != "tag"} | {"readings": readings(str(c["tag"]))}
+                                for c in conditions.leaves(asset.conditions)]  # fmt: skip
+    return {
+        "since": start.isoformat(),
+        "until": end.isoformat(),
+        "every_s": step.total_seconds(),
+        "times": told.times,
+        "readings": readings(tag),
+        **joined,
     }
 
 

@@ -36,6 +36,7 @@ from typing import Any
 
 import pandas as pd
 
+from . import conditions
 from .state import Monitor, StateStore, make_store
 
 #: Analysis methods beyond the scheduled monitors, offered per template when the roles they need are mapped.
@@ -138,6 +139,8 @@ class Asset:
     units: dict[str, str] = field(default_factory=dict)  # tag -> the unit its readings are in, where Lattice says
     seen: dict[str, str] = field(default_factory=dict)  # tag -> its newest reading's time (UTC)
     holding: dict[str, dict[str, Any]] = field(default_factory=dict)  # tag -> its last reading, for a limit that ``holds``
+    conditions: dict[str, Any] | None = None  # what it alarms on, joined (:mod:`sigint.conditions`), each with its tag
+    judged: dict[str, Any] = field(default_factory=dict)  # what is known of its conditions, as of the last run
     watched_since: float | None = None  # when it began reading the tags it has now
     dropped: bool = False  # paused because it left Lattice or the config
     held: bool = False  # a person paused it, so only a person resumes it: a sync doesn't, even if it left and came back
@@ -158,7 +161,7 @@ class Asset:
         if self.dropped:
             return set()
         silent = {f"silent:{r}" for r, lim in self.setpoints.items() if isinstance(lim, dict) and lim.get("silent_after")}
-        return {m.name for m in self.monitors} | silent
+        return {m.name for m in self.monitors} | silent | ({conditions.NAME} if self.conditions else set())
 
     @property
     def trial(self) -> bool:
@@ -169,17 +172,30 @@ class Asset:
         """The limits, by role, on tags that report only when they change (``holds: true``), such as a door's."""
         return {r: lim for r, lim in self.setpoints.items() if isinstance(lim, dict) and lim.get("holds") and r in self.tags}
 
+    def carried(self) -> list[str]:
+        """The tags whose last reading stands past the run that read it: of the limits that hold, and of its conditions."""
+        joined = [str(c["tag"]) for c in conditions.leaves(self.conditions) if c.get("tag")] if self.conditions else []
+        return list(dict.fromkeys([self.tags[r] for r in self.holds()] + joined))
+
+    def last_heard(self, tag: str) -> pd.Timestamp | None:
+        """When a carried tag's last reading was read, or None when it has none."""
+        joined = (self.judged.get("last") or {}).get(tag) or [None]
+        known = [x for x in ((self.holding.get(tag) or {}).get("at"), joined[0]) if x]
+        return min(map(_utc_ts, known)) if known else None
+
     @property
     def quiet_is_normal(self) -> bool:
         """Every monitor is on a tag that reports only changes, so no data for days doesn't mean a dead source."""
+        if self.conditions:
+            return all(c.get("holds") for c in conditions.leaves(self.conditions))
         return bool(self.monitors) and {m.name for m in self.monitors} <= {f"limits:{r}" for r in self.holds()}
 
     @property
     def partly_watched(self) -> bool:
-        """In review because Lattice has no tag for some of its limits: the rest can still be judged. An active asset
-        that a person sent to review has no reasons, and waits for them."""
+        """In review because Lattice has no tag for some of its limits or conditions: the rest can still be judged. An active
+        asset that a person sent to review has no reasons, and waits for them."""
         return bool(self.status == "review" and self.reasons and self.source.get("lattice")
-                    and any(m.status == "fitted" for m in self.monitors))
+                    and (any(m.status == "fitted" for m in self.monitors) or (self.conditions and self.tags)))
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -660,6 +676,10 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
         found, failed = check_held(a, _utc_ts(data.index.max()), events, data, over_before)
         ran, n_events, errors = ran + len(found), n_events + sum(found.values()), errors + len(failed)
         per |= held_report(found, failed)
+    if a.conditions and judge_held:
+        n, why = check_conditions(a, _utc_ts(data.index.max()), events, data, over_before)
+        ran, n_events, errors = ran + 1, n_events + n, errors + bool(why)
+        per |= conditions_report(n, why)
     for m in a.monitors:
         if m.status != "fitted" or m.name in held:
             continue
@@ -803,6 +823,35 @@ def check_held(a: Asset, now: Any, events: Any, data: pd.DataFrame | None = None
             if n is not None:
                 out[role] = n
     return out, failed
+
+
+def check_conditions(a: Asset, now: Any, events: Any, data: pd.DataFrame | None = None, over_before: Any = None
+                     ) -> tuple[int, str | None]:  # fmt: skip
+    """Judge the asset's joined conditions (:mod:`sigint.conditions`) up to ``now``, with what was just read. Returns how many
+    events it had, and what went wrong: then it keeps what it knew, and judges the same time again at the next run."""
+    if not a.conditions:
+        return 0, None
+    try:
+        runs, state = conditions.judge(a.conditions, a.judged, data, _utc_ts(now))
+        for c in (x for seen in [state["conditions"], *(r["conditions"] or [] for r in runs)] for x in seen):
+            c |= {"unit": a.units[c["tag"]]} if c.get("tag") in a.units else {}
+        if events is not None:
+            through = _utc_ts(state["through"])
+            if state["since"] is None:  # what ended just now is over, not still going at ``through``
+                through += pd.Timedelta("1us")
+            tags = list(dict.fromkeys(str(c["tag"]) for c in state["conditions"] if c.get("tag")))
+            events.record(a.id, conditions.NAME, pd.DataFrame(runs) if runs else None, None, tags=tags, through=through,
+                          entity=a.entity, asset_name=a.name, upstream=a.upstream, over_before=over_before,
+                          heard=max((_utc_ts(at) for at, _ in state["last"].values()), default=None), notify=not a.trial)
+    except Exception as e:
+        return 0, f"{type(e).__name__}: {e}"[:300]
+    a.judged = state  # last, so what couldn't be recorded is judged again
+    return len(runs), None
+
+
+def conditions_report(n: int, why: str | None) -> dict[str, Any]:
+    """What :func:`check_conditions` returned, as an asset's ``last_run`` keeps it."""
+    return {conditions.NAME: {"error": why} if why else {"events": n}}
 
 
 def held_report(found: dict[str, int], failed: dict[str, str]) -> dict[str, Any]:

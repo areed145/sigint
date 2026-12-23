@@ -97,6 +97,8 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
         data["time_to_threshold_s"] = float(d["time_to_threshold_s"])
     if d.get("reading"):
         data["reading"] = d["reading"]
+    if d.get("conditions"):
+        data["conditions"] = d["conditions"]
     if d.get("consequence_of"):
         data["consequence_of"] = d["consequence_of"]
         if d.get("root_entity"):

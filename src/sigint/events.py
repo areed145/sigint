@@ -76,6 +76,7 @@ class EventRecord:
 
     time_to_threshold_s: float | None = None  # a forecast's, as of the last run that extended it
     reading: dict[str, Any] | None = None  # a limit's: the newest reading past it, as of the last run that extended it
+    conditions: list[dict[str, Any]] | None = None  # of joined conditions, each as it was when the whole was last seen true
     close_reason: str | None = None  # why it closed, when that isn't because the readings cleared: REMOVED
 
     @property
@@ -118,7 +119,7 @@ class EventRecord:
                               "entities": [self.entity] if self.entity else [], "name": self.name or self.asset,
                               "peak_time": self.peak_time, "consequence_of": self.consequence_of,
                               "root_entity": self.root_entity, "time_to_threshold_s": self.time_to_threshold_s,
-                              "reading": self.reading,
+                              "reading": self.reading, "conditions": self.conditions,
                               "close_reason": self.close_reason})
 
 
@@ -296,6 +297,7 @@ class EventLog:
                     start, end = _ts(e["start"]), _ts(e["end"])
                     peak = float(e.get("peak_score", np.nan))
                     peak = 0.0 if not np.isfinite(peak) else peak
+                    seen = e["conditions"] if isinstance(e.get("conditions"), list) else None
                     still = through_t is not None and end >= through_t
                     if last is not None and (last.open or start - _ts(last.end) <= self.merge_gap) \
                             and start >= _ts(last.start):
@@ -307,6 +309,7 @@ class EventLog:
                         rec.severity = severity_of(rec.peak_score, thr if thr is not None else rec.threshold)
                         rec.threshold = thr if thr is not None else rec.threshold
                         was_open, rec.open, rec.close_reason = rec.open, still, None
+                        rec.conditions = seen or rec.conditions  # none when an input has been silent since
                         if still:
                             rec.time_to_threshold_s = time_to_threshold
                         rec.reading = _continued(reading, rec.reading if was_open else None, start) if still else None
@@ -329,7 +332,7 @@ class EventLog:
                                           severity=severity_of(peak, thr), detector=getattr(monitor, "detector", None),
                                           kind=getattr(monitor, "kind", None), tags=list(tags or []),
                                           points=int(e.get("n_points", 0) or 0), open=still, entity=entity,
-                                          name=asset_name, sent=notify,
+                                          name=asset_name, sent=notify, conditions=seen,
                                           time_to_threshold_s=time_to_threshold if still else None,
                                           reading=_continued(reading, None, start) if still else None)
                         if (root := root_of(rec, every, upstream or [], self._raised, paired)) is not None:

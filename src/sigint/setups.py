@@ -27,6 +27,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, fields
@@ -34,6 +35,7 @@ from typing import Any
 
 import pandas as pd
 
+from . import conditions
 from .alarm_records import ALARM, AlarmBook, AlarmRecord
 from .assets import Asset, AssetRegistry
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names, ref_of
@@ -382,10 +384,22 @@ class Setups:
         if a is None:
             watched = dict.fromkeys(("entity", "name", "unit", "site")) | {"status": "review", "note": "not read from Lattice"}
         else:
-            tag = a.tags.get(sent.get("role"), "")
-            watched = {"status": a.status, "entity": a.entity, "name": a.name, "unit": a.units.get(tag),
+            tag = next(iter(a.tags.values()), "") if a.conditions else a.tags.get(sent.get("role"), "")
+            watched = {"status": a.status, "entity": a.entity, "name": a.name, "unit": None if a.conditions else a.units.get(tag),
                        "site": a.source.get("site") or (tag.split("/", 1)[0] if "/" in tag else None),
                        "note": "; ".join(why + a.reasons)}  # fmt: skip
+        if a is not None and a.conditions:
+            stopped = a.status == "review" and not a.partly_watched  # what it last saw isn't so any more
+            seen = (None if stopped else a.judged.get("conditions")) or conditions.leaves(a.conditions)
+            watched["conditions"] = [c | ({"unit": a.units[c["tag"]]} if c.get("tag") in a.units else {}) for c in seen]
+            if (a.status == "active" or a.partly_watched) and (quiet := conditions.silent(a.judged)):
+                gone = []
+                for c in quiet:
+                    name = str(c.get("name") or c.get("entity") or c.get("place"))
+                    what = name if c["role"].lower() in name.lower() else f"{name} {c['role']}"
+                    gone.append(f"{what} since {c['at']}" if c.get("at") else what)
+                note = "; ".join([*a.reasons, f"it can't tell: no reading of {', '.join(gone)}"])
+                watched |= {"note": note, "unsure": True}
         if head["stage"] == "trial":
             end = until_of(sent)
             head["over"] = end is None or end <= pd.Timestamp.now(tz="UTC")
@@ -397,7 +411,7 @@ class Setups:
             setup = setup_of(alarm_id, alarm, self._where(), "draft")
             _check_assets(setup["assets"])
             records_of(key_of(alarm_id), setup)
-        except (AttributeError, TypeError, ValueError) as e:
+        except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as e:  # one draft can't hide the others
             return str(e)
         return ""
 
@@ -546,12 +560,18 @@ class Setups:
 
     def _found(self, reader: LatticeAssets, spec: dict[str, Any]) -> None:
         """Refuse an alarm on something Lattice doesn't have: ``ConnectionError`` when it can't be asked."""
-        ref, role = ref_of(spec), next(iter(spec.get("limits") or spec["forecast"]))
+        ref, joined = ref_of(spec), spec.get("conditions")
+        role = "" if joined else next(iter(spec.get("limits") or spec["forecast"]))
         try:
             eid = reader.resolve(ref)
             if eid is None:
                 raise ValueError(f"Lattice has no single entity for {ref}")
             notes: list[str] = []
+            if joined:
+                reader._api(f"/entities/{urllib.parse.quote(eid)}")  # what it is about has to be there too
+                if notes := reader.joined(spec, self.registry.get(spec["id"]))[1]:
+                    raise ValueError("; ".join(notes))
+                return
             if spec.get("place"):
                 a = self.registry.get(spec["id"])
                 _, tags, notes = reader.tags_at(eid, [role], dict(spec.get("where") or {}), a.tags if a is not None else {})
@@ -594,7 +614,11 @@ class Setups:
     @staticmethod
     def failed(key: str, row: dict[str, Any]) -> bool:
         """Whether a read is worth a warning. An alarm whose thing is gone isn't watched, and nobody else would say so."""
-        return row["result"] == "error" or (row["result"] == "not found" and key.startswith(ALARM))
+        if row["result"] == "error" or not key.startswith(ALARM):
+            return bool(row["result"] == "error")
+        if row["result"] in ("waiting", "paused"):  # it is running, and read again soon; or it is counted as not found
+            return False
+        return row["result"] == "not found" or (bool(row.get("note")) and row.get("status") != "paused")
 
     def status(self) -> dict[str, Any]:
         """For the health check, which asks for no key: how many sites and alarms, and how many assets couldn't be read."""

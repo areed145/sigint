@@ -896,9 +896,12 @@ def _check_held(a: Asset, role: str, lim: dict[str, Any], m: Any, now: Any, even
     if events is not None:
         if since is None:  # a run that ended with the last reading is over, not still going at ``through``
             through += pd.Timedelta("1us")
+        said = None
+        if tag in a.units:  # a door's 1 says nothing to a person
+            said = _past_limit(a, m, pd.DataFrame({tag: [v for _, v in readings]}, index=[t for t, _ in readings]), through)
         events.record(a.id, m, pd.DataFrame(runs) if runs else None, 0.5, tags=[tag], through=through,
                       entity=a.entity, asset_name=a.name, upstream=a.upstream, over_before=over_before,
-                      heard=readings[-1][0], notify=not a.trial)
+                      heard=readings[-1][0], notify=not a.trial, reading=said)
     a.holding[tag] = holding  # last, so what couldn't be recorded is judged again
     return len(runs)
 

@@ -484,10 +484,11 @@ class SigintTUI(Switching):
                 peak.append(f" / {fmt_num(r.threshold)}", DIM)
             label = Text({"true": "real", "false": "false alarm", "known": "expected"}.get(r.label or "", "–"),
                          LABEL_HEX.get(r.label or "", DIM))
+            state = Text("held back", DIM) if r.open and r.held else Text(r.state, f"bold {BAD}" if r.open else DIM)
             self._row("alerts-table", [
                 Text(r.id[:7], ACCENT), r.asset, r.monitor, Text(f"● {r.severity}", SEV_HEX.get(r.severity, "")),
                 _when(r.start), _duration(r.duration), peak,
-                Text(r.state, f"bold {BAD}" if r.open else DIM), label], key=r.id)
+                state, label], key=r.id)
 
     def _load_assets(self) -> None:
         t = self.query_one("#assets-table", DataTable)

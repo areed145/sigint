@@ -303,13 +303,18 @@ class Runner:
         return r
 
     def release(self) -> None:
-        """Tell of the alerts that were held back by a mode and aren't any more. A run does, and a change of mode."""
+        """Tell of the alerts that were held back by a mode and aren't any more. A run does first, and a change of mode.
+        An asset that is running elsewhere waits for the next run."""
         if self.events is None:
             return
         try:
-            with self.store.lease("modes/release", ttl=self.lease_ttl) as ok:
-                for r in self.events.release() if ok else []:
-                    log.info("%s on %s applies in this mode: told of what was held back", r.monitor, r.asset)
+            for asset_id in sorted({r.asset for r in self.events.all() if r.open and r.held}):
+                with self.store.lease(f"asset/{asset_id}", ttl=self.lease_ttl) as ok:
+                    a = self.registry.get(asset_id)
+                    if not ok or (a is not None and settle_owed(a, self.store, self.events)):  # it may owe the end of one
+                        continue
+                    for r in self.events.release(asset_id):
+                        log.info("%s on %s isn't held back by its site's mode any more", r.monitor, r.asset)
         except Exception as e:  # never fail a run for it: the next one tries again
             log.warning("could not tell of what was held back: %s", e)
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import threading
 from typing import Any
 
 import pandas as pd
@@ -19,7 +19,6 @@ from sigint.runner import Runner
 from sigint.state import make_store
 
 SINCE = "2026-12-20T08:00:00+00:00"
-AWAY = DAMP | {"modes": ["away"]}
 T = pd.Timestamp("2026-12-20T12:00Z")
 
 
@@ -31,13 +30,17 @@ def state(tmp_path, monkeypatch) -> str:
 
 
 class _Room:
-    """A historian whose one room is as warm as it is told to be."""
+    """A historian of one room, with what it was told."""
 
     name = "fake"
-    value = 70.0
+
+    def __init__(self) -> None:
+        self.said: dict[pd.Timestamp, float] = {}
 
     def read(self, tags: list[str], start: Any, end: Any) -> pd.DataFrame:
-        return pd.DataFrame(dict.fromkeys(tags, self.value), index=pd.date_range(start, end, freq="1min"))
+        s = pd.Series(self.said, dtype=float).sort_index()
+        s = s[(s.index >= start) & (s.index <= end)] if len(s) else s
+        return pd.DataFrame(dict.fromkeys(tags, s))
 
 
 class _Told:
@@ -48,39 +51,55 @@ class _Told:
         self.got.append(a.transition)
 
 
-def _in(mode: str | None, names: list[str] | None = None) -> dict[str, Any]:
-    return {"site": "lake", "mode": mode, "was": None, "since": SINCE, "modes": names or ["home", "away", "asleep"], "ref": "x"}
+def _in(
+    mode: str | None, at: Any = SINCE, was: str | None = None, names: list[str] | None = None, said: Any = None
+) -> dict[str, Any]:
+    names = names or ["home", "away", "asleep"]
+    return {"site": "lake", "mode": mode, "was": was, "since": str(at), "said": str(said or at), "modes": names, "ref": "x"}
 
 
 class _House:
     """A Sigint with one alarm on one room, run every quarter of an hour."""
 
     def __init__(self, state: str, alarm: dict[str, Any]) -> None:
-        self.setups, self.room, self.told, self.now = _setups(state), _Room(), _Told(), T
+        self.setups, self.room, self.told, self.now, self.was = _setups(state), _Room(), _Told(), T, None
         self.setups.put_alarm("bedroom-hot", alarm)
         self.runner = Runner.from_url(state, self.room, sinks=[self.told], every="15min")  # type: ignore[arg-type]
         self.setups.books = self.runner.events.books
+        a = self.runner.registry.get("alarm-bedroom-hot")
+        a.watched_since = T.timestamp()  # this test's clock is behind
+        self.runner.registry.put(a)
+        assert self.runner.modes is not None
+        self.runner.modes.now = self.setups.modes.now = lambda: self.now
 
-    def run(self, value: float) -> Any:
-        self.room.value = value
+    def run(self, *values: float) -> Any:
+        """The next quarter of an hour, in equal parts of each value."""
         self.now += pd.Timedelta("15min")
+        idx = pd.date_range(self.now - pd.Timedelta("14min"), self.now, freq="1min")
+        self.room.said.update({t: values[i * len(values) // len(idx)] for i, t in enumerate(idx)})
         rep = self.runner.run_once(now=self.now)
         assert not rep.failed
         return next(iter(self.runner.events.query()), None)
 
-    def mode(self, *a: Any) -> None:
-        assert self.runner.modes is not None
-        if self.runner.modes.put(_in(*a)):
+    def mode(self, mode: str, ago: str = "0min") -> None:
+        """The house has been in ``mode`` since a while ago, and Relay says so now."""
+        if self.runner.modes.put(_in(mode, self.now - pd.Timedelta(ago), self.was)):
             self.runner.release()
+        self.was = mode
+
+
+ALARM = DAMP | {"limit": {"high": 80}}  # at once
+AWAY = ALARM | {"modes": ["away"]}
 
 
 def test_an_alarm_that_does_not_apply_is_kept_and_nobody_is_told(state):
     h = _House(state, AWAY)
     h.mode("home")
+    since = T.isoformat()
     h.run(70)
     rec = h.run(90)
-    assert rec.open and rec.held and not rec.sent and rec.suppressed == {"mode": "home", "since": SINCE}
-    assert h.setups.alarm("bedroom-hot")["suppressed"] == {"mode": "home", "since": SINCE}
+    assert rec.open and rec.held and not rec.sent and rec.suppressed == {"mode": "home", "since": since}
+    assert h.setups.alarm("bedroom-hot")["suppressed"] == {"mode": "home", "since": since}
     h.run(120)  # it gets worse
     rec = h.run(70)
     assert not rec.open and rec.held and h.told.got == []
@@ -107,16 +126,45 @@ def test_what_still_goes_on_when_the_mode_changes_is_told_then(state):
     assert h.told.got == ["open", "close"]
 
 
+def test_what_happens_while_away_is_told_though_the_same_was_held_back_at_home(state):
+    """Short bursts within the hour are one event: the one at home must not silence those that follow."""
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70, 90, 70)
+    h.run(70)
+    assert h.runner.events.query()[0].held
+    h.mode("away")
+    h.run(70)
+    assert h.told.got == []  # what was over by then stays so, though it is read again
+    h.run(70, 90, 70)
+    assert h.told.got == ["open", "close"] and len(h.runner.events.all()) == 1
+
+
+def test_who_comes_home_before_the_next_run_does_not_silence_what_happened(state):
+    h = _House(state, AWAY)
+    h.mode("away")
+    h.run(70)
+    h.now += pd.Timedelta("14min")  # someone comes home, and Sigint hasn't looked since
+    h.mode("home")
+    h.now -= pd.Timedelta("14min")
+    h.run(70, 90, 70)
+    assert h.told.got == ["open", "close"]
+    assert h.run(70, 90, 70).open is False and h.told.got == ["open", "close"]  # at home now
+
+
 def test_an_alarm_that_opens_again_is_judged_by_the_mode_it_is_then(state):
     h = _House(state, AWAY)
     h.mode("away")
     for v in (70, 90, 70):
-        h.run(v)
+        rec = h.run(v)
     assert h.told.got == ["open", "close"]
+    h.runner.events.set_label(rec.id, "false")
     h.mode("home")
     assert h.run(90).held  # within the hour, so it is the same event
     h.run(70)
     assert h.told.got == ["open", "close"]
+    [row] = h.runner.events.books()[0].kpis(h.runner.events.all())["records"]
+    assert (row["events"], row["false"], row["suppressed"]) == (1, 1, 0)  # somebody was told, and called it false
 
 
 @pytest.mark.parametrize(
@@ -124,7 +172,8 @@ def test_an_alarm_that_opens_again_is_judged_by_the_mode_it_is_then(state):
     [
         (None, "the mode of lake isn't known"),
         (_in(None), "the mode of lake isn't known"),
-        (_in("home", ["home", "gone"]), "lake has no mode away"),
+        (_in("home", T - pd.Timedelta("3D")), "the mode of lake isn't known"),  # Relay hasn't said it for days
+        (_in("home", names=["home", "gone"]), "lake has no mode away"),
     ],
 )
 def test_in_doubt_an_alarm_goes_off(state, said, note):
@@ -137,8 +186,18 @@ def test_in_doubt_an_alarm_goes_off(state, said, note):
     assert h.told.got == ["open"] and shown["suppressed"] is None and note in shown["note"]
 
 
+def test_a_mode_nobody_vouches_for_any_more_lets_go(state):
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(90)
+    h.now += pd.Timedelta("3D")
+    h.runner.release()
+    assert h.told.got == ["open"] and h.runner.modes.all()[0]["mode"] is None
+
+
 def test_an_alarm_with_no_modes_or_another_sites_is_not_held_back(state):
-    h = _House(state, DAMP)
+    h = _House(state, ALARM)
     h.mode("home")
     h.runner.modes.put(_in("home") | {"site": "hewie"})
     h.run(70)
@@ -151,7 +210,7 @@ def test_taking_the_modes_off_an_alarm_tells_of_what_they_held_back(state):
     h.mode("home")
     h.run(70)
     h.run(90)
-    got = h.setups.put_alarm("bedroom-hot", DAMP | {"modes": []}, version=1)
+    got = h.setups.put_alarm("bedroom-hot", ALARM | {"modes": []}, version=1)
     assert "modes" not in got["alarm"]
     h.run(90)
     assert h.told.got == ["open"]
@@ -174,56 +233,143 @@ def test_a_trial_is_never_told_whatever_the_mode_does(state):
     assert h.told.got == [] and len(ops.alarms()[0]["times"]) == 1
 
 
-def test_a_mode_that_changes_while_a_run_is_being_written_loses_nothing(tmp_path):
-    held = [{"mode": "home", "since": SINCE}]
-    log = EventLog.from_url(f"sqlite:///{tmp_path}/s.db")
-    told = _Told()
-    log.sinks, log.hold = [told], lambda e: held[0]
-    idx = pd.date_range("2026-12-20", periods=4, freq="h")
-
-    def events(n: int) -> pd.DataFrame:
-        return pd.DataFrame({"start": [idx[0]], "end": [idx[n]], "peak_score": [1.5], "peak_time": [idx[0]], "n_points": [n]})
-
-    log.record("a", "limits:x", events(1), 0.5, through=idx[1])
-    plan = log.record("a", "limits:x", events(1), 0.5, through=idx[3], plan=True)  # it is over
-    held[0] = None  # type: ignore[call-overload]
-    assert len(log.release()) == 1
-    log.send(log.commit(plan))
-    assert told.got == ["open", "close"]  # who was told that it opened hears that it closed
-    old = json.loads(plan) | {"send": []}  # a plan kept by a version that knew no modes
-    del old["notify"]
-    assert log.commit(json.dumps(old)) == []
+# -- the event log on its own ----------------------------------------------------------------------------------
+IDX = pd.date_range("2026-12-20", periods=6, freq="h", tz="UTC")
 
 
-def test_a_mode_that_cannot_be_judged_holds_nothing_back(tmp_path):
+class _Log:
+    """An event log whose monitor is held back while ``home``."""
+
+    def __init__(self, tmp_path: Any, asset: str = "a") -> None:
+        self.log, self.sink, self.home = EventLog.from_url(f"sqlite:///{tmp_path}/s.db"), _Told(), True
+        self.log.sinks, self.log.hold = [self.sink], lambda e, s, t: {"mode": "home", "since": SINCE} if self.home else None
+
+    def record(self, end: int, through: int, asset: str = "a", score: float = 1.5, **kw: Any) -> Any:
+        ev = {"start": [IDX[0]], "end": [IDX[end]], "peak_score": [score], "peak_time": [IDX[0]], "n_points": [end]}
+        return self.log.record(asset, "limits:x", pd.DataFrame(ev), 0.5, through=IDX[through], **kw)
+
+
+def test_a_store_that_fails_while_telling_leaves_the_rest_for_next_time(tmp_path):
+    x = _Log(tmp_path)
+    x.record(1, 1, "a")
+    x.log.record("a", "limits:y", pd.DataFrame({"start": [IDX[0]], "end": [IDX[1]], "peak_score": [1.5]}), 0.5, through=IDX[1])
+    x.home, put, n = False, x.log.put, []
+
+    def second_fails(rec: Any) -> None:
+        n.append(1)
+        if len(n) == 2:
+            raise OSError("database is locked")
+        put(rec)
+
+    x.log.put = second_fails  # type: ignore[method-assign]
+    with pytest.raises(OSError, match="locked"):
+        x.log.release("a")
+    x.log.release("a")
+    assert x.sink.got == ["open", "open"] and all(e.sent and not e.held for e in x.log.all())
+
+
+def test_a_run_that_is_repeated_neither_hides_nor_repeats_what_was_told(tmp_path):
+    x = _Log(tmp_path)
+    plan = x.record(1, 1, plan=True)
+    x.log.send(x.log.commit(plan))
+    x.log.send(x.log.commit(plan))  # saving that it was done had failed
+    x.home = False
+    x.log.release("a")
+    x.home = True
+    x.log.send(x.log.commit(x.record(1, 3, plan=True)))
+    assert x.sink.got == ["open", "close"]
+
+
+def test_a_monitor_that_tells_nobody_yet_is_told_of_once_it_does(tmp_path):
+    x = _Log(tmp_path)
+    x.record(1, 1, notify=False)
+    x.record(2, 2, score=9.0)  # it is fitted now
+    x.home = False
+    x.log.release("a")
+    assert x.sink.got == ["open"]
+
+
+def test_what_was_held_back_causes_nothing_and_closes_unheard(tmp_path):
+    from sigint.events import root_of
+
+    x = _Log(tmp_path)
+    x.record(2, 2)
+    [held] = x.log.all()
+    held.entity = "up"
+    x.home = False
+    x.record(2, 2, "b")
+    [b] = [e for e in x.log.all() if e.asset == "b"]
+    assert root_of(b, [held], ["up"]) is None
+    x.log.close_unwatched("a", set())
+    assert x.sink.got == ["open"]  # b's
+
+
+def test_a_change_of_mode_waits_for_an_asset_that_is_running(state):
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(90)
+    with h.runner.store.lease("asset/alarm-bedroom-hot", owner="a run"):
+        h.mode("away")
+        assert h.told.got == []
+    h.run(90)
+    assert h.told.got == ["open"]
+
+
+# -- the modes ---------------------------------------------------------------------------------------------------
+def test_modes_are_kept_in_order_and_with_what_was_missed():
+    m = Modes(make_store(None), now=lambda: T)
+    h = pd.Timedelta("1h")
+    assert m.put(_in("home", T - 9 * h)) and not m.put(_in("home", T - 9 * h, "home", said=T - 8 * h))  # said again
+    assert m.put(_in("asleep", T - 2 * h, "away"))  # it was away in between, and nobody knows from when
+    assert not m.put(_in("home", T - 9 * h, said=T - 7 * h))  # delivered again, late
+    assert m.all()[0]["mode"] == "asleep"
+
+    def held(start: Any, end: Any) -> Any:
+        got = m.judged(("away",), "lake", start, end)[0]
+        return got and got["mode"]
+
+    assert held(T - 8.9 * h, T - 8.5 * h) == "home" and held(T - h, T) == "asleep"
+    assert held(T - 5 * h, T - 4 * h) is None and held(T - 10 * h, T) is None
+    assert held(T + 50 * h, T + 51 * h) == "asleep"  # from a clock that is ahead
+    assert m.judged(("asleep",), "lake", T - 3 * h, T)[0] is None
+
+
+def test_a_mode_that_cannot_be_judged_holds_nothing_back():
     from sigint.modes import Holding
 
     def broken(e: Any) -> Any:
         raise OSError("the store is away")
 
-    log = EventLog.from_url(f"sqlite:///{tmp_path}/s.db")
     assert Holding(Modes(make_store(None)), {}, broken)(type("E", (), {"id": "e"})) is None
-    assert log.hold is None
 
 
 def test_a_records_modes_are_checked():
     r = AlarmRecord.from_dict({"id": "m", "match": {"monitor": "x"}, "modes": ["away", "vacation"]})
     assert r.modes == ("away", "vacation") and r.to_dict()["modes"] == ["away", "vacation"]
     assert AlarmRecord.from_dict({"id": "m", "modes": None}).modes == ()
-    for wrong in ("away", [1], [""]):
+    for wrong in ("away", [1], [""], 0, False):
         with pytest.raises(ValueError, match="modes must be a list of names"):
             AlarmRecord.from_dict({"id": "m", "modes": wrong})
 
 
-def test_modes_come_from_relay(state):
+def test_modes_come_from_relay_also_when_it_is_down_at_the_start(state):
     from sigint.headless import watch_modes
 
     h = _House(state, AWAY)
     sink = RelaySink(FakeLink(), Outbox(make_store(None)), AlarmBook([]))  # type: ignore[arg-type]
-    calls: list[Any] = []
-    sink.watch_modes = calls.append  # type: ignore[method-assign]
+    tries, heard = [], threading.Event()
+
+    def watch(changed: Any) -> None:
+        tries.append(changed)
+        if len(tries) < 3:
+            raise ConnectionError("down")
+        heard.set()
+
+    sink.watch_modes = watch  # type: ignore[method-assign]
     h.runner.events.sinks.append(sink)
-    assert watch_modes(h.runner) == 1
-    calls[0](_in("home"))
-    calls[0](_in("home"))  # said again each day
-    assert h.runner.modes.all() == [{"site": "lake", "mode": "home", "since": SINCE, "modes": ["home", "away", "asleep"]}]
+    assert watch_modes(h.runner, again=0.01) == 0
+    assert heard.wait(5)
+    tries[-1](_in("home", T))
+    [got] = h.runner.modes.all()
+    assert (got["site"], got["mode"], got["modes"]) == ("lake", "home", ["home", "away", "asleep"])

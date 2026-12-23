@@ -79,7 +79,7 @@ def records_of(site: str, setup: dict[str, Any]) -> list[AlarmRecord]:
             raise ValueError(f"{what} needs a match, such as {{monitor: 'limits:temperature'}}")
         if unknown := sorted(set(match) - set(_MATCH)):
             raise ValueError(f"{what} can't match on {', '.join(unknown)}: it takes {', '.join(_MATCH)}")
-        if not isinstance(r.get("modes") or [], list):
+        if r.get("modes") is not None and not isinstance(r["modes"], list):
             raise ValueError(f"{what}: modes must be a list of names, such as [away], not {r['modes']!r}")
         for k in ("summary", "cause", "consequence", "response"):
             if not isinstance(r.get(k) or "", str):

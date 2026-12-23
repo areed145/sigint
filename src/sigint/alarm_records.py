@@ -94,7 +94,7 @@ class AlarmRecord:
     def __post_init__(self) -> None:
         if self.severity not in SEVERITIES:
             raise ValueError(f"alarm record {self.id!r}: severity must be one of {SEVERITIES}")
-        if isinstance(self.modes, str) or not all(isinstance(m, str) and m for m in self.modes):
+        if not isinstance(self.modes, list | tuple) or not all(isinstance(m, str) and m for m in self.modes):
             raise ValueError(f"alarm record {self.id!r}: modes must be a list of names, such as [away], not {self.modes!r}")
         self.modes = tuple(self.modes)
         if self.klass is not None and self.klass not in CLASSES:
@@ -220,7 +220,7 @@ class AlarmBook:
         unrecorded = 0
         for e in events:
             d = e if isinstance(e, dict) else e.to_dict()
-            if (why := d.get("suppressed")) and "until" not in why and not why.get("silent"):
+            if not d.get("sent", True) and (why := d.get("suppressed")) and "until" not in why and not why.get("silent"):
                 if (r := self.find(asset=d.get("asset"), monitor=d.get("monitor"), entity=d.get("entity"))) is not None:
                     held[r.id] += 1
             if d.get("sent") is False:  # nobody was told: a trial's, or a monitor's that is still learning

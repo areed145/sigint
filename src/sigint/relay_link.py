@@ -263,6 +263,10 @@ class RelaySink:
         store = make_store(state, namespace="relay_outbox")
         return cls(link, Outbox(store), alarm_book(state, q.get("alarms")), labels=q.get("labels", "on") != "off")
 
+    @property
+    def stopped(self) -> threading.Event:
+        return self._stop
+
     # -- alerts out ------------------------------------------------------------------------------------------
     def send(self, a: Alert) -> None:
         from relay import new_id

@@ -424,11 +424,14 @@ The mode is the site's own, such as a helper in Home Assistant, and Relay's hub 
   in it, and the consoles say *held back*. `sigint ops alarms` counts those apart, as `suppressed`.
 - **What still goes on when the mode changes is told then**, with the time it began. A door that was opened at home and is open
   when everyone has left is an alert at that moment.
+- **It is judged by the mode it happened in**, not by the one when Sigint looks. Motion while everyone was away is told, though someone
+  came home before the next run.
 - **What somebody was already told isn't taken back.** It closes when what is wrong ends.
 
-When in doubt an alarm goes off. Nothing is held back while the site's mode isn't known, or when the record lists a mode the site
+When in doubt an alarm goes off. Nothing is held back while the site's mode isn't known: none was heard yet, or Relay, which says it
+again each day, hasn't for two. Nor is it when the record lists a mode the site
 doesn't have; `GET /ops/alarms` says so in the alarm's `note`. An alarm that must always go off, such as a leak, lists none.
-[Trying an alarm](#try-it-on-the-past) doesn't look at modes, since Sigint doesn't keep which mode it was then.
+[Trying an alarm](#try-it-on-the-past) doesn't look at modes yet.
 
 ## Alerts on Relay
 

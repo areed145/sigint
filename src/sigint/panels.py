@@ -123,6 +123,8 @@ def _rank(s: str) -> int:
 
 
 def state_text(r) -> Text:
+    if r.held and r.open:
+        return Text("held back", "sig.dim")
     return Text(r.state, {"open": "sig.alert", "stale": "sig.warn"}.get(r.state, "sig.dim"))
 
 
@@ -185,6 +187,10 @@ def event_header(rec) -> Text:
     head = Text.assemble((rec.id[:7], "bold sig.accent"), "  ", (rec.asset, "sig.title"), (" / ", "sig.dim"),
                          (rec.monitor, "sig.key"), "  ", severity(rec.severity), "  ",
                          state_text(rec))
+    if rec.suppressed:
+        until = rec.suppressed.get("until")
+        head.append(f"\n  held back while its site was in mode {rec.suppressed['mode']}"
+                    + (f", told {_when(until, True)}" if until and rec.sent else ""), "sig.dim")
     if rec.open and rec.stale_since:
         head.append(f"\n  its site went quiet: no news since {_when(rec.stale_since, True)}", "sig.warn")
     head.append(f"\n  {_when(rec.start, True)} → {_when(rec.end, True)}  ·  lasted {_duration(rec.duration)}"

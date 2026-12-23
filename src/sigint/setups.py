@@ -39,6 +39,7 @@ from . import conditions
 from .alarm_records import ALARM, AlarmBook, AlarmRecord
 from .assets import Asset, AssetRegistry
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names, ref_of
+from .modes import Modes
 from .single_alarms import STAGE, check_stage, key_of, known, same_news, setup_of, stage_of, tidy, until_of, whose
 from .state import MemoryStore, StateStore, make_store
 
@@ -78,6 +79,8 @@ def records_of(site: str, setup: dict[str, Any]) -> list[AlarmRecord]:
             raise ValueError(f"{what} needs a match, such as {{monitor: 'limits:temperature'}}")
         if unknown := sorted(set(match) - set(_MATCH)):
             raise ValueError(f"{what} can't match on {', '.join(unknown)}: it takes {', '.join(_MATCH)}")
+        if r.get("modes") is not None and not isinstance(r["modes"], list):
+            raise ValueError(f"{what}: modes must be a list of names, such as [away], not {r['modes']!r}")
         for k in ("summary", "cause", "consequence", "response"):
             if not isinstance(r.get(k) or "", str):
                 raise ValueError(f"{what}: {k} must be text, not {r[k]!r}")
@@ -222,6 +225,7 @@ class Setups:
         self.registry, self.monitors, self.fetch = registry, monitor_store, fetch
         self.store = make_store(state_url, namespace="setups")
         self.alarm_store = make_store(state_url, namespace="alarms")
+        self.modes = Modes.from_url(state_url)
         self.gone = make_store(state_url, namespace="alarms_gone")  # the last version of each alarm taken away
         # the books in use in this process, brought up to date with each change
         self.books: Callable[[], list[AlarmBook]] = lambda: []
@@ -400,6 +404,11 @@ class Setups:
                     gone.append(f"{what} since {c['at']}" if c.get("at") else what)
                 note = "; ".join([*a.reasons, f"it can't tell: no reading of {', '.join(gone)}"])
                 watched |= {"note": note, "unsure": True}
+        if record.modes:
+            back, doubt = self.modes.judged(record.modes, watched["site"])
+            watched["suppressed"] = back
+            if doubt:
+                watched["note"] = "; ".join(x for x in (watched["note"], doubt) if x)
         if head["stage"] == "trial":
             end = until_of(sent)
             head["over"] = end is None or end <= pd.Timestamp.now(tz="UTC")

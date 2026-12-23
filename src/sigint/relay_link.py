@@ -27,6 +27,9 @@ At a hub, Relay also says when a site goes quiet and when it is back (``relay.<h
 open alerts at a quiet site are marked stale: no readings are coming, so an alert that is still open there says what
 was true when the site was last heard, not what is true now.
 
+It also says which operating mode a site is in (``relay.<hub>.mode.changed``), and an alarm that doesn't apply in it is kept and
+not sent (:mod:`sigint.modes`).
+
 As a sink URL (``--sink`` or ``SIGINT_SINKS``)::
 
     relay+nats://hub:4222?site=lake                   # user and password from SIGINT_NATS_USER / SIGINT_NATS_PASSWORD
@@ -56,6 +59,7 @@ log = logging.getLogger("sigint.relay")
 KINDS = {"open": "sigint.alert.opened", "escalate": "sigint.alert.updated", "close": "sigint.alert.closed"}
 TRIAGED = "work.*.case.triaged"
 SITES = "relay.*.site.*"
+MODES = "relay.*.mode.changed"
 
 
 def kinds_path() -> str:
@@ -259,6 +263,10 @@ class RelaySink:
         store = make_store(state, namespace="relay_outbox")
         return cls(link, Outbox(store), alarm_book(state, q.get("alarms")), labels=q.get("labels", "on") != "off")
 
+    @property
+    def stopped(self) -> threading.Event:
+        return self._stop
+
     # -- alerts out ------------------------------------------------------------------------------------------
     def send(self, a: Alert) -> None:
         from relay import new_id
@@ -338,6 +346,16 @@ class RelaySink:
                 stale(str(data["site"]), None)
 
         self.link.run(self.link.consume(SITES, f"sigint-sites-{self.link.site}", on))
+
+    def watch_modes(self, changed: Callable[[dict[str, Any]], Any]) -> None:
+        """Call ``changed(data)`` with each ``relay.mode.changed``. Only a hub has them, as with :meth:`watch_sites`."""
+
+        async def on(env: Any) -> None:
+            if isinstance(env.data, dict) and env.data.get("site"):
+                # telling the sinks waits for this connection, so it can't be done on its thread
+                await asyncio.get_running_loop().run_in_executor(None, changed, env.data)
+
+        self.link.run(self.link.consume(MODES, f"sigint-modes-{self.link.site}", on))
 
     def close(self) -> None:
         self._stop.set()

@@ -409,6 +409,7 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `GET` | `/ops/alarms/{alarm_id}` | One alarm, with the version to send back when changing it |
 | `PUT` | `/ops/alarms/{alarm_id}` | Add an alarm, or change the version of it you name (dry_run only checks). 409 when someone changed it since |
 | `DELETE` | `/ops/alarms/{alarm_id}` | Take the version of an alarm you name away; its history is kept |
+| `GET` | `/ops/modes` | Each site's operating mode, since when, and the names it has, as Relay last said it |
 | `GET` | `/ops/runs` | The run log, newest first |
 | `GET` | `/ops/health` | Runner health: scheduler, and per asset the last pull, lag, state and events |
 | `GET` | `/ops/scheduler` | The scheduler in this process (sigint serve --source) |

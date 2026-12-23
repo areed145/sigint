@@ -156,6 +156,8 @@ class Ops:
             for e in self.event_log.query(asset=ids):
                 if not e.open and e.asset in began and pd.Timestamp(e.end).timestamp() < began[e.asset]:
                     continue  # over before the trial began: an alarm that is on says nothing of those either
+                if e.held:
+                    continue  # it doesn't apply in the mode its site is in
                 times.setdefault(e.asset, []).append({"event": e.id, "start": e.start, "end": None if e.open else e.end})
             for r in rows:
                 if r["stage"] == "trial":

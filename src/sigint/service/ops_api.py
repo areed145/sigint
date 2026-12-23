@@ -121,6 +121,8 @@ class AlarmBody(BaseModel):
     response: str = Field("", description="What to do about it. Without one it is an alert, not an alarm")
     respond_within: str | None = Field(None, examples=["30min"])
     class_: str | None = Field(None, alias="class", description="alarm, alert or event; from the response when left out")
+    modes: list[str] | None = Field(None, examples=[["away"]],
+                                    description="The operating modes it applies in, as GET /ops/modes names them; all when empty")
     stage: str | None = Field(None, examples=["trial"],
                               description="draft (kept, does nothing), trial (runs, sends nothing) or on; on when left out")
     trial_until: str | None = Field(None, examples=["2026-12-29T18:00:00Z"],
@@ -264,6 +266,10 @@ def ops_router(ops: Ops) -> APIRouter:
     def remove_alarm(who: Worker, alarm_id: str, version: int, by: By = None):
         return guard(lambda: ops.setups.remove_alarm(alarm_id, version, by=who.named(by),
                                                      only_drafts=May.SETUP not in who.may))
+
+    @r.get("/modes", summary="Each site's operating mode, since when, and the names it has, as Relay last said it")
+    def modes():
+        return guard(ops.setups.modes.all)
 
     @r.get("/runs", summary="The run log, newest first")
     def runs(n: Annotated[int, Query(ge=1, le=1000)] = 50):

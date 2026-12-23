@@ -50,6 +50,7 @@ from .assets import (
     settle_owed,
     upstream_first,
 )
+from .modes import Holding, Modes
 from .state import MemoryStore, StateStore, make_store
 from .utils import no_readings
 
@@ -284,6 +285,7 @@ class Runner:
         self.events, self.every = events, every
         self.lease_ttl = float(lease_ttl)
         self.auto_shadow, self.shadow_history = auto_shadow, pd.Timedelta(shadow_history)
+        self.modes: Modes | None = None
         self.failures = 0  # runs in a row that failed as a whole in ``loop``, and the last one's error
         self.error: str | None = None
 
@@ -293,8 +295,34 @@ class Runner:
 
         src = source_from_url(source) if isinstance(source, str) else source
         kw.setdefault("events", EventLog.from_url(state_url, sinks=sinks))
-        return cls(AssetRegistry.from_url(state_url), make_store(state_url), src,
-                   run_log=make_store(state_url, namespace="runs"), **kw)
+        r = cls(AssetRegistry.from_url(state_url), make_store(state_url), src,
+                run_log=make_store(state_url, namespace="runs"), **kw)
+        if r.events is not None and r.events.hold is None:
+            r.modes = Modes.from_url(state_url)
+            r.events.hold = Holding(r.modes, r.registry, r.events.record_of)
+        return r
+
+    def release(self, read: bool = False) -> None:
+        """Tell of the alerts that were held back by a mode and aren't any more: after a run, and with ``read`` when a mode
+        changes. That reads the asset first, so nobody hears of what ended since the last run. An asset that is running
+        elsewhere waits for the next run, and a paused one until it is watched again."""
+        if self.events is None:
+            return
+        try:
+            for asset_id in sorted({r.asset for r in self.events.releasable()}):
+                with self.store.lease(f"asset/{asset_id}", ttl=self.lease_ttl) as ok:
+                    a = self.registry.get(asset_id)
+                    if not ok or a is None or a.status == "paused":
+                        continue
+                    if read and runnable(a, self.include_review):
+                        self._run_asset(asset_id, self.modes.now() if self.modes is not None else pd.Timestamp.now(tz="UTC"))
+                        a = self.registry.get(asset_id) or a
+                    if settle_owed(a, self.store, self.events):  # it may owe the end of one
+                        continue
+                    for r in self.events.release(asset_id, a.watching()):
+                        log.info("%s on %s isn't held back by its site's mode any more", r.monitor, r.asset)
+        except Exception as e:  # never fail a run for it: the next one tries again
+            log.warning("could not tell of what was held back: %s", e)
 
     # ------------------------------------------------------------------ one asset
     def _windows(self, a: Asset, now: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
@@ -506,6 +534,7 @@ class Runner:
                         check_silence(a, now, self.events)
                     except Exception as e:
                         log.warning("silence check failed for %s: %s", a.id, e)
+        self.release()
         rep = RunReport(started=now.isoformat(timespec="seconds"), seconds=time.perf_counter() - t0,
                         source=getattr(self.source, "name", type(self.source).__name__), rows=rows,
                         every=self.every)

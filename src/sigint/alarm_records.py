@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -70,6 +71,16 @@ def _seconds(v: Any) -> float | None:
     return pd.Timedelta(str(v)).total_seconds()
 
 
+def check_duration(what: str, given: Any, least: float = 1e-3) -> None:
+    """Refuse a duration that isn't one. A bare number would be read as nanoseconds."""
+    try:
+        ok = not re.fullmatch(r"[\d.\s]+", str(given)) and pd.Timedelta(str(given)).total_seconds() >= least
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValueError(f"{what} must be a duration such as 10min, not {given!r}")
+
+
 class _Blank(dict):
     def __missing__(self, key: str) -> str:
         return ""
@@ -92,6 +103,15 @@ class AlarmRecord:
     setup: str | None = None  # the site whose setup it came with, which is then the only one it is for
 
     def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id:
+            raise ValueError(f"an alarm record's id must be text, not {self.id!r}")
+        for k in ("summary", "cause", "consequence", "response"):  # Relay refuses an alert that carries anything else
+            v = getattr(self, k)
+            if v is not None and not isinstance(v, str):
+                raise ValueError(f"alarm record {self.id!r}: {k} must be text, not {v!r}")
+            setattr(self, k, v or "")  # YAML reads a key with nothing after it as None
+        if not isinstance(self.match, dict):
+            raise ValueError(f"alarm record {self.id!r}: it needs a match, such as {{monitor: 'limits:temperature'}}")
         if self.severity not in SEVERITIES:
             raise ValueError(f"alarm record {self.id!r}: severity must be one of {SEVERITIES}")
         if not isinstance(self.modes, list | tuple) or not all(isinstance(m, str) and m for m in self.modes):
@@ -101,6 +121,12 @@ class AlarmRecord:
             raise ValueError(f"alarm record {self.id!r}: class must be one of {CLASSES}")
         if self.klass == "alarm" and not self.response:
             raise ValueError(f"alarm record {self.id!r}: an alarm needs a response; without one it is an alert")
+        if self.respond_within is not None:
+            check_duration(f"alarm record {self.id!r}: respond_within", self.respond_within)
+        try:
+            self.describe(dict.fromkeys(("asset", "monitor", "entity", "kind", "name"), "x"))
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
+            raise ValueError(f"alarm record {self.id!r}: summary can't be filled in: {e}") from e
 
     @property
     def cls(self) -> str:
@@ -152,10 +178,10 @@ class AlarmRecord:
         d = dict(d)
         if "class" in d:
             d["klass"] = d.pop("class")
-        if d.get("respond_within") is not None:
-            d["respond_within"] = str(d["respond_within"])
+        if d.get("respond_within") == "":
+            d["respond_within"] = None
         known = {"id", "match", "summary", "cause", "consequence", "severity", "response", "respond_within", "klass", "modes"}
-        return cls(**{k: v for k, v in d.items() if k in known and not (k == "modes" and v is None)})
+        return cls(**{k: v for k, v in d.items() if k in known and not (k in ("match", "modes") and v is None)})
 
 
 ALARM = "alarm:"  # starts the ``setup`` of an alarm made on its own (sigint.single_alarms)

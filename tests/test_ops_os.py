@@ -1890,16 +1890,17 @@ def test_a_new_events_label_survives_saving_it_again():
     assert (log.get(rec.id).label, log.get(rec.id).label_note) == ("false", "a test")
 
 
-def test_an_alarm_records_date_does_not_hold_up_the_queue(tmp_path):
+def test_a_date_or_numpy_number_in_an_alert_does_not_hold_up_the_queue(tmp_path):
     pytest.importorskip("relay")
     import datetime
 
-    link, book = FakeLink(), AlarmBook([AlarmRecord(id="x", match={"asset": "*"}, response=datetime.date(2026, 12, 20))])  # type: ignore[arg-type]
+    link, book = FakeLink(), AlarmBook([AlarmRecord(id="x", match={"asset": "*"}, response="Look")])
     sink = RelaySink(link, Outbox(make_store(None)), book)  # type: ignore[arg-type]
-    sink.send(_alert("open", peak_score=np.float64(2.0), details={**_alert().details, "reading": {"value": np.int64(3)}}))
+    reading = {"value": np.int64(3), "at": datetime.date(2026, 12, 20)}
+    sink.send(_alert("open", peak_score=np.float64(2.0), details={**_alert().details, "reading": reading}))
     sink.send(_alert("close", end="2026-12-20 02:00:00"))
     assert [m["kind"] for m in link.sent] == ["sigint.alert.opened", "sigint.alert.closed"]
-    assert link.sent[0]["data"]["response"] == "2026-12-20" and link.sent[0]["data"]["reading"] == {"value": 3}
+    assert link.sent[0]["data"]["reading"] == {"value": 3, "at": "2026-12-20"}
     sink.close()
 
 

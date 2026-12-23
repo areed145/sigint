@@ -413,7 +413,7 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `GET` | `/ops/runs` | The run log, newest first |
 | `GET` | `/ops/health` | Runner health: scheduler, and per asset the last pull, lag, state and events |
 | `GET` | `/ops/scheduler` | The scheduler in this process (sigint serve --source) |
-| `GET` | `/ops/sinks` | Where events are forwarded |
+| `GET` | `/ops/sinks` | Where events are forwarded, and for Relay the alerts it refused (set_aside), newest last |
 | `POST` | `/ops/sinks/test` | Send a test alert through each sink and report delivery |
 | `GET` | `/ops/explore` | Load the data behind asset:ID or file:PATH |
 | `GET` | `/ops/explore/tune` | Back-test the i-th monitor of an asset (or detector on a file) over a threshold grid |

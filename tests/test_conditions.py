@@ -17,6 +17,7 @@ from sigint.alerts import Alert
 from sigint.events import EventLog
 from sigint.relay_link import alert_payload, kinds_path
 from sigint.runner import Runner
+from sigint.setups import Setups
 
 T0 = pd.Timestamp("2026-12-20 00:00", tz="UTC")
 DOOR = {"entity": "ha_entity=lake/sensor.door", "role": "door", "high": 0.5, "holds": True, "on_delay": "10min"}
@@ -281,6 +282,10 @@ def test_what_is_left_is_judged_when_an_input_leaves_lattice(state, gone):
     assert told.said == [("open", 130.0)]
     got = s.alarm("freezing")
     assert got["status"] == "review" and got["unsure"] and "no single entity" in got["note"] and s.status()["errors"] == 1
+
+
+def test_an_alarm_that_is_only_busy_is_no_error():
+    assert not Setups.failed("alarm:a", {"result": "waiting", "note": "being run now"})
 
 
 def test_a_draft_no_one_can_read_hides_no_other(state):

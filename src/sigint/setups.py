@@ -615,7 +615,9 @@ class Setups:
         """Whether a read is worth a warning. An alarm whose thing is gone isn't watched, and nobody else would say so."""
         if row["result"] == "error" or not key.startswith(ALARM):
             return bool(row["result"] == "error")
-        return row["result"] == "not found" or (bool(row.get("note")) and "paused" not in (row["result"], row.get("status")))
+        if row["result"] in ("waiting", "paused"):  # it is running, and read again soon; or it is counted as not found
+            return False
+        return row["result"] == "not found" or (bool(row.get("note")) and row.get("status") != "paused")
 
     def status(self) -> dict[str, Any]:
         """For the health check, which asks for no key: how many sites and alarms, and how many assets couldn't be read."""

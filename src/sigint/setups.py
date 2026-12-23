@@ -27,6 +27,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, fields
@@ -34,6 +35,7 @@ from typing import Any
 
 import pandas as pd
 
+from . import conditions
 from .alarm_records import ALARM, AlarmBook, AlarmRecord
 from .assets import Asset, AssetRegistry
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names, ref_of
@@ -382,10 +384,15 @@ class Setups:
         if a is None:
             watched = dict.fromkeys(("entity", "name", "unit", "site")) | {"status": "review", "note": "not read from Lattice"}
         else:
-            tag = a.tags.get(sent.get("role"), "")
-            watched = {"status": a.status, "entity": a.entity, "name": a.name, "unit": a.units.get(tag),
+            tag = next(iter(a.tags.values()), "") if a.conditions else a.tags.get(sent.get("role"), "")
+            watched = {"status": a.status, "entity": a.entity, "name": a.name, "unit": None if a.conditions else a.units.get(tag),
                        "site": a.source.get("site") or (tag.split("/", 1)[0] if "/" in tag else None),
                        "note": "; ".join(why + a.reasons)}  # fmt: skip
+        if a is not None and a.conditions:
+            watched["conditions"] = a.judged.get("conditions") or conditions.leaves(a.conditions)
+            if a.status == "active" and (quiet := conditions.silent(a.judged)):
+                gone = [f"{c.get('name')} {c['role']}" + (f" since {c['at']}" if c.get("at") else "") for c in quiet]
+                watched |= {"note": f"it can't tell: no reading of {', '.join(gone)}", "unsure": True}
         if head["stage"] == "trial":
             end = until_of(sent)
             head["over"] = end is None or end <= pd.Timestamp.now(tz="UTC")
@@ -546,12 +553,18 @@ class Setups:
 
     def _found(self, reader: LatticeAssets, spec: dict[str, Any]) -> None:
         """Refuse an alarm on something Lattice doesn't have: ``ConnectionError`` when it can't be asked."""
-        ref, role = ref_of(spec), next(iter(spec.get("limits") or spec["forecast"]))
+        ref, joined = ref_of(spec), spec.get("conditions")
+        role = "" if joined else next(iter(spec.get("limits") or spec["forecast"]))
         try:
             eid = reader.resolve(ref)
             if eid is None:
                 raise ValueError(f"Lattice has no single entity for {ref}")
             notes: list[str] = []
+            if joined:
+                reader._api(f"/entities/{urllib.parse.quote(eid)}")  # what it is about has to be there too
+                if notes := reader.joined(spec, self.registry.get(spec["id"]))[1]:
+                    raise ValueError("; ".join(notes))
+                return
             if spec.get("place"):
                 a = self.registry.get(spec["id"])
                 _, tags, notes = reader.tags_at(eid, [role], dict(spec.get("where") or {}), a.tags if a is not None else {})

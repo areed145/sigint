@@ -78,6 +78,7 @@ from typing import Any
 
 import pandas as pd
 
+from . import conditions
 from .alarm_records import ALARM
 from .assets import Asset, AssetRegistry, MonitorEntry
 from .state import Monitor, StateStore
@@ -133,6 +134,8 @@ class LatticeAssetConfig:
     def __post_init__(self) -> None:
         for a in self.assets:
             forecasts_of(a)
+            if a.get("conditions") is not None:
+                conditions.checked(a["conditions"])
             for role, lim in (a.get("limits") or {}).items():
                 if not isinstance((lim or {}).get("holds", False), bool):
                     raise ValueError(f"limits.{role}.holds must be true or false, not {lim['holds']!r}")
@@ -372,6 +375,43 @@ class LatticeAssets:
                 )
         return ent, tags, notes
 
+    def joined(self, spec: dict[str, Any], old: Asset | None = None) -> tuple[dict[str, Any], list[str]]:
+        """``(conditions, notes)``: an entry's conditions, each with the thing in Lattice it is a reading of and its ``tag``, and
+        why any has none. A place's sensor stays the one that ``old`` reads while it still fits."""
+        node = conditions.checked(spec["conditions"])
+        was = conditions.leaves(old.conditions) if old is not None and old.conditions else []
+        done, notes, read = [], [], {}
+        for i, leaf in enumerate(conditions.leaves(node)):
+            ref, role = str(leaf.get("entity") or leaf["place"]), leaf["role"]
+            eid = self.resolve(ref)
+            if eid is None:
+                notes.append(f"Lattice has no single entity for {ref}")
+                done.append(leaf)
+                continue
+            try:
+                if leaf.get("place"):
+                    known = {role: was[i]["tag"]} if i < len(was) and was[i].get("tag") else {}
+                    ent, tags, why = self.tags_at(eid, [role], dict(leaf.get("where") or {}), known)
+                else:
+                    if eid not in read:  # several conditions may be about one thing
+                        read[eid] = self.tags_of(eid)
+                    (ent, tags), why = read[eid], []
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+                notes.append(f"Lattice has no {ref}")
+                done.append(leaf)
+                continue
+            new = {k: v for k, v in leaf.items() if k not in ("place", "where")}
+            new |= {"entity": str(ent.get("id") or eid), "name": str(ent.get("name") or eid).split("/", 1)[-1]}
+            if role in tags:
+                new["tag"] = tags[role]
+            else:
+                has = f"it has {', '.join(sorted(tags))}" if tags else "no reading of it is known to the historian"
+                notes.append(f"{ref} has no {role} to watch: {'; '.join(why) or has}")
+            done.append(new)
+        return conditions.replaced(node, iter(done)), notes
+
     def select(self, sel: dict[str, Any]) -> list[str]:
         """The entities of ``kind`` with every relation given (``lift_gas_from: <reference>``), by name."""
         found: list[str] = []
@@ -491,17 +531,34 @@ class LatticeAssets:
             return got
 
         notes: list[str] = []
-        if spec.get("place"):
+        joined = None
+        if spec.get("conditions"):
+            ent = self._api(f"/entities/{urllib.parse.quote(eid)}")
+            joined, notes = self.joined(spec, self.registry.get(asset_id(ent)))
+            tags: dict[str, str] = {}
+            for c in conditions.leaves(joined):
+                if c.get("tag") and c["tag"] not in tags.values():
+                    n = sum(k == c["role"] or k.startswith(f"{c['role']} ") for k in tags)
+                    tags[f"{c['role']} {n + 1}" if n else c["role"]] = c["tag"]
+        elif spec.get("place"):
             roles = list(dict.fromkeys(str(r) for k in ("limits", "forecast") for r in spec.get(k) or {}))
             old = self.registry.get(asset_id(self._api(f"/entities/{urllib.parse.quote(eid)}")))
             ent, tags, notes = self.tags_at(eid, roles, dict(spec.get("where") or {}), old.tags if old is not None else {})
         else:
             ent, tags = self.tags_of(eid)
         # a merged id resolves to the winner
-        return self._apply(spec, ref, ent, str(ent.get("id") or eid), tags, asset_id(ent), notes)
+        return self._apply(spec, ref, ent, str(ent.get("id") or eid), tags, asset_id(ent), notes, joined)
 
     def _apply(
-        self, spec: dict[str, Any], ref: str, ent: dict[str, Any], eid: str, tags: dict[str, str], asset_id: str, notes: list[str]
+        self,
+        spec: dict[str, Any],
+        ref: str,
+        ent: dict[str, Any],
+        eid: str,
+        tags: dict[str, str],
+        asset_id: str,
+        notes: list[str],
+        joined: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         name = str(ent.get("name") or eid).split("/", 1)[-1]
         limits = {str(r): dict(v or {}) for r, v in (spec.get("limits") or {}).items()}
@@ -511,6 +568,8 @@ class LatticeAssets:
         want: dict[str, Any] = {"ref": ref, "lattice": self.cfg.namespace, "limits": limits}
         if forecasts:
             want["forecast"] = forecasts
+        if joined:
+            want["conditions"] = spec["conditions"]
         if spec.get("site"):
             want["site"] = str(spec["site"])
         if self.setup is not None:
@@ -528,6 +587,7 @@ class LatticeAssets:
         upstream = self.upstream_of(eid, old.upstream if old is not None else [])
         units = {t: self._units[t] for t in tags.values() if t in self._units}
         same = old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name
+        same = same and old is not None and old.conditions == joined
         if old is not None and same and old.reasons[: len(reasons)] == reasons:
             if old.upstream != upstream or old.units != units:  # neither changes a monitor: keep their state
                 with self._alone(asset_id):
@@ -548,7 +608,8 @@ class LatticeAssets:
                 self.registry.set_status(asset_id, "active" if whole else "review")
                 return {"asset": asset_id, "entity": eid, "result": "resumed", "tags": len(tags), **({} if whole else note)}
             return {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags), **note}
-        a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream, units=units)
+        a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream, units=units,
+                  conditions=joined)  # fmt: skip
         with self._alone(asset_id):
             return self._register(a, limits, forecasts, reasons, missing, unread)
 
@@ -561,7 +622,9 @@ class LatticeAssets:
             if new is not None and (know := {t: old.seen.get(t, since) for t in new.tags.values() if t in old.tags.values()}):
                 new.seen = know | new.seen
                 trends = new.source.get("forecast")
-                only_silence = not trends and all(set(lim) <= {"silent_after"} for lim in new.setpoints.values())
+                only_silence = not (trends or new.conditions) and all(
+                    set(lim) <= {"silent_after"} for lim in new.setpoints.values()
+                )
                 if only_silence and new.tags == old.tags and new.cursor is None:  # what it says must be since then: read on
                     new.cursor = old.cursor
                 self.registry.put(new)
@@ -596,6 +659,8 @@ class LatticeAssets:
                 a.watched_since = old.watched_since
             a.seen = {t: at for t, at in old.seen.items() if t in tags.values()}
             a.holding = {t: h for t, h in old.holding.items() if t in tags.values()}
+            if a.conditions and old.source.get("conditions") == a.source.get("conditions"):  # else it is judged afresh
+                a.judged = old.judged | {"last": {t: r for t, r in (old.judged.get("last") or {}).items() if t in tags.values()}}
             a.created, a.cursor, a.last_data, a.last_run = old.created, old.cursor, old.last_data, old.last_run
             for m in old.monitors:
                 self.store.delete(m.monitor_id)
@@ -637,7 +702,7 @@ class LatticeAssets:
                 m.status, m.error = "error", f"{type(e).__name__}: {e}"[:300]
             a.monitors.append(m)
         a.reasons += reasons
-        if not a.monitors or not any(m.status == "fitted" for m in a.monitors):
+        if not a.conditions and not any(m.status == "fitted" for m in a.monitors):
             a.reasons.append("nothing could be monitored")
         latest = self.registry.get(asset_id)  # a person may have paused or resumed it meanwhile
         a.held = latest is not None and latest.held

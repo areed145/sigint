@@ -138,6 +138,7 @@ It watches one reading (`role`) of an `entity` or a `place`, and exactly one thi
 | `limit` | the value is below `low` or above `high` for `on_delay` |
 | `silent_after` | the sensor has sent nothing for that long |
 | `forecast` | its trend is on course to pass `low` or `high` within `horizon` |
+| `conditions` | several limits, on different things if need be, are met together: see [below](#several-conditions-in-one-alarm) |
 
 Two things wrong are two alarms, because what to do about a cold room isn't what to do about a dead sensor. The rest is
 its alarm record; one with no `response` is an alert rather than an alarm.
@@ -155,6 +156,41 @@ its alarm record; one with no `response` is an alert rather than an alarm.
   `?by=`. An agent may only save and remove drafts. See [Know who is calling](../how-to/sign-in.md).
 - `DELETE /ops/alarms/<id>?version=3` takes it away. Its history stays, and an open alert closes at the next run.
 - `GET /ops/alarms` lists them with their versions and whether each is being watched.
+
+### Several conditions in one alarm
+
+"The front door is open and it is freezing outside" is one alarm that needs two readings. `conditions` joins limits with
+`all`, `any` and `not`:
+
+```json
+{"conditions": {"all": [
+   {"entity": "ha_entity=lake/binary_sensor.front_door", "role": "door", "high": 0.5, "holds": true, "on_delay": "10min"},
+   {"entity": "ha_entity=lake/sensor.outside", "role": "temperature", "low": 32},
+   {"not": {"entity": "ha_entity=lake/switch.heat_tape", "role": "switch", "high": 0.5, "holds": true}}]},
+ "summary": "The front door is open and it is freezing", "response": "Shut it", "respond_within": "30min"}
+```
+
+Each condition names an `entity` or a `place`, a `role`, and a `low` or a `high`. Each condition, and each `all`, `any` or
+`not`, may have an `on_delay` of its own: it is true once it has been true for that long. Up to 12 conditions can be joined, 4
+deep.
+
+- **The alert is about one thing**: the alarm's own `entity` or `place`, or the first thing its conditions name. The alert's
+  `conditions` list every condition with its value, and whether it was `true` and `met` when they were last seen to be met
+  together. One under `not` is met when it is false.
+- **Readings aren't lined up or averaged.** Each stands from when it was read until the next one of its own tag, and the
+  alarm is judged at every moment that one changes. A late reading counts toward its condition's `on_delay` from when it was
+  read, but time that was judged already isn't judged again.
+- **A silent input neither opens an alert nor closes one.** A reading stands for `stale_after`, 2 hours when left out, and
+  after that its condition is unknown. A tag that `holds` stands until it says otherwise, unless it has a `stale_after`.
+  Unknown matters only when the rest doesn't settle it: a shut door closes the alert above whatever the thermometer says.
+- **The alarm says when it can't tell**: `unsure: true`, with the silent input in `note`. Nobody is paged for that. Give a
+  sensor that must not go silent an alarm of its own with `silent_after`.
+- **Changing a condition starts afresh.** The open alert closes with `reason: monitor_removed`, and if the new conditions are
+  met it opens a new one. New words leave it open.
+
+An asset in a site's setup or the assets file takes `conditions` too, and its records match `monitor: conditions`. An older
+Sigint doesn't know them and watches nothing, so take these alarms away before going back to one. Register the kinds again at
+the Relay hub when you update, since the alert carries a new field.
 
 ### Drafts and trials
 

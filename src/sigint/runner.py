@@ -36,7 +36,20 @@ from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
 
-from .assets import Asset, AssetRegistry, check_held, check_silence, held_report, run_asset, runnable, settle_owed, upstream_first
+from . import conditions
+from .assets import (
+    Asset,
+    AssetRegistry,
+    check_conditions,
+    check_held,
+    check_silence,
+    conditions_report,
+    held_report,
+    run_asset,
+    runnable,
+    settle_owed,
+    upstream_first,
+)
 from .state import MemoryStore, StateStore, make_store
 from .utils import no_readings
 
@@ -287,7 +300,7 @@ class Runner:
     def _windows(self, a: Asset, now: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
         floor = now - self.max_lookback
         # a tag that reports only changes may have last done so days ago, and that is what it still is
-        first = self.max_lookback if a.holds() else self.first_lookback
+        first = self.max_lookback if a.carried() else self.first_lookback
         start = (pd.Timestamp(a.cursor) - self.overlap) if a.cursor else now - first
         start = max(_aware(start), floor)
         out = []
@@ -336,7 +349,7 @@ class Runner:
         row: dict[str, Any] = {"asset": a.id, "status": a.status, "ran": 0, "events": 0, "alerts": 0, "errors": 0, "rows_read": 0,
                "note": ""}
         watched = pd.Timestamp(a.watched_since, unit="s", tz="UTC") if a.watched_since else None
-        cursor, windows, held = a.cursor, self._windows(a, now), list(dict.fromkeys(a.tags[r] for r in a.holds()))
+        cursor, windows, held = a.cursor, self._windows(a, now), a.carried()
         heard: list[pd.DataFrame] = []  # what the tags that hold said, judged once when all of it is read
         for start, end in windows:
             try:
@@ -402,13 +415,13 @@ class Runner:
         skipped = cursor is not None and _aware(cursor) < first
         if last is not None and not row.get("read_error"):
             for t in held:
-                known = a.holding.get(t)
+                known = a.last_heard(t)
                 if known and not skipped and len(a.tags) == 1:
                     continue  # the cursor is this tag's own, so everything after it was read
-                if known and _aware(known["at"]) >= first:
+                if known and known >= first:
                     continue  # whatever is newer is in what was just read
                 try:
-                    before = _utc(last([t], first, _aware(known["at"]) if known else None))
+                    before = _utc(last([t], first, known))
                     before = before.dropna(how="all").tail(1)  # a tag can have several series, each with its last
                 except Exception as e:
                     failed["last reading"] = f"{type(e).__name__}: {e}"[:300]
@@ -425,13 +438,17 @@ class Runner:
             now = data.index.max()
         found, bad = check_held(a, now, self.events, data, watched)
         failed |= bad
+        n, why = check_conditions(a, now, self.events, data, watched)
+        failed |= {conditions.NAME: why} if why else {}
         if data is not None:
-            row["ran"], row["events"] = row["ran"] + len(found), row["events"] + sum(found.values())
+            row["ran"] = row["ran"] + len(found) + int(a.conditions is not None and not why)
+            row["events"] += sum(found.values()) + n
         if failed:
             row["errors"] += len(failed)
             row["held_error"] = "; ".join(f"{k}: {v}" for k, v in failed.items())[:300]
         if a.last_run is not None and (data is not None or failed):
-            a.last_run["monitors"] = (a.last_run.get("monitors") or {}) | held_report(found, bad)
+            a.last_run["monitors"] = (a.last_run.get("monitors") or {}) | held_report(found, bad) | (
+                conditions_report(n, why) if a.conditions else {})
             a.last_run["errors"] = row["errors"]
         return not failed and not (skipped and row.get("read_error"))
 

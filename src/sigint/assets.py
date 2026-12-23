@@ -27,6 +27,7 @@ asset.
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 import warnings
@@ -871,12 +872,15 @@ def _check_held(a: Asset, role: str, lim: dict[str, Any], m: Any, now: Any, even
     readings = [(at, float(st["value"]))] if at is not None else []
     if data is not None and tag in data.columns:
         new = data[tag].dropna()
+        new = new[new.abs() != math.inf]
         readings += [(t, float(v)) for t, v in zip(map(_utc_ts, new.index), new, strict=True) if at is None or t > at]
     if not readings:
         return None
     scores = check._score_series(pd.Series([v for _, v in readings]))
     through = max(_utc_ts(now), readings[-1][0], *([_utc_ts(st["through"])] if st else []))
     since = _utc_ts(st["since"]) if st.get("since") else None  # when it went outside, if it still was
+    if not st and events is not None:  # it was a monitor's until now: an alert that is open goes on from where it began
+        since = min((_utc_ts(e.start) for e in events.query(asset=a.id, monitor=m.name, open_only=True)), default=None)
     runs: list[dict[str, Any]] = []
     for i, (t, _) in enumerate(readings):
         if scores[i] <= 0:

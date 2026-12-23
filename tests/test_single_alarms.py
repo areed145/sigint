@@ -335,3 +335,38 @@ def test_an_alarm_saved_before_a_limit_held_holds_after_an_update(state, monkeyp
     got = after.registry.get("alarm-bedroom-hot")
     assert got.status == "active" and got.holds()
     assert (after.alarm("bedroom-hot")["version"], after.alarm("bedroom-hot")["alarm"]) == (1, DAMP)
+
+
+@pytest.mark.parametrize("after", [90.0, 70.0], ids=["still hot", "cooled"])
+def test_an_alert_that_is_open_when_a_limit_starts_to_hold_goes_on(state, monkeypatch, after):
+    alarm, sent = DAMP | {"limit": {"high": 80, "on_delay": "2h"}}, []
+
+    class Sink:
+        def send(self, a: Any) -> None:
+            sent.append(a.transition)
+
+    def run(value: float) -> Runner:
+        s = _setups(state)
+        s.sync() if s.alarms() else s.put_alarm("bedroom-hot", alarm)
+        return Runner(s.registry, s.monitors, _Historian(value), events=EventLog.from_url(state, sinks=[Sink()]))
+
+    start = pd.Timestamp.now(tz="UTC").floor("min")
+    with monkeypatch.context() as m:
+        for name in ("single_alarms", "setups"):
+            m.setattr(f"sigint.{name}.lasting", lambda limit: limit)  # as it was
+        r = run(90.0)
+        for now in pd.date_range(start, periods=11, freq="15min"):
+            r.run_once(now=now)
+    assert sent == ["open"]
+    r = run(after)
+    for now in pd.date_range(start + pd.Timedelta("165min"), periods=12, freq="15min"):
+        r.run_once(now=now)
+    assert sent == (["open"] if after == 90 else ["open", "close"])
+
+
+def test_an_infinite_reading_is_no_reading(state):
+    s = _setups(state)
+    s.put_alarm("bedroom-hot", DAMP | {"limit": {"high": 80}})
+    log = EventLog.from_url(state)
+    Runner(s.registry, s.monitors, _Historian(float("inf")), events=log).run_once(now=pd.Timestamp.now(tz="UTC").floor("min"))
+    assert log.query() == []

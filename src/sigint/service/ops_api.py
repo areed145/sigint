@@ -74,7 +74,7 @@ class LimitBody(BaseModel):
     low: float | None = None
     high: float | None = None
     on_delay: str | None = Field(None, examples=["10min"], description="How long it has to stay outside")
-    holds: bool = Field(False, description="For a tag that reports only when it changes, such as a door")
+    holds: bool = Field(True, description="Its last reading stands until the next, as when a tag reports only changes")
 
 
 class ForecastBody(BaseModel):

@@ -26,7 +26,7 @@ def _run(s: Any, state: str, value: float = 90.0) -> tuple[Runner, list[tuple[st
 
 
 WRONG = {
-    "limit": {},
+    "limit": {"limit": {"high": 80, "on_delay": "10min", "holds": False}},
     "held": {"limit": {"high": 80, "on_delay": "10min", "holds": True}},
     "silent": {"limit": None, "silent_after": "6h"},
 }
@@ -55,7 +55,8 @@ def test_a_trial_tells_nobody_and_turning_it_on_does(state, wrong):  # noqa: F81
 @pytest.mark.parametrize("then_on", [False, True])
 def test_what_a_trial_owes_the_event_log_is_never_sent(state, monkeypatch, then_on):  # noqa: F811
     s = _setups(state)
-    s.put_alarm("hot", DAMP | {"stage": "trial", "trial_until": soon()})
+    alarm = DAMP | {"limit": DAMP["limit"] | {"holds": False}}  # a monitor's: one that holds is judged again, and owes nothing
+    s.put_alarm("hot", alarm | {"stage": "trial", "trial_until": soon()})
     r, heard = _run(s, state)
     now = pd.Timestamp.now(tz="UTC").floor("min")
 
@@ -67,7 +68,7 @@ def test_what_a_trial_owes_the_event_log_is_never_sent(state, monkeypatch, then_
         r.run_once(now=now)
     assert r.events.query() == [] and heard == []
     if then_on:
-        s.put_alarm("hot", DAMP, version=1)
+        s.put_alarm("hot", alarm, version=1)
     r.run_once(now=now + pd.Timedelta("5min"))
     r.run_once(now=now + pd.Timedelta("10min"))
     assert heard == ([("open", "alarm-hot.2")] if then_on else [])

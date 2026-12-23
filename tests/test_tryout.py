@@ -80,6 +80,7 @@ def _live(state: str, alarm: dict[str, Any], source: _Source, since: str = "3D",
     ("alarm", "source", "n"),
     [
         (DAMP, _Source(_week(**HOT)), 3),
+        (DAMP | {"limit": {"high": 80, "on_delay": "10min", "holds": False}}, _Source(_week(**HOT)), 3),
         (DAMP | {"limit": {"high": 80, "on_delay": "10min", "holds": True}}, _Source(_week(**HOT)[::7], last=True), 3),
         (DAMP | {"limit": None, "silent_after": "3h"},
          _Source(_week()[lambda s: (s.index < "2026-12-19 00:00+00:00") | (s.index > "2026-12-19 09:00+00:00")]), 1),
@@ -102,20 +103,21 @@ def test_one_that_comes_and_goes_has_each_stretch(state):
     )
     alarm = DAMP | {"limit": {"high": 80}}
     got = _setups(state).try_alarm(alarm, _Source(s), since="3D", until=END)["times"]
-    want = [("06:15", "06:01", "06:03"), ("06:15", "06:08", "06:19"), ("07:15", "07:01", "07:19")]
+    want = [("06:15", "06:01", "06:04"), ("06:15", "06:08", "06:20"), ("07:15", "07:01", "07:20")]
     assert [tuple(t[k][11:16] for k in ("at", "start", "end")) for t in got] == want
     assert [t["at"] for t in got] == [at for at, _ in _live(state, alarm, _Source(s))]
 
 
+@pytest.mark.parametrize("holds", [True, False])
 @pytest.mark.parametrize("seed", range(6))
-def test_the_runs_it_skips_change_nothing(state, monkeypatch, seed):
+def test_the_runs_it_skips_change_nothing(state, monkeypatch, seed, holds):
     rng = np.random.default_rng(seed)
     idx = pd.date_range(END - pd.Timedelta("4D"), END, freq=["1min", "10min", "17min"][seed % 3])
     s = pd.Series(70.0, index=idx)[rng.random(len(idx)) > 0.1 * (seed % 2)]
     for at, hours in zip(rng.uniform(0, 90, 6), rng.exponential(5, 6), strict=True):
         a = idx[0] + pd.Timedelta(hours=at)
         s[(s.index >= a) & (s.index < a + pd.Timedelta(hours=hours))] = 90
-    alarm = DAMP | {"limit": {"high": 80, "on_delay": ["0min", "10min", "2h"][seed // 2]}}
+    alarm = DAMP | {"limit": {"high": 80, "on_delay": ["0min", "10min", "2h"][seed // 2], "holds": holds}}
     quick = _setups(state).try_alarm(alarm, _Source(s), since="2D", until=END)
     monkeypatch.setattr("sigint.tryout._busy", lambda v, limit, start, runs: np.ones(len(runs), bool))
     monkeypatch.setattr("sigint.tryout._steady", lambda v, limit, start, runs, step: np.zeros(len(runs), bool))
@@ -169,7 +171,7 @@ def test_a_trend_is_tried_too(state):
 def test_what_was_open_before_and_what_still_is(state):
     source = _Source(_week(a=("2026-12-13 20:00", "2026-12-14 04:00", 90.0), b=("2026-12-20 22:00", "2026-12-22 00:00", 90.0)))
     first, last = _setups(state).try_alarm(DAMP, source, until=END)["times"]
-    assert first["end"].startswith("2026-12-14T03:59") and last["end"] is None  # it is still going on
+    assert first["end"].startswith("2026-12-14T04:00") and last["end"] is None  # it is still going on
 
 
 def test_nothing_is_saved_or_sent(state):
@@ -255,7 +257,7 @@ def test_a_burst_that_was_over_before_isnt_the_start(state):
         s[(s.index >= since + pd.Timedelta(minutes=a)) & (s.index < since + pd.Timedelta(minutes=b))] = 90
     alarm = DAMP | {"limit": {"high": 80}}
     [got] = _setups(state).try_alarm(alarm, _Source(s), since="1D", until=END)["times"]
-    assert got["start"].startswith("2026-12-19T23:55") and got["end"].startswith("2026-12-20T00:39")
+    assert got["start"].startswith("2026-12-19T23:55") and got["end"].startswith("2026-12-20T00:40")
 
 
 def test_what_a_thing_has_to_watch(state):

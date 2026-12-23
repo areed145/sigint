@@ -41,7 +41,7 @@ from .alarm_records import check_duration as _duration
 from .assets import Asset, AssetRegistry
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names, ref_of
 from .modes import Modes
-from .single_alarms import STAGE, check_stage, key_of, known, same_news, setup_of, stage_of, tidy, until_of, whose
+from .single_alarms import STAGE, check_stage, key_of, known, lasting, same_news, setup_of, stage_of, tidy, until_of, whose
 from .state import MemoryStore, StateStore, make_store
 
 log = logging.getLogger("sigint.setups")
@@ -155,7 +155,11 @@ def _stored(store: StateStore) -> list[Setup]:
 def _read(raw: bytes) -> Setup:
     """What was kept, without anything a newer Sigint added, so that going back to this one doesn't lose the rest."""
     names = {f.name for f in fields(Setup)}
-    return Setup(**{k: v for k, v in json.loads(raw).items() if k in names})
+    kept = Setup(**{k: v for k, v in json.loads(raw).items() if k in names})
+    if kept.alarm and isinstance(kept.alarm.get("limit"), dict):  # one saved before a limit held (areed145/conn#62)
+        for asset in kept.setup.get("assets") or []:
+            asset["limits"] = {role: lasting(lim) for role, lim in asset["limits"].items()}
+    return kept
 
 
 def _is_agent(by: str | None) -> bool:

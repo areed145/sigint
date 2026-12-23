@@ -61,6 +61,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An alarm made on its own with a `limit` goes off after its delay when the reading passes the limit and then stays the same. Most
+  sensors report only changes, so it went off late or never. Such a limit now `holds` unless it says `"holds": false`, and one saved
+  before does from the next start (areed145/conn#62).
 - Trying an alarm on the past week steps at the pace the scheduler runs, so its times are no later than the real ones. It widens the
   steps only when more than 400 of them can't be passed over as uneventful (#99).
 - The alert of a limit that `holds` carries its `reading`, when the tag has a unit, so a page about a thermometer that stays

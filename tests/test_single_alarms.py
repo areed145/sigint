@@ -45,7 +45,7 @@ def test_an_alarm_is_added_changed_and_removed_without_touching_the_site(state):
     assert (got["changed"], got["version"], got["status"], got["class"], got["entity"]) == (True, 1, "active", "alarm", "room")
     assert got["alarm"] == DAMP and got["warnings"] == [] and (got["name"], got["unit"], got["site"]) == ("Bedroom", None, "lake")
     got = s.put_alarm("bedroom-hot", DAMP | {"limit": {"high": 85}}, version=1)
-    assert got["version"] == 2 and s.registry.get("alarm-bedroom-hot").setpoints == {"temperature": {"high": 85}}
+    assert got["version"] == 2 and s.registry.get("alarm-bedroom-hot").setpoints == {"temperature": {"high": 85, "holds": True}}
     assert [a["id"] for a in _setups(state).alarms()] == ["bedroom-hot"]  # after a restart too
     s.remove_alarm("bedroom-hot", 2)
     assert s.alarms() == [] and s.registry.get("alarm-bedroom-hot").dropped
@@ -290,3 +290,48 @@ def test_the_routes(state, monkeypatch):
     assert c.delete("/ops/alarms/bedroom-hot?version=1").status_code == 409
     assert c.delete("/ops/alarms/bedroom-hot?version=2").status_code == 200
     assert c.get("/ops/alarms/bedroom-hot").status_code == 404
+
+
+class _Settles:
+    """A sensor that reports only when its reading changes: it warms up, says so once, and stays there."""
+
+    name = "fake"
+
+    def __init__(self, until: pd.Timestamp) -> None:
+        at = pd.DatetimeIndex([until - pd.Timedelta("3h"), until - pd.Timedelta("20min")])
+        self.data = pd.Series([70.0, 85.0], index=at)
+
+    def read(self, tags: list[str], start: Any, end: Any) -> pd.DataFrame:
+        return pd.DataFrame(dict.fromkeys(tags, self.data[(self.data.index > start) & (self.data.index <= end)]))
+
+
+@pytest.mark.parametrize("limit", [{}, {"holds": True}], ids=["as a form sends it", "holds"])
+def test_a_reading_that_passes_the_limit_and_settles_alarms_after_its_delay(state, limit):
+    s, sent = _setups(state), []
+
+    class Sink:
+        def send(self, a: Any) -> None:
+            sent.append((a.transition, now))
+
+    until = pd.Timestamp.now(tz="UTC").floor("min")
+    alarm = DAMP | {"limit": DAMP["limit"] | limit}
+    s.put_alarm("bedroom-hot", alarm)
+    assert s.alarm("bedroom-hot")["alarm"] == alarm  # as it was sent
+    r = Runner(s.registry, s.monitors, _Settles(until), events=EventLog.from_url(state, sinks=[Sink()]))
+    for now in pd.date_range(until - pd.Timedelta("30min"), until, freq="5min"):
+        r.run_once(now=now)
+    assert sent == [("open", until - pd.Timedelta("10min"))]  # 10 minutes after it went above, though it said nothing more
+
+
+def test_an_alarm_saved_before_a_limit_held_holds_after_an_update(state, monkeypatch):
+    with monkeypatch.context() as m:
+        for name in ("single_alarms", "setups"):
+            m.setattr(f"sigint.{name}.lasting", lambda limit: limit)  # as it was
+        s = _setups(state)
+        s.put_alarm("bedroom-hot", DAMP)
+        assert not s.registry.get("alarm-bedroom-hot").holds()
+    after = _setups(state)
+    after.sync()
+    got = after.registry.get("alarm-bedroom-hot")
+    assert got.status == "active" and got.holds()
+    assert (after.alarm("bedroom-hot")["version"], after.alarm("bedroom-hot")["alarm"]) == (1, DAMP)

@@ -74,7 +74,9 @@ class Modes:
             past = old["past"] if old is not None else []
             changed = old is None or (old["mode"], old["since"]) != (mode, since)
             if changed:
-                if old is not None and data.get("was") not in (old["mode"], mode):  # one in between was never heard
+                was = data.get("was")  # null with the same mode: Relay had forgotten it, and nothing says it was another
+                if old is not None and was not in (old["mode"], mode) and not (was is None and old["mode"] == mode):
+                    # one in between was never heard
                     past = [*past, {"mode": None, "since": old["said"]}]
                 past = [p for p in past if _t(p["since"]) < _t(since)][-KEEP:] + [{"mode": mode, "since": since}]
             new = {"site": site, "mode": mode, "since": since, "modes": names, "said": said, "past": past}

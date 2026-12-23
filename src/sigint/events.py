@@ -47,6 +47,9 @@ REMOVED = "monitor_removed"  # the close_reason of an event whose monitor was ta
 _MONITOR_LABEL = {"true": "true", "false": "false", "known": "known", "consequential": "true"}
 
 
+_LOCKS: dict[str, threading.Lock] = {}  # by state store: whoever labels an event and whoever runs have a log each
+
+
 @dataclass
 class EventRecord:
     id: str
@@ -229,6 +232,8 @@ class EventLog:
     def from_url(cls, url: str | None, **kw) -> EventLog:
         log = cls(make_store(url, namespace="events"), **kw)
         log.url = url
+        if url is not None:
+            log._lock = _LOCKS.setdefault(url, log._lock)
         return log
 
     # ------------------------------------------------------------------ reading
@@ -449,11 +454,13 @@ class EventLog:
         why = self.hold(rec, start, end) if self.hold is not None else None
         if why is None:
             return None
-        spans = [list(s) for s in (rec.suppressed or {}).get("spans") or []] if rec.held else []
+        was = (rec.suppressed or {}) if rec.held else {}
+        # with other modes than before it is judged by those from here on: a changed alarm tells nothing of the past
+        spans = [list(s) for s in was.get("spans") or []] if was.get("only") == why.get("only") else []
         if span := why.pop("span", None):
             began = _ts(span[0]) - (_SAME if was_open else pd.Timedelta(0))
-            if spans and began <= _ts(spans[-1][1]):  # it went on
-                spans[-1][1] = max(spans[-1][1], span[1], key=_ts)
+            if spans and began <= _ts(spans[-1][1]) and _ts(span[1]) >= _ts(spans[-1][0]):  # it went on
+                spans[-1] = [min(spans[-1][0], span[0], key=_ts), max(spans[-1][1], span[1], key=_ts)]
             else:
                 spans = [*spans[-_SPANS + 1:], list(span)]
         return why | ({"spans": spans} if spans else {}) | ({} if notify else {"silent": True})

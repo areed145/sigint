@@ -389,7 +389,8 @@ class Setups:
                        "site": a.source.get("site") or (tag.split("/", 1)[0] if "/" in tag else None),
                        "note": "; ".join(why + a.reasons)}  # fmt: skip
         if a is not None and a.conditions:
-            watched["conditions"] = a.judged.get("conditions") or conditions.leaves(a.conditions)
+            seen = a.judged.get("conditions") or conditions.leaves(a.conditions)
+            watched["conditions"] = [c | ({"unit": a.units[c["tag"]]} if c.get("tag") in a.units else {}) for c in seen]
             if (a.status == "active" or a.partly_watched) and (quiet := conditions.silent(a.judged)):
                 named = [(c.get("name") or c.get("entity") or c.get("place"), c) for c in quiet]
                 gone = [f"{x} {c['role']}" + (f" since {c['at']}" if c.get("at") else "") for x, c in named]

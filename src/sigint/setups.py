@@ -392,8 +392,11 @@ class Setups:
             seen = a.judged.get("conditions") or conditions.leaves(a.conditions)
             watched["conditions"] = [c | ({"unit": a.units[c["tag"]]} if c.get("tag") in a.units else {}) for c in seen]
             if (a.status == "active" or a.partly_watched) and (quiet := conditions.silent(a.judged)):
-                named = [(c.get("name") or c.get("entity") or c.get("place"), c) for c in quiet]
-                gone = [f"{x} {c['role']}" + (f" since {c['at']}" if c.get("at") else "") for x, c in named]
+                gone = []
+                for c in quiet:
+                    name = str(c.get("name") or c.get("entity") or c.get("place"))
+                    what = name if c["role"].lower() in name.lower() else f"{name} {c['role']}"
+                    gone.append(f"{what} since {c['at']}" if c.get("at") else what)
                 note = "; ".join([*a.reasons, f"it can't tell: no reading of {', '.join(gone)}"])
                 watched |= {"note": note, "unsure": True}
         if head["stage"] == "trial":

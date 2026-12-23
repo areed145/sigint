@@ -1496,6 +1496,38 @@ def test_a_door_left_open_alerts_though_it_says_nothing_more(tmp_path):
     assert log.all()[0].end == "2026-12-20 13:02:00+00:00"
 
 
+@pytest.mark.parametrize("unit", ["°F", None])
+def test_a_held_limits_alert_says_what_the_reading_is(tmp_path, unit):
+    """A thermometer that settles says so once, and the page about it still needs the number. A door's 1 doesn't."""
+    from sigint.runner import Runner
+
+    fake = _house()
+    fake.things["t1"][2]["unit"] = unit
+    la = _assets(tmp_path, fake, {**ROOM, "limits": {"temperature": {"low": 60, "high": 85, "on_delay": "10min", "holds": True}}})
+    la.sync()
+    room = Door(la.registry.get("lake-bedroom").tags["temperature"])
+    got: list[Alert] = []
+    log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[_Keep(got)])
+
+    def run(*clocks: str) -> dict[str, Any] | None:
+        for c in clocks:
+            Runner(la.registry, la.store, room, events=log, retries=0).run_once(now=pd.Timestamp(f"2026-12-20 {c}", tz="UTC"))
+        return log.all()[0].reading if log.all() else None
+
+    said = {"value": 56.0, "at": "2026-12-20T09:03:00+00:00", "side": "below", "limit": 60.0,
+            "since": "2026-12-20T09:01:00+00:00", "unit": unit} if unit else None
+    room.says("08:00", 68)
+    room.says("09:01", 58)
+    room.says("09:03", 56)
+    assert run("09:05", "09:15") == said
+    assert [(al.transition, al.details["reading"]) for al in got] == [("open", said)]
+    assert run("09:20", "12:00") == said  # it says nothing more, and is still cold
+    room.says("12:01", 90)
+    assert (run("12:05") or {}).get("since") == ("2026-12-20T12:01:00+00:00" if unit else None)  # now it is too warm
+    room.says("12:06", 68)
+    assert run("12:10") is None and [al.transition for al in got] == ["open", "close"]
+
+
 def test_a_door_used_all_day_alerts_never(tmp_path):
     door = Door()
     run, log, _ = _front_door(tmp_path, door)

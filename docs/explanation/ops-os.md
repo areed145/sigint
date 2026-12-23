@@ -300,7 +300,8 @@ A limit's alert carries the reading that is past it, so whoever is told doesn't 
 
 It is the newest reading when the alert was sent; `since` is the first of the readings past it in a row, before any
 `on_delay`, even when Sigint counts an earlier dip within the hour as the same alert. `unit` comes from the `unit` attribute of the tag's entity in Lattice, and is left out when it has none.
-A forecast, a silent sensor and a learned monitor have no `reading`.
+A limit that `holds` says when its last reading came, which may be hours ago, and has no `reading` when the tag has no unit:
+a door's 1 says nothing to a person. A forecast, a silent sensor and a learned monitor have no `reading`.
 
 ## Silent sensors
 

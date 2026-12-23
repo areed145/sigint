@@ -61,6 +61,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Alerts that were waiting for Relay when Sigint stopped go out as soon as it starts, in order, instead of with the next alert, which
+  could be days later. One that is queued just as the retries end is retried too (#95).
 - One alert that Relay refuses, because it breaks the schema of its kind, no longer holds up every alert behind it. It is set
   aside with an error in the log, and is in Relay's dead letters and in `set_aside` at `GET /ops/sinks`. A records file with a
   wrong type, such as `response: 5` or `respond_within: 30`, is now refused when it is read, so Sigint doesn't start with it:

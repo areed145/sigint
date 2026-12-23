@@ -75,6 +75,9 @@ class Headless:
         """Start the scheduler in a background thread (no-op without a source)."""
         if self.runner is None:
             return
+        for s in self.runner.events.sinks:
+            if hasattr(s, "resume"):
+                s.resume()
 
         def report(rep):
             self.sync_assets(due_only=True)
@@ -313,6 +316,12 @@ def once(url: str | None = None, source: str = "", sinks: list[str] | None = Non
     snk = [s for _, s in load_sinks(sinks)] or None
     runner = Runner.from_url(state_url(url), source, sinks=snk, **runner_kw)
     read_records(runner)
+    for s in runner.events.sinks:
+        if hasattr(s, "resume"):  # what an earlier pass couldn't send; here, because this process ends with the pass
+            try:
+                s.flush()
+            except Exception as e:
+                logging.getLogger("sigint.alerts").warning("alerts are still waiting to be sent: %s", e)
     rep = runner.run_once()
     print(json.dumps(rep.to_dict(), indent=2, default=str))
     return 2 if rep.failed else 0

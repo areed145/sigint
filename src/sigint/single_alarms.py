@@ -8,6 +8,9 @@ and what that means::
      "summary": "The front door has been open for 10 minutes", "consequence": "The heat gets out",
      "response": "Close it, or ask who is there", "respond_within": "30min", "severity": "major"}
 
+A ``limit`` ``holds`` unless it says ``false``: the last reading stands until the next, so a room that goes cold and then stays at
+56 is cold for 15 minutes though it says so once. Whoever makes one alarm can't know which sensors report only changes.
+
 ``limit`` says a value is out of range, ``silent_after`` that a sensor stopped reporting, and ``forecast`` that a trend is
 heading past a threshold. ``conditions`` joins several limits, on different things if need be (:mod:`sigint.conditions`), and the
 alarm is about the first thing they name unless it has an ``entity`` or a ``place`` of its own. An alarm has exactly one of the
@@ -101,6 +104,11 @@ def known(alarm_id: str, alarm: dict[str, Any]) -> None:
         raise ValueError(f"alarm {alarm_id!r} has no {', '.join(unknown)}")
 
 
+def lasting(limit: dict[str, Any]) -> dict[str, Any]:
+    """A limit whose last reading stands until the next, unless it says otherwise (areed145/conn#62)."""
+    return {"holds": True} | limit
+
+
 def same_news(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """Whether two setups of one alarm watch the same thing for the same people, so an alert that is open goes on."""
 
@@ -165,7 +173,7 @@ def setup_of(alarm_id: str, alarm: dict[str, Any], defaults: dict[str, str], ass
         if isinstance(low, int | float) and isinstance(high, int | float) and low >= high:
             raise ValueError(f"{what}: {kind} needs a low below its high, not {low} and {high}")
         if kind == "limit":
-            asset["limits"], monitor = {role: spec}, f"limits:{role}"
+            asset["limits"], monitor = {role: lasting(spec)}, f"limits:{role}"
         else:
             asset["forecast"], monitor = {role: spec}, f"forecast:{role}"
     record = {"id": alarm_id, "match": {"monitor": monitor}} | {k: alarm[k] for k in MEANS if alarm.get(k) is not None}

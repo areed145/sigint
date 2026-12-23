@@ -140,6 +140,10 @@ It watches one reading (`role`) of an `entity` or a `place`, and exactly one thi
 | `forecast` | its trend is on course to pass `low` or `high` within `horizon` |
 | `conditions` | several limits, on different things if need be, are met together: see [below](#several-conditions-in-one-alarm) |
 
+A `limit` here holds unless it says `"holds": false`: the last reading stands until the next one. A room that goes cold and then
+stays at exactly 56 says so once, and is still cold 15 minutes later. So a sensor that dies past its limit keeps the alert open
+until it reports again. In the assets file and in a setup a limit holds only when it says `holds: true`.
+
 Two things wrong are two alarms, because what to do about a cold room isn't what to do about a dead sensor. The rest is
 its alarm record; one with no `response` is an alert rather than an alarm.
 

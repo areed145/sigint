@@ -139,8 +139,10 @@ def test_a_week_is_tried_at_the_live_pace_unless_too_much_happened(state, monkey
     alarm = DAMP | {"limit": {"high": 80, "on_delay": "5min"}}
     got = _setups(state).try_alarm(alarm, source, until=END, every="5min")
     assert got["every_s"] == 300 and [t["at"][:16] for t in got["times"]] == ["2026-12-19T06:10"]
-    monkeypatch.setattr("sigint.tryout.MOST_RUNS", 1)
-    assert _setups(state).try_alarm(alarm, source, since="1D", until=END - pd.Timedelta("1D"), every="5min")["every_s"] > 300
+    monkeypatch.setattr("sigint.tryout.MOST_LIVE", 5)  # seen on the way: past the limit all week, with a reading an hour
+    sparse = _Source(pd.Series(90.0, index=pd.date_range(END - pd.Timedelta("8D"), END, freq="1h")))
+    got = _setups(state).try_alarm(alarm, sparse, until=END, every="5min")
+    assert got["every_s"] == 900 and len(got["times"]) == 1
 
 
 def test_a_door_last_heard_of_long_ago_is_asked_for_once(state):

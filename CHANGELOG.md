@@ -62,7 +62,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Trying an alarm on the past week steps at the pace the scheduler runs, so its times are no later than the real ones. It widens the
-  steps only when more than 1,000 runs have something to judge, no longer whenever there are more than 1,000 runs (#99).
+  steps only when more than 400 of them can't be passed over as uneventful (#99).
 - One alert that Relay refuses, because it breaks the schema of its kind, no longer holds up every alert behind it. It is set
   aside with an error in the log, and is in Relay's dead letters and in `set_aside` at `GET /ops/sinks`. A records file with a
   wrong type, such as `response: 5` or `respond_within: 30`, is now refused when it is read, so Sigint doesn't start with it:

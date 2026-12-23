@@ -447,7 +447,7 @@ sigint serve --source "influx+http://influxdb:8086?org=home&bucket=readings" \
 
 The user and password come from `SIGINT_NATS_USER` and `SIGINT_NATS_PASSWORD`. Every transition goes into an outbox in
 the state store first and is published from there in order, so an alarm raised while NATS is down is sent when it is
-back, and stored once. An alert's later transitions carry the correlation of the message that opened it, so the
+back, and stored once. What was waiting when Sigint stopped goes out as soon as it starts again. An alert's later transitions carry the correlation of the message that opened it, so the
 case, the page and anything that follows share one chain. Each later transition also names the one before it as its
 causation (`updated` and `closed` name the alert's previous message); `opened` comes from readings, not from a
 message, so it has none.

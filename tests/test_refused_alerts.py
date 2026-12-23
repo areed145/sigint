@@ -6,6 +6,7 @@ import json
 import logging
 import shutil
 import subprocess
+import threading
 import time
 from typing import Any
 
@@ -288,3 +289,98 @@ def test_a_wrong_alarms_file_stops_sigint_at_start_whatever_its_sinks(tmp_path, 
 
 def test_an_alarm_kept_with_a_false_field_still_lists():
     assert AlarmRecord.from_dict({"id": "x", "response": False, "cause": 0}).response == ""
+
+
+# -- what was waiting when Sigint stopped (#95) --------------------------------------------------------------------
+def _until(done: Any, wait: float = 5.0) -> bool:
+    end = time.time() + wait
+    while not done() and time.time() < end:
+        time.sleep(0.02)
+    return bool(done())
+
+
+def _serve(tmp_path: Any, monkeypatch: Any, sink: RelaySink) -> Any:
+    """Sigint as ``sigint serve`` builds it, with ``sink``, and nothing to watch."""
+    from sigint import alerts, headless
+
+    (tmp_path / "d.csv").write_text("timestamp,x\n2026-01-01,1.0\n")
+    monkeypatch.setattr(alerts, "load_sinks", lambda *a, **kw: [("relay", sink)])
+    sink.labels = False
+    monkeypatch.setattr(sink, "watch_sites", lambda f: None)
+    monkeypatch.setattr(sink, "watch_modes", lambda f: None)
+    return headless.build(f"sqlite:///{tmp_path}/s.db", source=f"file:{tmp_path}/d.csv")
+
+
+def _left_waiting(sink: RelaySink, broker: Broker) -> None:
+    """Two alerts that a Sigint which then stopped couldn't send."""
+    broker.down = True
+    for a in (_alert("ev-1"), _alert("ev-2")):
+        sink._queue(relay.new_id(), a)
+    assert sink.flush() == 0 and len(sink.outbox.pending()) == 2
+
+
+def test_alerts_that_waited_through_a_restart_go_out_at_start(sink, broker, tmp_path, monkeypatch):
+    _left_waiting(sink, broker)
+    broker.down = False
+    h = _serve(tmp_path, monkeypatch, sink)
+    assert not broker.stored  # nothing runs until it starts
+    h.start(max_runs=0)
+    try:
+        assert _until(lambda: len(broker.stored) == 2)
+        assert [m["data"]["alert_id"] for _, m, _ in broker.stored] == ["ev-1", "ev-2"]
+    finally:
+        h.close()
+
+
+def test_they_are_tried_again_when_relay_is_down_at_start(sink, broker, tmp_path, monkeypatch):
+    _left_waiting(sink, broker)
+    sink.retry_every = 0.05
+    h = _serve(tmp_path, monkeypatch, sink)
+    h.start(max_runs=0)
+    try:
+        time.sleep(0.2)
+        assert len(sink.outbox.pending()) == 2
+        broker.down = False
+        assert _until(lambda: not sink.outbox.pending())
+        assert [m["data"]["alert_id"] for _, m, _ in broker.stored] == ["ev-1", "ev-2"]
+    finally:
+        h.close()
+
+
+def test_one_pass_sends_what_waited_too(sink, broker, tmp_path, monkeypatch):
+    from sigint import headless
+
+    _left_waiting(sink, broker)
+    broker.down = False
+    _serve(tmp_path, monkeypatch, sink)
+    headless.once(f"sqlite:///{tmp_path}/s.db", f"file:{tmp_path}/d.csv")
+    assert [m["data"]["alert_id"] for _, m, _ in broker.stored] == ["ev-1", "ev-2"]  # before it returns
+
+
+def test_an_alert_queued_as_the_retries_end_is_still_retried(sink, broker, monkeypatch):
+    """The retry thread saw an empty queue and is about to end when another alert can't be sent."""
+    sink.retry_every = 0.05
+    pending, ending = sink.outbox.pending, []
+
+    def seen() -> list[Any]:
+        got = pending()
+        if not got and not ending and threading.current_thread().name == "sigint-relay-retry":
+            ending.append(threading.Thread(target=late))
+            ending[0].start()
+            time.sleep(0.3)  # long enough for the alert to be queued and refused by the outage
+        return got
+
+    def late() -> None:
+        broker.down = True
+        with pytest.raises(ConnectionError):
+            sink.send(_alert("ev-2"))
+
+    broker.down = True
+    with pytest.raises(ConnectionError):
+        sink.send(_alert("ev-1"))
+    monkeypatch.setattr(sink.outbox, "pending", seen)
+    broker.down = False
+    assert _until(lambda: bool(ending))
+    ending[0].join(5)
+    broker.down = False
+    assert _until(lambda: [m["data"]["alert_id"] for _, m, _ in broker.stored] == ["ev-1", "ev-2"])

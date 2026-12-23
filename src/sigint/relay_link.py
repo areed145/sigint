@@ -9,11 +9,11 @@ publishes each alert transition, with the asset's Lattice id in ``entities`` and
     close     -> sigint.<site>.alert.closed
 
 Every transition goes into an outbox in Sigint's state store first and is published from there in order, so an alert
-raised while NATS is down is sent when it comes back, and each is stored once (its envelope id is fixed when it is
-queued, and JetStream deduplicates on it). An alert's later transitions carry the correlation of the message that
-opened it, so the case, the page and any command it leads to share one chain. Each later transition also names the
-one before it as its causation (``updated`` and ``closed`` name the alert's previous message); ``opened`` comes from
-readings, not from a message, so it has none.
+raised while NATS is down is sent when it comes back, also after a restart, and each is stored once (its envelope id
+is fixed when it is queued, and JetStream deduplicates on it). An alert's later transitions carry the correlation of
+the message that opened it, so the case, the page and any command it leads to share one chain. Each later transition
+also names the one before it as its causation (``updated`` and ``closed`` name the alert's previous message);
+``opened`` comes from readings, not from a message, so it has none.
 
 An alert that Relay refuses for what is in it, such as one that breaks the schema of its kind, would fail every time. It is
 set aside with the reason, and the ones behind it go out: it stays in the state store (``GET /ops/sinks``), and it is a
@@ -222,6 +222,7 @@ class RelayLink:
         self.servers, self.site, self.service = servers, site, service
         self._relay = relay
         self._opts = {k: v for k, v in {"user": user, "password": password}.items() if v}
+        self._connecting = asyncio.Lock()  # alerts, labels and modes may each be the first to need it
         self.loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self.loop.run_forever, name="sigint-relay", daemon=True)
         self._thread.start()
@@ -235,8 +236,9 @@ class RelayLink:
 
             registry = Registry.from_paths([kinds_path()])
             self._relay = Relay(self.service, self.site, servers=self.servers, registry=registry, connect_options=self._opts)
-        if not getattr(self._relay, "connected", True):
-            await self._relay.connect(wait=5)
+        async with self._connecting:
+            if not getattr(self._relay, "connected", True):
+                await self._relay.connect(wait=5)
         return self._relay
 
     async def publish(self, msg: dict[str, Any]) -> None:
@@ -310,6 +312,7 @@ class RelaySink:
         # what the state store could not take yet, oldest first
         self._unqueued: list[tuple[str, Alert]] = []
         self._retry: threading.Thread | None = None
+        self._retry_lock = threading.Lock()
         self._stop = threading.Event()
         self.retry_every = retry_every
 
@@ -435,21 +438,29 @@ class RelaySink:
                 self._tell()  # after the alerts, which matter more
         return n
 
-    def _start_retry(self) -> None:
-        if self._retry is not None and self._retry.is_alive():
-            return
+    def resume(self) -> None:
+        """Send what was still waiting when Sigint last stopped, now and then every ``retry_every`` until it is out. It would
+        otherwise wait for the next alert. For the process that runs the monitors, once: a sink made to be looked at doesn't."""
+        self._start_retry(at_once=True)
 
+    def _start_retry(self, at_once: bool = False) -> None:
         def body() -> None:
-            while not self._stop.wait(self.retry_every):
+            wait = 0.0 if at_once else self.retry_every
+            while not self._stop.wait(wait):
+                wait = self.retry_every
                 try:
                     self.flush()
-                    if not self._unqueued and not self.outbox.pending():
-                        return
+                    with self._retry_lock:  # an alert queued from here on starts a thread of its own
+                        if not self._unqueued and not self.outbox.pending():
+                            self._retry = None
+                            return
                 except Exception as e:
                     log.warning("the state store failed with %d alerts to queue: %s", len(self._unqueued), e)
 
-        self._retry = threading.Thread(target=body, name="sigint-relay-retry", daemon=True)
-        self._retry.start()
+        with self._retry_lock:
+            if self._retry is None:
+                self._retry = threading.Thread(target=body, name="sigint-relay-retry", daemon=True)
+                self._retry.start()
 
     # -- labels in -------------------------------------------------------------------------------------------
     def listen(self, label: Callable[[str, str, str], Any]) -> None:

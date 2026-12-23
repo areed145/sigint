@@ -209,6 +209,36 @@ def test_changing_an_alarms_modes_tells_nothing_of_what_is_over(state):
     assert h.told.got == []
 
 
+def test_changing_an_alarms_modes_hides_nothing_that_is_still_owed(state):
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(70, 90, 70)
+    h.runner.modes.put(_in("away", h.now - pd.Timedelta("14min"), "home"))  # word of it comes late, and it is home again
+    h.runner.modes.put(_in("home", h.now, "away"))
+    h.setups.put_alarm("bedroom-hot", ALARM | {"modes": ["away", "asleep"]}, version=1)
+    h.run(70, 90, 70)  # at home, within the hour
+    assert h.told.got == ["open", "close"]
+
+
+def test_one_asset_that_fails_keeps_no_other_waiting(state, monkeypatch):
+    h = _House(state, AWAY)
+    h.setups.put_alarm("a-first", AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(90)
+    run = h.runner._run_asset
+
+    def fails(asset_id: str, now: Any) -> Any:
+        if asset_id == "alarm-a-first":
+            raise OSError("no")
+        return run(asset_id, now)
+
+    monkeypatch.setattr(h.runner, "_run_asset", fails)
+    h.mode("away")
+    assert h.told.got == ["open"]
+
+
 def test_leaving_pages_nobody_for_what_ended_since_the_last_run(state):
     h = _House(state, AWAY)
     h.mode("home")
@@ -405,6 +435,48 @@ def test_what_was_held_back_causes_nothing_and_closes_unheard(tmp_path):
     assert x.sink.got == ["open"] and not x.log.query(asset="a")[0].open  # b's
 
 
+def test_all_the_times_it_was_held_back_are_kept(tmp_path):
+    x, m = _Log(tmp_path), pd.Timedelta("1min")
+    x.log.hold = lambda e, s, t: {"mode": "home", "since": SINCE, "only": ["away"], "span": [str(s), str(t)]}
+
+    def spans(start: Any, end: Any, through: Any) -> list[tuple[float, float]]:
+        ev = {"start": [IDX[0] + start * m], "end": [IDX[0] + end * m], "peak_score": [1.5]}
+        x.log.record("a", "limits:x", pd.DataFrame(ev), 0.5, through=IDX[0] + through * m)
+        [rec] = x.log.all()
+        return [((pd.Timestamp(s) - IDX[0]) / m, (pd.Timestamp(e) - IDX[0]) / m) for s, e, _ in rec.suppressed["spans"]]
+
+    assert spans(0, 15, 15) == [(0, 15)]
+    assert spans(16, 30, 30) == [(0, 30)]  # it went on between the runs
+    assert spans(31, 40, 45) == [(0, 40)]  # and ended
+    assert spans(42, 43, 60) == [(0, 40), (42, 43)]  # another time
+    assert spans(5, 6, 60) == [(0, 40), (42, 43), (5, 6)]  # read late
+    assert spans(4, 5.5, 60) == [(0, 40), (42, 43), (4, 6)]
+    x.log.hold = lambda e, s, t: {"mode": "home", "since": SINCE, "only": ["asleep"], "span": [str(s), str(t)]}
+    assert spans(4, 5, 70) == [(0, 40), (42, 43), (4, 6), (4, 5)]  # its alarm is for another mode now: those apart
+
+
+def test_a_label_does_not_undo_what_is_told_meanwhile(tmp_path):
+    x = _Log(tmp_path)
+    x.record(1, 1)
+    x.home, other = False, EventLog.from_url(f"sqlite:///{tmp_path}/s.db")  # the API's
+    get, put, released = other.get, other.put, threading.Event()
+
+    def release() -> None:
+        x.log.release("a")
+        released.set()
+
+    def slow(rec: Any) -> None:
+        threading.Thread(target=release).start()
+        released.wait(0.3)
+        put(rec)
+
+    other.put = slow  # type: ignore[method-assign]
+    other.set_label(get(x.log.all()[0].id).id, "true")
+    assert released.wait(5)
+    [rec] = x.log.all()
+    assert rec.label == "true" and not rec.held and x.sink.got == ["open"]
+
+
 def test_what_was_held_back_and_ended_in_a_gap_closes_unheard(tmp_path):
     x = _Log(tmp_path)
     x.record(1, 1)
@@ -461,6 +533,18 @@ def test_modes_are_kept_in_order_and_with_what_was_missed():
     assert m.judged(("asleep",), "lake", T - 3 * h, T)[0] is None
 
 
+def test_a_mode_relay_had_forgotten_leaves_no_gap():
+    m, h = Modes(make_store(None), now=lambda: T), pd.Timedelta("1h")
+    m.put(_in("home", T - 9 * h))
+    m.put(_in("home", T - h))
+    assert m.judged(("away",), "lake", T - 5 * h, T - 4 * h)[0]["mode"] == "home"
+    m.put(_in("asleep", T - h / 2))
+    assert m.judged(("away",), "lake", T - h * 0.7, T - h * 0.6)[0] is None  # which it was before that, nobody knows
+    m.now = lambda: T + 144 * h
+    m.put(_in("asleep", T + 143 * h))  # nobody had said it for days
+    assert m.judged(("away",), "lake", T + 96 * h, T + 97 * h)[0] is None
+
+
 def test_a_mode_from_a_clock_that_was_ahead_does_not_outlast_it():
     m, h = Modes(make_store(None), now=lambda: T), pd.Timedelta("1h")
     m.put(_in("home", T + 3 * h))
@@ -506,6 +590,11 @@ def test_modes_come_from_relay_also_when_it_is_down_at_the_start(state):
     h.runner.events.sinks.append(sink)
     assert watch_modes(h.runner, again=0.01) == 0
     assert heard.wait(5)
-    tries[-1](_in("home", T))
+    h.now, released = T + pd.Timedelta("1h"), []
+    h.runner.release = lambda read: released.append(read)  # type: ignore[method-assign]
+    tries[-1](_in("home", T - pd.Timedelta("1h")))
+    assert released == []  # it was away while Sigint was down, or not: the next one may say
+    tries[-1](_in("home", T, "home", ["home", "away", "asleep"], said=h.now))
     [got] = h.runner.modes.all()
+    assert released == [True]
     assert (got["site"], got["mode"], got["modes"]) == ("lake", "home", ["home", "away", "asleep"])

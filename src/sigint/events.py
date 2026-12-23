@@ -47,6 +47,9 @@ REMOVED = "monitor_removed"  # the close_reason of an event whose monitor was ta
 _MONITOR_LABEL = {"true": "true", "false": "false", "known": "known", "consequential": "true"}
 
 
+_LOCKS: dict[str, threading.Lock] = {}  # by state store: whoever labels an event and whoever runs have a log each
+
+
 @dataclass
 class EventRecord:
     id: str
@@ -78,8 +81,8 @@ class EventRecord:
 
     time_to_threshold_s: float | None = None  # a forecast's, as of the last run that extended it
     reading: dict[str, Any] | None = None  # a limit's: the newest reading past it, as of the last run that extended it
-    # the mode that held it back and since when; the modes its alarm is for (``only``) and when it went on (``spans``), to judge
-    # it again by; ``until`` once it was told
+    # the mode that held it back and since when; the modes its alarm is for (``only``), and when it went on (``spans``), each
+    # with those modes, to judge it again by; ``until`` once it was told
     suppressed: dict[str, Any] | None = None
     conditions: list[dict[str, Any]] | None = None  # of joined conditions, each as it was when the whole was last seen true
     close_reason: str | None = None  # why it closed, when that isn't because the readings cleared: REMOVED
@@ -229,6 +232,8 @@ class EventLog:
     def from_url(cls, url: str | None, **kw) -> EventLog:
         log = cls(make_store(url, namespace="events"), **kw)
         log.url = url
+        if url is not None:
+            log._lock = _LOCKS.setdefault(url, log._lock)
         return log
 
     # ------------------------------------------------------------------ reading
@@ -449,13 +454,16 @@ class EventLog:
         why = self.hold(rec, start, end) if self.hold is not None else None
         if why is None:
             return None
-        spans = [list(s) for s in (rec.suppressed or {}).get("spans") or []] if rec.held else []
+        was = (rec.suppressed or {}) if rec.held else {}
+        # each with the modes its alarm was for then: changing those tells nothing of the past, nor hides what is owed
+        spans = [[s[0], s[1], s[2] if len(s) > 2 else was.get("only")] for s in was.get("spans") or []]
         if span := why.pop("span", None):
+            only = why.get("only")
             began = _ts(span[0]) - (_SAME if was_open else pd.Timedelta(0))
-            if spans and began <= _ts(spans[-1][1]):  # it went on
-                spans[-1][1] = max(spans[-1][1], span[1], key=_ts)
+            if spans and spans[-1][2] == only and began <= _ts(spans[-1][1]) and _ts(span[1]) >= _ts(spans[-1][0]):  # it went on
+                spans[-1] = [min(spans[-1][0], span[0], key=_ts), max(spans[-1][1], span[1], key=_ts), only]
             else:
-                spans = [*spans[-_SPANS + 1:], list(span)]
+                spans = [*spans[-_SPANS + 1:], [*span, only]]
         return why | ({"spans": spans} if spans else {}) | ({} if notify else {"silent": True})
 
     def releasable(self) -> list[EventRecord]:

@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 
@@ -255,7 +256,9 @@ def watch_modes(runner: Any, again: float = 30.0) -> int:
     def changed(data: dict[str, Any]) -> None:
         if runner.modes.put(data):
             log.info("%s is in mode %s", data["site"], data.get("mode"))
-            runner.release(read=True)
+            if (runner.modes.now() - datetime.fromisoformat(data["said"])).total_seconds() < 300:
+                runner.release(read=True)
+            # one said before may not be the last: Sigint was down and hears them all now, and its next run tells
 
     def keep_trying(sink: Any, wait: float) -> None:
         while not sink.stopped.wait(wait):

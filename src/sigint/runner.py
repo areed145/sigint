@@ -309,20 +309,29 @@ class Runner:
         if self.events is None:
             return
         try:
-            for asset_id in sorted({r.asset for r in self.events.releasable()}):
-                with self.store.lease(f"asset/{asset_id}", ttl=self.lease_ttl) as ok:
-                    a = self.registry.get(asset_id)
-                    if not ok or a is None or a.status == "paused":
-                        continue
-                    if read and runnable(a, self.include_review):
-                        self._run_asset(asset_id, self.modes.now() if self.modes is not None else pd.Timestamp.now(tz="UTC"))
-                        a = self.registry.get(asset_id) or a
-                    if settle_owed(a, self.store, self.events):  # it may owe the end of one
-                        continue
-                    for r in self.events.release(asset_id, a.watching()):
-                        log.info("%s on %s isn't held back by its site's mode any more", r.monitor, r.asset)
+            waiting = sorted({r.asset for r in self.events.releasable()})
         except Exception as e:  # never fail a run for it: the next one tries again
-            log.warning("could not tell of what was held back: %s", e)
+            log.warning("could not tell what was held back: %s", e)
+            return
+        for asset_id in waiting:
+            try:
+                self._release(asset_id, read)
+            except Exception as e:  # nor keep the others waiting
+                log.warning("could not tell of what was held back on %s: %s", asset_id, e)
+
+    def _release(self, asset_id: str, read: bool) -> None:
+        assert self.events is not None
+        with self.store.lease(f"asset/{asset_id}", ttl=self.lease_ttl) as ok:
+            a = self.registry.get(asset_id)
+            if not ok or a is None or a.status == "paused":
+                return
+            if read and runnable(a, self.include_review):
+                self._run_asset(asset_id, self.modes.now() if self.modes is not None else pd.Timestamp.now(tz="UTC"))
+                a = self.registry.get(asset_id) or a
+            if settle_owed(a, self.store, self.events):  # it may owe the end of one
+                return
+            for r in self.events.release(asset_id, a.watching()):
+                log.info("%s on %s isn't held back by its site's mode any more", r.monitor, r.asset)
 
     # ------------------------------------------------------------------ one asset
     def _windows(self, a: Asset, now: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp]]:

@@ -389,7 +389,8 @@ class Setups:
                        "site": a.source.get("site") or (tag.split("/", 1)[0] if "/" in tag else None),
                        "note": "; ".join(why + a.reasons)}  # fmt: skip
         if a is not None and a.conditions:
-            seen = a.judged.get("conditions") or conditions.leaves(a.conditions)
+            stopped = a.status == "review" and not a.partly_watched  # what it last saw isn't so any more
+            seen = (None if stopped else a.judged.get("conditions")) or conditions.leaves(a.conditions)
             watched["conditions"] = [c | ({"unit": a.units[c["tag"]]} if c.get("tag") in a.units else {}) for c in seen]
             if (a.status == "active" or a.partly_watched) and (quiet := conditions.silent(a.judged)):
                 gone = []

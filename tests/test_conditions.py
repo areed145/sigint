@@ -284,6 +284,16 @@ def test_what_is_left_is_judged_when_an_input_leaves_lattice(state, gone):
     assert got["status"] == "review" and got["unsure"] and "no single entity" in got["note"] and s.status()["errors"] == 1
 
 
+def test_one_with_nothing_left_to_read_shows_no_old_state(state):
+    source = _Source(door=[(-300, 1)], outside=_outside(0), tape=[(-900, 0)])
+    s, _ = _live(state, FREEZING, source, 30)
+    for i in ("dr", "ot", "tp"):
+        s._readers["alarm:freezing"][1].fetch.things[i][2]["device_class"] = "other"
+    s.sync()
+    got = s.alarm("freezing")
+    assert got["status"] == "review" and "unsure" not in got and not any("true" in c for c in got["conditions"])
+
+
 def test_an_alarm_that_is_only_busy_is_no_error():
     assert not Setups.failed("alarm:a", {"result": "waiting", "note": "being run now"})
 

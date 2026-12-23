@@ -557,6 +557,9 @@ class SigintTUI(Switching):
             runner.events.load_book()
         except Exception as e:
             return f"can't open {source}: {e.args[0] if e.args else type(e).__name__}"
+        for s in runner.events.sinks:
+            if hasattr(s, "resume"):
+                s.resume()
         stop = threading.Event()
 
         def body():

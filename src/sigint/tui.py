@@ -554,6 +554,7 @@ class SigintTUI(Switching):
         try:
             sinks = self.ops._sinks()
             runner = Runner.from_url(self.url, source, every=every, sinks=[s for _, s in sinks] or None)
+            runner.events.load_book()
         except Exception as e:
             return f"can't open {source}: {e.args[0] if e.args else type(e).__name__}"
         stop = threading.Event()

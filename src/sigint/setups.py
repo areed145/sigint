@@ -37,6 +37,7 @@ import pandas as pd
 
 from . import conditions
 from .alarm_records import ALARM, AlarmBook, AlarmRecord
+from .alarm_records import check_duration as _duration
 from .assets import Asset, AssetRegistry
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names, ref_of
 from .modes import Modes
@@ -81,16 +82,7 @@ def records_of(site: str, setup: dict[str, Any]) -> list[AlarmRecord]:
             raise ValueError(f"{what} can't match on {', '.join(unknown)}: it takes {', '.join(_MATCH)}")
         if r.get("modes") is not None and not isinstance(r["modes"], list):
             raise ValueError(f"{what}: modes must be a list of names, such as [away], not {r['modes']!r}")
-        for k in ("summary", "cause", "consequence", "response"):
-            if not isinstance(r.get(k) or "", str):
-                raise ValueError(f"{what}: {k} must be text, not {r[k]!r}")
         rec = AlarmRecord.from_dict(r)
-        if r.get("respond_within") is not None:
-            _duration(f"{what}: respond_within", r["respond_within"])
-        try:
-            rec.describe(dict.fromkeys(_MATCH, "x"))
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
-            raise ValueError(f"{what}: summary can't be filled in: {e}") from e
         rec.setup = site
         out.append(rec)
     ids = [r.id for r in out]
@@ -102,16 +94,6 @@ def records_of(site: str, setup: dict[str, Any]) -> list[AlarmRecord]:
 def _ids(assets: list[dict[str, Any]]) -> list[str]:
     """The asset ids that entries give outright; a select's is a pattern."""
     return [a["id"] for a in assets if a.get("id") and not a.get("select")]
-
-
-def _duration(what: str, given: Any, least: float = 1e-3) -> None:
-    """Refuse a duration that isn't one. A bare number would be read as nanoseconds."""
-    try:
-        ok = not re.fullmatch(r"[\d.\s]+", str(given)) and pd.Timedelta(str(given)).total_seconds() >= least
-    except ValueError:
-        ok = False
-    if not ok:
-        raise ValueError(f"{what} must be a duration such as 10min, not {given!r}")
 
 
 def _check_assets(assets: list[dict[str, Any]]) -> None:

@@ -193,7 +193,16 @@ class Ops:
     def sinks(self) -> list[dict]:
         from .alerts import redact
 
-        return [{"name": redact(n), "type": type(s).__name__} for n, s in self._sinks()]
+        rows: list[dict] = []
+        for n, s in self._sinks():
+            rows.append({"name": redact(n), "type": type(s).__name__})
+            if (outbox := getattr(s, "outbox", None)) is not None:
+                rows[-1]["set_aside"] = [
+                    {"id": m["id"], "at": m["at"], "why": m["why"], "kind": m["kind"]}
+                    | {k: (m.get("data") or {}).get(k) for k in ("alert_id", "asset", "monitor", "summary")}
+                    for m in outbox.set_aside()[-50:]
+                ]
+        return rows
 
     def test_sinks(self) -> list[dict]:
         from .alerts import check_sinks
@@ -474,7 +483,12 @@ class Ops:
         t.add_column("type")
         for s in sinks:
             t.add_row(s["name"], s["type"])
-        parts: list = [t, Text("\n  T sends a test alert (kind=test, severity=info) through each one.\n", "sig.dim")]
+        aside = [m for s in sinks for m in s.get("set_aside") or []]
+        parts: list = [t]
+        if aside:
+            parts.append(Text(f"\n  {len(aside)} not sent: Relay refused them. They are in its dead letters too.", "sig.bad"))
+            parts += [Text(f"  {m['at'][:16]}  {m['asset']}  {m['monitor']}  {m['why']}", "sig.dim") for m in aside[-10:]]
+        parts.append(Text("\n  T sends a test alert (kind=test, severity=info) through each one.\n", "sig.dim"))
         if self.sink_results is not None:
             parts.append(sinks_view(self.sink_results))
         return Group(*parts)

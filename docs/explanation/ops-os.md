@@ -452,6 +452,20 @@ case, the page and anything that follows share one chain. Each later transition 
 causation (`updated` and `closed` name the alert's previous message); `opened` comes from readings, not from a
 message, so it has none.
 
+An alert that Relay will never take, because it breaks the schema of its kind, is **set aside**, and the ones behind it go
+out in order. It isn't sent, so it opens no case and pages nobody. To see it:
+
+- Sigint logs an error that starts with `an alert was NOT sent`, with the alert, its asset and the reason.
+- It is in Relay's dead letters, in its console and at `GET /api/deadletters`, marked `sigint (never published)`. If Relay
+  can't take it there either, Sigint tries again with its next alert.
+- Sigint keeps it: `GET /ops/sinks` lists it under `set_aside`, and so does the Sinks tab. The event itself is in the event
+  log like any other.
+
+Only what is wrong with the alert itself sets it aside. When Relay can't be reached, everything waits in the outbox.
+
+An alarm record with a wrong type, such as `response: 5` or `respond_within: 30`, would do that to each of its alerts, so
+Sigint refuses the file when it reads it and doesn't start. `sigint ops alarms --alarms FILE` checks a file first.
+
 The kinds are in `sigint/kinds/sigint.yaml`, inside the package; register them with Relay once:
 `relay kinds --push http://hub:8090 $(python -c "import sigint.relay_link as r; print(r.kinds_path())")`.
 

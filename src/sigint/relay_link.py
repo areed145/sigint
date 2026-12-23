@@ -15,6 +15,10 @@ opened it, so the case, the page and any command it leads to share one chain. Ea
 one before it as its causation (``updated`` and ``closed`` name the alert's previous message); ``opened`` comes from
 readings, not from a message, so it has none.
 
+An alert that Relay refuses for what is in it, such as one that breaks the schema of its kind, would fail every time. It is
+set aside with the reason, and the ones behind it go out: it stays in the state store (``GET /ops/sinks``), and it is a
+dead letter on Relay (``relay.dlq.<site>.sigint.<site>.alert.*``), next to those no consumer could handle.
+
 An alert that is a knock-on of another carries ``consequence_of`` (the id of the first alert in the chain),
 ``root_entity`` (what that one is about) and ``root_correlation`` (its chain of messages). It is still published: what
 to do with it is up to whoever reads it.
@@ -47,6 +51,7 @@ import os
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from importlib.resources import files
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -57,6 +62,7 @@ from .alerts import Alert, normalize_severity
 log = logging.getLogger("sigint.relay")
 
 KINDS = {"open": "sigint.alert.opened", "escalate": "sigint.alert.updated", "close": "sigint.alert.closed"}
+MAX_BYTES = 1_000_000  # NATS takes 1 MiB with the headers, and drops the connection over more
 TRIAGED = "work.*.case.triaged"
 SITES = "relay.*.site.*"
 MODES = "relay.*.mode.changed"
@@ -122,6 +128,10 @@ def _causation(causation: str | None) -> dict[str, str]:
     return {"causation": causation} if "causation" in Envelope.model_fields else {}
 
 
+class Refused(ValueError):
+    """Relay won't take this message, now or later: what is in it is wrong, not the connection."""
+
+
 class Outbox:
     """Transitions waiting to be published, in a state store namespace, oldest first."""
 
@@ -171,6 +181,30 @@ class Outbox:
         with self._lock:
             self.store.delete(key)
 
+    def put_aside(self, msg: dict[str, Any], why: str, key: str | None = None) -> None:
+        """Keep a message that can't be sent, with ``why``, and take it out of the queue if it is there under ``key``. Doing
+        it again, when the state store failed in between, changes nothing."""
+        kept = msg | {"why": why, "at": datetime.now(UTC).isoformat(), "told": False}
+        with self._lock:
+            self.store.put(f"aside/{msg['id']}", json.dumps(kept).encode())
+            if key is not None:
+                self.store.delete(key)
+
+    def set_aside(self) -> list[dict[str, Any]]:
+        """What Relay refused, oldest first. ``told`` is whether it is a dead letter there yet."""
+        with self._lock:
+            keys = sorted(k for k in self.store.keys() if k.startswith("aside/"))
+            return [json.loads(v) for k in keys if (v := self.store.get(k)) is not None]
+
+    def why(self, env_id: str) -> str | None:
+        """Why a message was set aside; None when it wasn't."""
+        raw = self.store.get(f"aside/{env_id}")
+        return str(json.loads(raw)["why"]) if raw else None
+
+    def told(self, msg: dict[str, Any]) -> None:
+        with self._lock:
+            self.store.put(f"aside/{msg['id']}", json.dumps(msg | {"told": True}).encode())
+
 
 class RelayLink:
     """A Relay connection on its own thread and event loop, so Sigint's synchronous runners can publish."""
@@ -206,12 +240,49 @@ class RelayLink:
         return self._relay
 
     async def publish(self, msg: dict[str, Any]) -> None:
+        """Publish one queued message. Raises :class:`Refused` when it can never be; anything else may pass later."""
+        from nats.errors import MaxPayloadError
+
         relay = await self.relay()
-        env = relay.envelope(
-            msg["kind"], msg["data"], entities=msg["entities"], correlation=msg["correlation"], **_causation(msg.get("causation"))
-        )
-        env.id = msg["id"]  # fixed when queued, so a re-send after a failure is stored once
-        await relay.publish_envelope(env)
+        try:
+            env = relay.envelope(
+                msg["kind"],
+                msg["data"],
+                entities=msg["entities"],
+                correlation=msg["correlation"],
+                **_causation(msg.get("causation")),
+            )
+            env.id = msg["id"]  # fixed when queued, so a re-send after a failure is stored once
+            relay.check(env)  # publishing checks it too, but there a wrong message can't be told from a failed connection
+            if (size := len(env.encode())) > MAX_BYTES:
+                raise ValueError(f"it is larger than Relay takes: {size} bytes")
+        except (KeyError, TypeError, ValueError) as e:  # Relay's own errors, such as for another site's name, aren't these
+            raise Refused(f"{type(e).__name__}: {e}") from e
+        try:
+            await relay.publish_envelope(env)
+        except MaxPayloadError as e:
+            raise Refused(f"it is larger than Relay takes: {e}") from e
+
+    async def dead_letter(self, msg: dict[str, Any]) -> None:
+        """Put a message that was set aside on this site's dead-letter stream, as Relay's client does for a consumer."""
+        from relay import Kind
+
+        relay = await self.relay()
+        subject = str(Kind.parse(msg["kind"]).subject(self.site))
+        body = {k: v for k, v in msg.items() if k not in ("why", "at", "told") and v is not None}
+        body |= {"source": {"service": self.service, "site": self.site}, "time": msg["at"]}
+        raw = json.dumps(body).encode()
+        if len(raw) > 100_000:  # its size may be what is wrong with it
+            raw = json.dumps(body | {"data": {"alert_id": msg["data"].get("alert_id")}}).encode()
+        headers = {
+            "Relay-Dlq-Reason": " ".join(msg["why"].split())[:500].encode(errors="replace").decode(),
+            "Relay-Dlq-Subject": subject,
+            "Relay-Dlq-Consumer": f"{self.service} (never published)",
+            "Relay-Dlq-Site": self.site,
+            "Relay-Dlq-Id": msg["id"],
+            "Nats-Msg-Id": f"dlq-{msg['id']}",  # stored once, though its answer may be lost
+        }
+        await relay.js.publish(f"relay.dlq.{self.site}.{subject}", raw, headers=headers, timeout=5.0)
 
     async def consume(self, pattern: str, durable: str, handler: Callable[[Any], Any]) -> None:
         relay = await self.relay()
@@ -237,7 +308,7 @@ class RelaySink:
         self.labels = labels
         self._flush_lock = threading.Lock()
         # what the state store could not take yet, oldest first
-        self._unqueued: list[tuple[str, str, dict[str, Any], list[str], str]] = []
+        self._unqueued: list[tuple[str, Alert]] = []
         self._retry: threading.Thread | None = None
         self._stop = threading.Event()
         self.retry_every = retry_every
@@ -271,28 +342,79 @@ class RelaySink:
     def send(self, a: Alert) -> None:
         from relay import new_id
 
-        kind, data, entities = alert_payload(a, self.book)
-        # plain JSON before it joins the queue (YAML reads an unquoted date in an alarm record as one): what can't be
-        # queued would hold up everything behind it
-        data = json.loads(json.dumps(data, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
-        self._unqueued.append((new_id(), kind, data, entities, a.id))
+        env_id = new_id()
+        self._unqueued.append((env_id, a))  # first: whatever fails from here on, it is not lost
         try:
             sent, left = self.flush(), self.outbox.pending()
+            why = self.outbox.why(env_id)
         except Exception:  # the state store failed: keep it here, and try again until the store is back
             self._start_retry()
             raise
         if left:
             self._start_retry()
-            if not sent:
-                raise ConnectionError("Relay unreachable; the alert is queued and will be sent when it is back")
+        if why is not None:
+            raise Refused(f"the alert was not sent, and is set aside: {why}")
+        if left and not sent:
+            raise ConnectionError("Relay unreachable; the alert is queued and will be sent when it is back")
 
-    def _queue(self, env_id: str, kind: str, data: dict[str, Any], entities: list[str], alert_id: str) -> None:
+    @staticmethod
+    def _bare(a: Alert, env_id: str) -> dict[str, Any]:
+        """The little that can be said of an alert whose message couldn't be put together."""
+        d = a.details or {}
+        data = {
+            "alert_id": a.id,
+            "monitor": d.get("monitor") or a.kind,
+            "asset": d.get("asset") or a.source,
+            "summary": a.message,
+        }
+        return {
+            "id": env_id,
+            "kind": KINDS.get(a.transition, KINDS["escalate"]),
+            "data": {k: str(v) for k, v in data.items()},
+            "entities": [str(e) for e in d.get("entities") or [] if e],
+        }
+
+    def _put_aside(self, msg: dict[str, Any], why: str, key: str | None = None) -> None:
+        self.outbox.put_aside(msg, why, key)
+        data = msg.get("data") or {}
+        log.error(
+            "an alert was NOT sent, and is set aside: %s of %s on %s (%s): %s",
+            msg.get("kind"),
+            data.get("alert_id"),
+            data.get("asset"),
+            data.get("monitor"),
+            why,
+        )
+
+    def _tell(self) -> None:
+        """Make what was set aside a dead letter on Relay. One that fails is tried again with the next alert, and never holds
+        one up."""
+        for msg in self.outbox.set_aside():
+            if not msg["told"]:
+                try:
+                    self.link.run(self.link.dead_letter(msg))
+                except Exception as e:
+                    log.warning("a refused alert (%s) is not in Relay's dead letters yet: %s", msg["id"], e)
+                    return
+                self.outbox.told(msg)
+
+    def _queue(self, env_id: str, a: Alert) -> None:
+        """Put one alert in the outbox, or aside when it can't be put together. Raises when the state store fails."""
+        try:
+            kind, data, entities = alert_payload(a, self.book)
+            # plain JSON before it joins the queue (YAML reads an unquoted date as one, and numpy's numbers aren't JSON): what
+            # can't be queued would hold up everything behind it
+            data = json.loads(json.dumps(data, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
+        except (AttributeError, LookupError, TypeError, ValueError) as e:
+            self._put_aside(self._bare(a, env_id), f"{type(e).__name__}: {e}")
+            return
         if data.get("consequence_of") and (corr := self.outbox.correlation(data["consequence_of"])):
             data["root_correlation"] = corr
-        self.outbox.add(kind, data, entities, alert_id, env_id)
+        self.outbox.add(kind, data, entities, a.id, env_id)
 
     def flush(self) -> int:
-        """Publish what is queued, in order; stop at the first failure. Returns how many were sent."""
+        """Publish what is queued, in order, and set aside what Relay will never take. Any other failure stops it, and what is
+        left stays queued. Returns how many were sent."""
         n = 0
         with self._flush_lock:
             while self._unqueued:
@@ -301,11 +423,16 @@ class RelaySink:
             for key, msg in self.outbox.pending():
                 try:
                     self.link.run(self.link.publish(msg))
+                except Refused as e:
+                    self._put_aside(msg, str(e), key)
+                    continue
                 except Exception as e:
                     log.warning("relay publish failed (%d queued): %s", len(self.outbox.pending()), e)
                     break
                 self.outbox.done(key)
                 n += 1
+            else:
+                self._tell()  # after the alerts, which matter more
         return n
 
     def _start_retry(self) -> None:

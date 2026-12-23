@@ -284,7 +284,7 @@ def ops_router(ops: Ops) -> APIRouter:
     def scheduler():
         return jsonable(ops.scheduler())
 
-    @r.get("/sinks", summary="Where events are forwarded")
+    @r.get("/sinks", summary="Where events are forwarded, and for Relay the alerts it refused (set_aside), newest last")
     def sinks():
         return guard(ops.sinks)
 

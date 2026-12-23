@@ -61,6 +61,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- One alert that Relay refuses, because it breaks the schema of its kind, no longer holds up every alert behind it. It is set
+  aside with an error in the log, and is in Relay's dead letters and in `set_aside` at `GET /ops/sinks`. A records file with a
+  wrong type, such as `response: 5` or `respond_within: 30`, is now refused when it is read, so Sigint doesn't start with it:
+  check yours first with `sigint ops alarms --alarms FILE` (#81).
 - The alert of a sensor that has sent nothing says so, and when its last reading was, where the console showed an error instead of a chart. `GET /ops/events/<id>/explain` says the same in `notes`, and Explore no longer fails on such an asset (#87).
 - An alert is no longer lost when the state store fails partway through a run, such as on a locked database. What a monitor found is saved in the same write as the monitor, and recorded and sent by the next run if this one can't, also after a restart. The Relay sink keeps what its outbox couldn't take and queues it when the store is back (#76).
 - A run that fails as a whole, such as on a locked state store, no longer ends the scheduler: it is logged and tried again at the next slot. `/health/scheduler`, the console and the UI say `failing` meanwhile, and after two in a row `/health` and `/healthz` answer 503 until a run succeeds (#70).

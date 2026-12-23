@@ -455,12 +455,13 @@ class RelaySink:
                             self._retry = None
                             return
                 except Exception as e:
-                    log.warning("the state store failed with %d alerts to queue: %s", len(self._unqueued), e)
+                    log.warning("the state store failed, will try again (%d alerts not in it yet): %s", len(self._unqueued), e)
 
         with self._retry_lock:
             if self._retry is None:
-                self._retry = threading.Thread(target=body, name="sigint-relay-retry", daemon=True)
-                self._retry.start()
+                thread = threading.Thread(target=body, name="sigint-relay-retry", daemon=True)
+                thread.start()  # before it is kept: one that can't start must not keep the next from trying
+                self._retry = thread
 
     # -- labels in -------------------------------------------------------------------------------------------
     def listen(self, label: Callable[[str, str, str], Any]) -> None:

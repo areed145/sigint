@@ -384,3 +384,19 @@ def test_an_alert_queued_as_the_retries_end_is_still_retried(sink, broker, monke
     ending[0].join(5)
     broker.down = False
     assert _until(lambda: [m["data"]["alert_id"] for _, m, _ in broker.stored] == ["ev-1", "ev-2"])
+
+
+def test_retries_start_again_after_a_thread_could_not_be_made(sink, broker, monkeypatch):
+    sink.retry_every = 0.05
+    _left_waiting(sink, broker)
+
+    def full(self: Any) -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as m:
+        m.setattr(threading.Thread, "start", full)
+        with pytest.raises(RuntimeError):
+            sink.resume()
+    broker.down = False
+    sink.resume()
+    assert _until(lambda: not sink.outbox.pending())

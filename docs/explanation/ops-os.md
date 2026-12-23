@@ -447,17 +447,17 @@ sigint serve --source "influx+http://influxdb:8086?org=home&bucket=readings" \
 
 The user and password come from `SIGINT_NATS_USER` and `SIGINT_NATS_PASSWORD`. Every transition goes into an outbox in
 the state store first and is published from there in order, so an alarm raised while NATS is down is sent when it is
-back, and stored once. What was waiting when Sigint stopped goes out as soon as it starts again. An alert's later transitions carry the correlation of the message that opened it, so the
-case, the page and anything that follows share one chain. Each later transition also names the one before it as its
-causation (`updated` and `closed` name the alert's previous message); `opened` comes from readings, not from a
-message, so it has none.
+back, and stored once. What was waiting when Sigint stopped goes out as soon as it starts watching again (`--source`).
+An alert's later transitions carry the correlation of the message that opened it, so the case, the page and anything
+that follows share one chain. Each later transition also names the one before it as its causation (`updated` and
+`closed` name the alert's previous message); `opened` comes from readings, not from a message, so it has none.
 
 An alert that Relay will never take, because it breaks the schema of its kind, is **set aside**, and the ones behind it go
 out in order. It isn't sent, so it opens no case and pages nobody. To see it:
 
 - Sigint logs an error that starts with `an alert was NOT sent`, with the alert, its asset and the reason.
 - It is in Relay's dead letters, in its console and at `GET /api/deadletters`, marked `sigint (never published)`. If Relay
-  can't take it there either, Sigint tries again with its next alert.
+  can't take it there either, Sigint tries again when it starts and with its next alert.
 - Sigint keeps it: `GET /ops/sinks` lists it under `set_aside`, and so does the Sinks tab. The event itself is in the event
   log like any other.
 

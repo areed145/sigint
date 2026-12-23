@@ -223,3 +223,68 @@ def test_a_refused_alert_reaches_a_real_dead_letter_stream(tmp_path, monkeypatch
     finally:
         proc.terminate()
         proc.wait(5)
+
+
+def test_an_alert_is_kept_when_the_state_store_fails_as_it_is_put_together(sink, broker):
+    calls = []
+
+    def locked(asset: str) -> None:
+        calls.append(asset)
+        if len(calls) == 1:
+            raise OSError("database is locked")
+
+    sink.book.owner = locked
+    with pytest.raises(OSError):
+        sink.send(_alert("ev-1"))
+    sink.send(_alert("ev-2"))
+    assert [m["data"]["alert_id"] for _, m, _ in broker.stored] == ["ev-1", "ev-2"]
+
+
+def test_one_that_cannot_be_put_together_is_kept_when_the_state_store_fails(sink, broker, monkeypatch, caplog):
+    put = sink.outbox.store.put
+    monkeypatch.setattr("sigint.relay_link.alert_payload", lambda *a: [][0])
+
+    def locked(*a: Any) -> None:
+        raise OSError("database is locked")
+
+    monkeypatch.setattr(sink.outbox.store, "put", locked)
+    with pytest.raises(OSError):
+        sink.send(_alert("ev-1"))
+    assert not [r for r in caplog.records if "NOT sent" in r.getMessage()]  # not said until it is so
+    monkeypatch.setattr(sink.outbox.store, "put", put)
+    sink.flush()
+    assert [m["data"]["alert_id"] for m in sink.outbox.set_aside()] == ["ev-1"]
+
+
+def test_an_alert_too_large_for_relay_is_set_aside(sink, broker):
+    with pytest.raises(ValueError, match="larger than Relay takes"):
+        sink.send(_alert("ev-1", message="x" * 1_000_001))
+    [(subject, body, _)] = broker.stored
+    assert subject.startswith("relay.dlq.") and body["data"] == {"alert_id": "ev-1"}
+
+
+def test_a_summary_can_name_an_entity_that_an_asset_lacks(sink, broker):
+    sink.book.records.append(AlarmRecord(id="r", match={"asset": "*"}, summary="{name} {entity:>3}|"))
+    a = _alert("ev-1")
+    a.details["entities"] = []
+    sink.send(a)
+    assert broker.stored[0][1]["data"]["summary"] == "kitchen    |"
+
+
+@pytest.mark.parametrize("way", ["serve", "once"])
+def test_a_wrong_alarms_file_stops_sigint_at_start_whatever_its_sinks(tmp_path, monkeypatch, way):
+    from sigint import headless
+
+    (tmp_path / "a.yaml").write_text("records: [{id: x, match: {asset: '*'}, response: 5}]")
+    monkeypatch.setenv("SIGINT_ALARMS", str(tmp_path / "a.yaml"))
+    monkeypatch.setenv("SIGINT_STATE_URL", f"sqlite:///{tmp_path}/s.db")
+    url, sinks = f"sqlite:///{tmp_path}/s.db", [f"jsonl:{tmp_path}/out.jsonl"]
+    with pytest.raises(ValueError, match="response must be text"):
+        if way == "serve":
+            headless.build(url, "influx+http://127.0.0.1:1?org=h&bucket=r", sinks=sinks)
+        else:
+            headless.once(url, "influx+http://127.0.0.1:1?org=h&bucket=r", sinks=sinks)
+
+
+def test_an_alarm_kept_with_a_false_field_still_lists():
+    assert AlarmRecord.from_dict({"id": "x", "response": False, "cause": 0}).response == ""

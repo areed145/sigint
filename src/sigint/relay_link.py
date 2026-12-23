@@ -62,6 +62,7 @@ from .alerts import Alert, normalize_severity
 log = logging.getLogger("sigint.relay")
 
 KINDS = {"open": "sigint.alert.opened", "escalate": "sigint.alert.updated", "close": "sigint.alert.closed"}
+MAX_BYTES = 1_000_000  # NATS takes 1 MiB with the headers, and drops the connection over more
 TRIAGED = "work.*.case.triaged"
 SITES = "relay.*.site.*"
 MODES = "relay.*.mode.changed"
@@ -253,7 +254,8 @@ class RelayLink:
             )
             env.id = msg["id"]  # fixed when queued, so a re-send after a failure is stored once
             relay.check(env)  # publishing checks it too, but there a wrong message can't be told from a failed connection
-            env.encode()
+            if (size := len(env.encode())) > MAX_BYTES:
+                raise ValueError(f"it is larger than Relay takes: {size} bytes")
         except (KeyError, TypeError, ValueError) as e:  # Relay's own errors, such as for another site's name, aren't these
             raise Refused(f"{type(e).__name__}: {e}") from e
         try:
@@ -306,7 +308,7 @@ class RelaySink:
         self.labels = labels
         self._flush_lock = threading.Lock()
         # what the state store could not take yet, oldest first
-        self._unqueued: list[tuple[str, str, dict[str, Any], list[str], str]] = []
+        self._unqueued: list[tuple[str, Alert]] = []
         self._retry: threading.Thread | None = None
         self._stop = threading.Event()
         self.retry_every = retry_every
@@ -341,16 +343,7 @@ class RelaySink:
         from relay import new_id
 
         env_id = new_id()
-        try:
-            kind, data, entities = alert_payload(a, self.book)
-            # plain JSON before it joins the queue (YAML reads an unquoted date as one, and numpy's numbers aren't JSON): what
-            # can't be queued would hold up everything behind it
-            data = json.loads(json.dumps(data, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
-        except (AttributeError, KeyError, TypeError, ValueError) as e:
-            self._put_aside(self._bare(a, env_id), f"{type(e).__name__}: {e}")
-            self._tell()
-            raise ValueError(f"the alert couldn't be put together, and was set aside: {e}") from e
-        self._unqueued.append((env_id, kind, data, entities, a.id))
+        self._unqueued.append((env_id, a))  # first: whatever fails from here on, it is not lost
         try:
             sent, left = self.flush(), self.outbox.pending()
             why = self.outbox.why(env_id)
@@ -360,7 +353,7 @@ class RelaySink:
         if left:
             self._start_retry()
         if why is not None:
-            raise Refused(f"Relay refuses the alert, and it was set aside: {why}")
+            raise Refused(f"the alert was not sent, and is set aside: {why}")
         if left and not sent:
             raise ConnectionError("Relay unreachable; the alert is queued and will be sent when it is back")
 
@@ -382,6 +375,7 @@ class RelaySink:
         }
 
     def _put_aside(self, msg: dict[str, Any], why: str, key: str | None = None) -> None:
+        self.outbox.put_aside(msg, why, key)
         data = msg.get("data") or {}
         log.error(
             "an alert was NOT sent, and is set aside: %s of %s on %s (%s): %s",
@@ -391,7 +385,6 @@ class RelaySink:
             data.get("monitor"),
             why,
         )
-        self.outbox.put_aside(msg, why, key)
 
     def _tell(self) -> None:
         """Make what was set aside a dead letter on Relay. One that fails is tried again with the next alert, and never holds
@@ -405,10 +398,19 @@ class RelaySink:
                     return
                 self.outbox.told(msg)
 
-    def _queue(self, env_id: str, kind: str, data: dict[str, Any], entities: list[str], alert_id: str) -> None:
+    def _queue(self, env_id: str, a: Alert) -> None:
+        """Put one alert in the outbox, or aside when it can't be put together. Raises when the state store fails."""
+        try:
+            kind, data, entities = alert_payload(a, self.book)
+            # plain JSON before it joins the queue (YAML reads an unquoted date as one, and numpy's numbers aren't JSON): what
+            # can't be queued would hold up everything behind it
+            data = json.loads(json.dumps(data, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
+        except (AttributeError, LookupError, TypeError, ValueError) as e:
+            self._put_aside(self._bare(a, env_id), f"{type(e).__name__}: {e}")
+            return
         if data.get("consequence_of") and (corr := self.outbox.correlation(data["consequence_of"])):
             data["root_correlation"] = corr
-        self.outbox.add(kind, data, entities, alert_id, env_id)
+        self.outbox.add(kind, data, entities, a.id, env_id)
 
     def flush(self) -> int:
         """Publish what is queued, in order, and set aside what Relay will never take. Any other failure stops it, and what is

@@ -107,9 +107,9 @@ class AlarmRecord:
             raise ValueError(f"an alarm record's id must be text, not {self.id!r}")
         for k in ("summary", "cause", "consequence", "response"):  # Relay refuses an alert that carries anything else
             v = getattr(self, k)
-            if v is not None and not isinstance(v, str):
+            if v and not isinstance(v, str):
                 raise ValueError(f"alarm record {self.id!r}: {k} must be text, not {v!r}")
-            setattr(self, k, v or "")  # YAML reads a key with nothing after it as None
+            setattr(self, k, v or "")  # nothing after a key, or false, is as good as empty
         if not isinstance(self.match, dict):
             raise ValueError(f"alarm record {self.id!r}: it needs a match, such as {{monitor: 'limits:temperature'}}")
         if self.severity not in SEVERITIES:
@@ -153,7 +153,11 @@ class AlarmRecord:
 
     def describe(self, fields: dict[str, Any] | None = None) -> dict[str, Any]:
         """What an alert carries from its record."""
-        summary = self.summary.format_map(_Blank(fields or {})) if self.summary else ""
+        summary = (
+            self.summary.format_map(_Blank({k: "" if v is None else v for k, v in (fields or {}).items()}))
+            if self.summary
+            else ""
+        )
         return {
             "record": self.id,
             "class": self.cls,

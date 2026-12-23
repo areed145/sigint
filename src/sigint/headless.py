@@ -123,6 +123,15 @@ class Headless:
                 **({"setups": s} if self.ops is not None and (s := self.ops.setups.status()) else {})}
 
 
+def read_records(runner: Any) -> None:
+    """Read the alarm records at start, so that a wrong one stops Sigint there and not at its first alert. A file that
+    can't be opened doesn't: it is tried again when an alert needs it."""
+    try:
+        runner.events.load_book()
+    except OSError as e:
+        logging.getLogger("sigint.alarms").error("the alarm records can't be read: %s", e)
+
+
 def build(url: str | None = None, source: str | None = None, every: str = "15min", ui: bool = False,
           sinks: list[str] | None = None, file: str | None = None, lattice_assets: str | None = None,
           **runner_kw) -> Headless:
@@ -142,6 +151,7 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
 
         snk = [s for _, s in load_sinks(sinks)] or None
         h.runner = Runner.from_url(url, source, sinks=snk, every=every, **runner_kw)
+        read_records(h.runner)
     if lattice_assets:
         from .lattice_assets import LatticeAssets
 
@@ -301,7 +311,9 @@ def once(url: str | None = None, source: str = "", sinks: list[str] | None = Non
     from .runner import Runner
 
     snk = [s for _, s in load_sinks(sinks)] or None
-    rep = Runner.from_url(state_url(url), source, sinks=snk, **runner_kw).run_once()
+    runner = Runner.from_url(state_url(url), source, sinks=snk, **runner_kw)
+    read_records(runner)
+    rep = runner.run_once()
     print(json.dumps(rep.to_dict(), indent=2, default=str))
     return 2 if rep.failed else 0
 

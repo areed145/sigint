@@ -560,7 +560,8 @@ class EventLog:
         """The alarm records read so far: its sinks', and its own once it needed them."""
         return list({id(b): b for b in [self._book, *(getattr(s, "book", None) for s in self.sinks)] if b is not None}.values())
 
-    def _raised_by(self) -> Any:
+    def load_book(self) -> Any:
+        """The alarm records. Read at start too, so that a file that is wrong stops Sigint there and not at the first alert."""
         if self._book is None:
             from .setups import alarm_book
 
@@ -572,13 +573,13 @@ class EventLog:
     def _raised(self, rec: EventRecord) -> bool:
         """Whether an event has an alarm record of class ``alarm`` or ``alert``. One without a record is class
         ``event``: kept, but nobody sees it, so nothing may be called its consequence."""
-        got = self._raised_by().classify(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, kind=_family(rec.monitor),
+        got = self.load_book().classify(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, kind=_family(rec.monitor),
                                   name=rec.name or rec.asset)
         return got["class"] != "event"
 
     def record_of(self, rec: EventRecord) -> Any:
         """The alarm record an event is judged by, or None."""
-        return self._raised_by().find(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, kind=_family(rec.monitor),
+        return self.load_book().find(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, kind=_family(rec.monitor),
                                       name=rec.name or rec.asset)
 
     def _prune(self) -> None:

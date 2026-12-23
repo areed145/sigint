@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- An alarm can apply in some operating modes only: `modes` on an alarm record and on `PUT /ops/alarms/<id>`. In any other mode its
+  event is kept with `suppressed` and nobody is told, and one that still goes on when the mode changes is told then. The mode comes
+  from Relay's hub (`relay.<hub>.mode.changed`), and `GET /ops/modes` gives it. Until Sigint has heard one, every alarm applies
+  (areed145/relay#48).
 - An alarm can join several conditions on different things with `all`, `any` and `not`, each with its own `on_delay`: `conditions`
   on `PUT /ops/alarms/<id>`, and on an asset in a setup or the assets file. An input that goes silent neither opens an alert nor
   closes one, and the alarm says which it is (`unsure`, `note`). The alert's new `conditions` list each condition with its value and

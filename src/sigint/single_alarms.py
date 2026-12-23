@@ -19,6 +19,8 @@ alarm's state, and its record comes before any other, so a general record in the
 something else, or to be an alarm where it was an alert, it gets a new one (``alarm-<id>.<version>``): what the old one has
 open closes, and what is wrong now is news.
 
+``modes`` lists the operating modes it applies in, such as ``[away]``; without it, every one (:mod:`sigint.modes`).
+
 ``stage`` says how far along it is. A ``draft`` is kept and does nothing, so it may be unfinished. A ``trial`` runs for real
 until ``trial_until`` and after, and its events are kept but never sent to a sink. Left out it is ``on``. Only a person ends a
 trial, and turning it on gives it a new asset, so what is wrong at that moment is news.
@@ -35,7 +37,7 @@ from .alarm_records import ALARM, AlarmRecord
 
 THING = ("entity", "place", "where", "site", "role")
 WRONG = ("limit", "silent_after", "forecast", "conditions")
-MEANS = ("summary", "cause", "consequence", "severity", "response", "respond_within", "class")
+MEANS = ("summary", "cause", "consequence", "severity", "response", "respond_within", "class", "modes")
 LATTICE = ("namespace", "tag_scheme", "role_attribute")
 STAGE = ("stage", "trial_until")
 LONGEST = pd.Timedelta("31D")  # a trial
@@ -56,7 +58,8 @@ def tidy(alarm: dict[str, Any]) -> dict[str, Any]:
     sent = {k: v.strip() if isinstance(v, str) else v for k, v in alarm.items()}
     if sent.get("stage") == "on":
         del sent["stage"]
-    return {k: v for k, v in sent.items() if v is not None and not (v == "" and k in (*THING, *MEANS, *LATTICE, *STAGE))}
+    return {k: v for k, v in sent.items() if v is not None and not (v == "" and k in (*THING, *MEANS, *LATTICE, *STAGE))
+            and not (k == "modes" and v == [])}
 
 
 def stage_of(alarm: dict[str, Any]) -> str:

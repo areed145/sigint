@@ -50,6 +50,7 @@ from .assets import (
     settle_owed,
     upstream_first,
 )
+from .modes import Holding, Modes
 from .state import MemoryStore, StateStore, make_store
 from .utils import no_readings
 
@@ -284,6 +285,7 @@ class Runner:
         self.events, self.every = events, every
         self.lease_ttl = float(lease_ttl)
         self.auto_shadow, self.shadow_history = auto_shadow, pd.Timedelta(shadow_history)
+        self.modes: Modes | None = None
         self.failures = 0  # runs in a row that failed as a whole in ``loop``, and the last one's error
         self.error: str | None = None
 
@@ -293,8 +295,23 @@ class Runner:
 
         src = source_from_url(source) if isinstance(source, str) else source
         kw.setdefault("events", EventLog.from_url(state_url, sinks=sinks))
-        return cls(AssetRegistry.from_url(state_url), make_store(state_url), src,
-                   run_log=make_store(state_url, namespace="runs"), **kw)
+        r = cls(AssetRegistry.from_url(state_url), make_store(state_url), src,
+                run_log=make_store(state_url, namespace="runs"), **kw)
+        if r.events is not None and r.events.hold is None:
+            r.modes = Modes.from_url(state_url)
+            r.events.hold = Holding(r.modes, r.registry, r.events.record_of)
+        return r
+
+    def release(self) -> None:
+        """Tell of the alerts that were held back by a mode and aren't any more. A run does, and a change of mode."""
+        if self.events is None:
+            return
+        try:
+            with self.store.lease("modes/release", ttl=self.lease_ttl) as ok:
+                for r in self.events.release() if ok else []:
+                    log.info("%s on %s applies in this mode: told of what was held back", r.monitor, r.asset)
+        except Exception as e:  # never fail a run for it: the next one tries again
+            log.warning("could not tell of what was held back: %s", e)
 
     # ------------------------------------------------------------------ one asset
     def _windows(self, a: Asset, now: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
@@ -489,6 +506,7 @@ class Runner:
         t0 = time.perf_counter()
         now = _aware(now) if now is not None else pd.Timestamp.now(tz="UTC")
         self._close_unwatched(ids)
+        self.release()
         todo = [[a.id for a in level] for level in upstream_first(
             [a for a in self.registry.all() if (ids is None or a.id in ids) and runnable(a, self.include_review)])]
         rows: list[dict[str, Any]] = []

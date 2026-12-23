@@ -87,12 +87,16 @@ class AlarmRecord:
     severity: str = "major"
     response: str = ""
     respond_within: str | None = None
+    modes: tuple[str, ...] = ()  # the operating modes it applies in (sigint.modes); every one when empty
     klass: str | None = None  # "class" in YAML; derived when not given
     setup: str | None = None  # the site whose setup it came with, which is then the only one it is for
 
     def __post_init__(self) -> None:
         if self.severity not in SEVERITIES:
             raise ValueError(f"alarm record {self.id!r}: severity must be one of {SEVERITIES}")
+        if isinstance(self.modes, str) or not all(isinstance(m, str) and m for m in self.modes):
+            raise ValueError(f"alarm record {self.id!r}: modes must be a list of names, such as [away], not {self.modes!r}")
+        self.modes = tuple(self.modes)
         if self.klass is not None and self.klass not in CLASSES:
             raise ValueError(f"alarm record {self.id!r}: class must be one of {CLASSES}")
         if self.klass == "alarm" and not self.response:
@@ -138,6 +142,7 @@ class AlarmRecord:
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["class"] = d.pop("klass")
+        d["modes"] = list(self.modes)
         if d["setup"] is None:
             del d["setup"]
         return d | {"priority": self.priority, "class_effective": self.cls}
@@ -149,8 +154,8 @@ class AlarmRecord:
             d["klass"] = d.pop("class")
         if d.get("respond_within") is not None:
             d["respond_within"] = str(d["respond_within"])
-        known = {"id", "match", "summary", "cause", "consequence", "severity", "response", "respond_within", "klass"}
-        return cls(**{k: v for k, v in d.items() if k in known})
+        known = {"id", "match", "summary", "cause", "consequence", "severity", "response", "respond_within", "klass", "modes"}
+        return cls(**{k: v for k, v in d.items() if k in known and not (k == "modes" and v is None)})
 
 
 ALARM = "alarm:"  # starts the ``setup`` of an alarm made on its own (sigint.single_alarms)
@@ -211,9 +216,13 @@ class AlarmBook:
         a person's label wins. Declined (``false``) alarms count against their record as false alarms."""
         by_priority: Counter[str] = Counter()
         by_record: dict[str, Counter[str]] = {}
+        held: Counter[str] = Counter()
         unrecorded = 0
         for e in events:
             d = e if isinstance(e, dict) else e.to_dict()
+            if (why := d.get("suppressed")) and "until" not in why and not why.get("silent"):
+                if (r := self.find(asset=d.get("asset"), monitor=d.get("monitor"), entity=d.get("entity"))) is not None:
+                    held[r.id] += 1
             if d.get("sent") is False:  # nobody was told: a trial's, or a monitor's that is still learning
                 continue
             r = self.find(asset=d.get("asset"), monitor=d.get("monitor"), entity=d.get("entity"))
@@ -238,6 +247,7 @@ class AlarmBook:
                     "class": r.cls,
                     "priority": r.priority,
                     "events": c["events"],
+                    "suppressed": held[r.id],
                     "true": c["label_true"],
                     "false": c["label_false"],
                     "consequential": c["label_consequential"],

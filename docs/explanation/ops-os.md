@@ -405,6 +405,31 @@ no record is an `event`. Priority comes from the matrix of severity against time
 limit the value went. Only alarms open cases in Dispatch. `sigint ops alarms` reports the KPIs: the share of alarms by
 priority against the targets, and how triage labelled each record, with its false-alarm rate.
 
+## Alarms for some operating modes
+
+Motion in an empty house is news, and motion at breakfast isn't. A record can list the operating modes its alarm applies in, as can
+an alarm made on its own; without `modes` it applies in every one:
+
+```yaml
+  - id: motion-inside
+    match: {monitor: "limits:motion"}
+    summary: "Something moved in {name}"
+    modes: [away, vacation]
+```
+
+The mode is the site's own, such as a helper in Home Assistant, and Relay's hub says when it changes
+(`relay.<hub>.mode.changed`). `GET /ops/modes` gives each site's mode and the names it has. In any other mode:
+
+- **It is kept, and nobody is told.** The event has `suppressed`, with the `mode` that held it back and `since` when the site is
+  in it, and the consoles say *held back*. `sigint ops alarms` counts those apart, as `suppressed`.
+- **What still goes on when the mode changes is told then**, with the time it began. A door that was opened at home and is open
+  when everyone has left is an alert at that moment.
+- **What somebody was already told isn't taken back.** It closes when what is wrong ends.
+
+When in doubt an alarm goes off. Nothing is held back while the site's mode isn't known, or when the record lists a mode the site
+doesn't have; `GET /ops/alarms` says so in the alarm's `note`. An alarm that must always go off, such as a leak, lists none.
+[Trying an alarm](#try-it-on-the-past) doesn't look at modes, since Sigint doesn't keep which mode it was then.
+
 ## Alerts on Relay
 
 A `relay+nats://` sink publishes every transition as `sigint.<site>.alert.opened`, `.updated` or `.closed`, with the

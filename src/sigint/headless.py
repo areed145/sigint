@@ -152,6 +152,7 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
         h.ops.setups.refresh()
         listen_for_labels(h.runner.events.sinks, h.ops)
         watch_sites(h.runner.events, h.runner.registry)
+        watch_modes(h.runner)
     app.state.headless = h
     app.state.ops = h.ops
     app.include_router(ops_router(h.ops))
@@ -240,6 +241,26 @@ def watch_sites(events: Any, registry: Any) -> int:
                 import logging
 
                 logging.getLogger("sigint.relay").info("not watching for quiet sites: %s", e)
+    return n
+
+
+def watch_modes(runner: Any) -> int:
+    """Keep each site's operating mode as Relay's hub says it, and tell of what the old one held back (relay#48)."""
+    from .relay_link import RelaySink
+
+    def changed(data: dict[str, Any]) -> None:
+        if runner.modes.put(data):
+            logging.getLogger("sigint.modes").info("%s is in mode %s", data["site"], data.get("mode"))
+            runner.release()
+
+    n = 0
+    for s in (runner.events.sinks or []) if runner.modes is not None else []:
+        if isinstance(s, RelaySink):
+            try:
+                s.watch_modes(changed)
+                n += 1
+            except Exception as e:  # not at a hub, or an older one, or Relay is down at start
+                logging.getLogger("sigint.modes").info("not hearing of operating modes: %s", e)
     return n
 
 

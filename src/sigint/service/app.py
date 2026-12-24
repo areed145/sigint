@@ -299,19 +299,40 @@ def create_app(service: core.MonitorService | None = None, access: Access | None
         h = getattr(app.state, "headless", None)
         return h.failure() if h is not None else None
 
+    def not_reading() -> str | None:
+        """Why no asset can be read though the scheduler runs, or None."""
+        h = getattr(app.state, "headless", None)
+        return h.blind() if h is not None else None
+
     @app.get("/health", **route("GET /health"))
     def health():
         if why := not_watching():
             return JSONResponse({"status": "failed", "version": __version__, "detail": why}, status_code=503)
+        if why := not_reading():
+            return {"status": "degraded", "ok": False, "version": __version__, "detail": why}
         return {"status": "ok", "version": __version__}
 
     @app.get("/healthz", include_in_schema=False)
     def healthz():
         """The same question every Ops OS piece answers, for Conn and for health checks. 503 while the scheduler watches
-        nothing: its runs keep failing, or it has ended."""
+        nothing: its runs keep failing, or it has ended. While no asset can be read it stays 200 and says ``ok: false``:
+        this process is well, and restarting it wouldn't bring a historian back."""
         if why := not_watching():
             return JSONResponse({"ok": False, "detail": why}, status_code=503)
+        if why := not_reading():
+            return {"ok": False, "detail": why}
         return {"ok": True}
+
+    @app.get("/readyz", include_in_schema=False)
+    def readyz():
+        """Whether Sigint can do its job: 503 when ``/healthz`` is, and while no asset can be read."""
+        if why := not_watching():
+            checks = {"scheduler": why, "readings": "not known: nothing is reading them"}
+        elif why := not_reading():
+            checks = {"scheduler": "ok", "readings": why}
+        else:
+            return {"ok": True, "checks": {"scheduler": "ok", "readings": "ok"}}
+        return JSONResponse({"ok": False, "detail": why, "checks": checks}, status_code=503)
 
     @app.get("/detectors", dependencies=deps, **route("GET /detectors"))
     def detectors():

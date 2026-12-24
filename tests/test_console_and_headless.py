@@ -121,6 +121,9 @@ def test_health_fails_when_the_scheduler_has_ended(tmp_path, site, monkeypatch):
     assert "scheduler" in r.json()["detail"] and "the store went away" in r.json()["detail"]
     r = c.get("/health")
     assert r.status_code == 503 and r.json()["status"] == "failed" and "the store went away" in r.json()["detail"]
+    r = c.get("/readyz")
+    assert r.status_code == 503 and "the store went away" in r.json()["checks"]["scheduler"]
+    assert r.json()["checks"]["readings"] != "ok"  # nobody knows
     assert c.get("/health/scheduler").json()["scheduler"] == "failed"  # still answers, to say why
     h.close()
 
@@ -162,6 +165,93 @@ def test_health_fails_while_runs_keep_failing_and_recovers(tmp_path, site, monke
     h.stop.set()
     slot.release()
     h.close()
+
+
+def test_health_says_when_no_asset_can_be_read(tmp_path, site, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from sigint.assets import Asset, AssetRegistry
+    from sigint.headless import build
+
+    url = f"sqlite:///{tmp_path}/s.db"
+    for i in ("A", "B"):
+        AssetRegistry.from_url(url).put(Asset(id=i, tags={"x": f"{i}.x"}, status="active"))
+    monkeypatch.setenv("SIGINT_API_KEY", "k")  # a health check has none
+    h = build(url, source=site["file"], every="1h", retries=0, workers=1)
+    c = TestClient(h.app)
+    away, read = {"A", "B"}, h.runner.source.read
+
+    def historian(tags, start, end):
+        if tags[0][0] in away:
+            raise ConnectionError("http://me:secret@historian refused")
+        return read(tags, start, end)
+
+    monkeypatch.setattr(h.runner.source, "read", historian)
+
+    def run(n=1):
+        h.runner.loop(every="1h", max_runs=n, wait=lambda s: None)
+        return c.get("/readyz")
+
+    assert c.get("/readyz").status_code == 200  # nothing has failed yet
+    assert run().status_code == 200  # one may be a moment's: the next one tells
+    r = run()
+    assert r.status_code == 503 and r.json()["checks"]["scheduler"] == "ok"
+    assert r.json()["detail"] == r.json()["checks"]["readings"]
+    assert "last 2 runs" in r.json()["detail"] and "ConnectionError" in r.json()["detail"]
+    assert "secret" not in r.text and "historian refused" not in r.text  # anyone may ask
+    live = c.get("/healthz")  # the process is well, and a restart wouldn't bring the historian back
+    assert live.status_code == 200 and live.json() == {"ok": False, "detail": r.json()["detail"]}
+    old = c.get("/health")
+    assert old.status_code == 200 and old.json()["status"] == "degraded" and not old.json()["ok"]
+    assert old.json()["detail"] == r.json()["detail"]
+    assert c.get("/health/scheduler").json()["unread_runs"] == 2
+    away.discard("A")  # one that can be read is enough: the other's own health says the rest
+    r = run()
+    assert r.status_code == 200 and r.json() == {"ok": True, "checks": {"scheduler": "ok", "readings": "ok"}}
+    assert c.get("/healthz").json() == {"ok": True} and c.get("/health").json()["status"] == "ok"
+
+    monkeypatch.setattr(h.runner, "_run_asset", lambda i, now: 1 / 0)  # not the historian, and as blind
+    assert "ZeroDivisionError" in run(2).json()["detail"]
+    h.runner.registry.set_status("A", "paused")
+    h.runner.registry.set_status("B", "paused")
+    assert run().status_code == 200  # nothing is meant to be watched
+
+
+def test_a_catch_up_that_reads_some_of_the_gap_is_not_blind(tmp_path):
+    from sigint.assets import Asset, AssetRegistry
+    from sigint.runner import FrameSource, Runner
+    from sigint.state import MemoryStore
+
+    reg = AssetRegistry(MemoryStore())
+    reg.put(Asset(id="A", tags={"x": "x"}, status="active", cursor="2026-01-01"))
+    source = FrameSource(pd.DataFrame({"x": 1.0}, index=pd.date_range("2026-01-01", "2026-01-05", freq="1h", tz="UTC")))
+    r, read, until = Runner(reg, MemoryStore(), source, retries=0), source.read, pd.Timestamp("2026-01-03", tz="UTC")
+
+    def historian(tags, start, end):
+        if end > until:
+            raise TimeoutError
+        return read(tags, start, end)
+
+    source.read = historian
+    rep = r.run_once(now="2026-01-05")
+    assert rep.failed == ["A"] and rep.rows[0]["rows_read"] and rep.unread() is None
+    until = pd.Timestamp("2026-01-01", tz="UTC")
+    assert r.run_once(now="2026-01-05").unread() == "TimeoutError"
+
+
+def test_a_run_whose_assets_are_all_claimed_elsewhere_says_nothing_of_the_historian(tmp_path, site):
+    from sigint.assets import Asset, AssetRegistry
+    from sigint.headless import build
+
+    url = f"sqlite:///{tmp_path}/s.db"
+    AssetRegistry.from_url(url).put(Asset(id="A", tags={"x": "x"}, status="active"))
+    h = build(url, source=site["file"], every="1h")
+    with h.runner.store.lease("asset/A", owner="another runner"):
+        h.runner.loop(every="1h", max_runs=3, wait=lambda s: None)
+        assert h.runner.unread == 0
+        h.runner.unread = 2
+        h.runner.loop(every="1h", max_runs=1, wait=lambda s: None)
+        assert h.runner.unread == 2
 
 
 def test_console_shows_that_its_scheduler_is_failing(site):

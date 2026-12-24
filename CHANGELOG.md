@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /readyz` says whether Sigint can do its job. It answers 503 when `/healthz` does, and after two runs in a row in which no
+  asset could be read, such as when the historian is away. `/healthz` stays 200 then but says `"ok": false`, and `/health` says
+  `"status": "degraded"`, each with the reason, where both used to say all was well (#77).
 - `GET /ops/site-alarms` lists the alarms the assets file and each setup bring, and a person can turn one off or change its limits,
   times and summary with `PUT /ops/site-alarms/<id>`, kept beside the setups with a version. `DELETE` takes that back (#105).
 - An alarm can apply in some operating modes only: `modes` on an alarm record and on `PUT /ops/alarms/<id>`. In any other mode its
@@ -65,6 +68,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - With a wrong or missing key, `sigint --connect` says only that it couldn't read the server, and why. It also said the server wasn't
   scheduling and had 0 events, which it didn't know (#109).
+- An asset whose claim couldn't be released, such as on a locked state store, is read again by the next run, where it was skipped as
+  `busy` for up to 15 minutes. A `busy` run no longer hides that an asset's last real run failed (#73).
 - An alarm made on its own with a `limit` goes off after its delay when the reading passes the limit and then stays the same. Most
   sensors report only changes, so it went off late or never. Such a limit now `holds` unless it says `"holds": false`, and one saved
   before does from the next start. An alert that is open then goes on (areed145/conn#62).

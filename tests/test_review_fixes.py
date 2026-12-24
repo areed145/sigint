@@ -1,6 +1,8 @@
 """Regression tests for the gaps found in the December 2026 review: late tags, ensembles, shadow mode,
 store leases, training-history screening, label feedback and provisional monitors."""
 
+import threading
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -107,6 +109,162 @@ def test_runner_skips_an_asset_another_process_is_running(tmp_path):
     assert "otherhost" in rep.rows[0]["note"]
     store.release("asset/A", "otherhost:99:1")
     assert r.run_once(now=idx[-1]).busy == []
+
+
+def test_a_busy_run_doesnt_hide_an_assets_last_real_result(tmp_path):
+    from sigint.assets import Asset, AssetRegistry
+    from sigint.incidents import health
+    from sigint.runner import FrameSource, Runner
+
+    store = sg.SQLiteStore(tmp_path / "s.db")
+    reg = AssetRegistry(sg.SQLiteStore(tmp_path / "s.db", table="assets"))
+    reg.put(Asset(id="A", tags={"x": "x"}, status="active"))
+    idx = pd.date_range("2026-01-01", periods=10, freq="1min", tz="UTC")
+    r = Runner(reg, store, FrameSource(pd.DataFrame({"x": np.arange(10.0)}, index=idx)), workers=1)
+    ok = r._run_asset
+
+    def state():
+        return health(reg, r.history(), now=idx[-1])["assets"][0]["state"]
+
+    r.run_once(now=idx[-1])
+    r._run_asset = lambda i, now: 1 / 0
+    r.run_once(now=idx[-1])
+    r._run_asset = ok
+    with store.lease("asset/A", owner="otherhost:99:1"):
+        assert r.run_once(now=idx[-1]).busy == ["A"]
+        assert state() == "run failing"
+    r.run_once(now=idx[-1])
+    assert state() == "ok"
+
+
+class _Unreleased(OSError):
+    pass
+
+
+def _leak(store, name, owner=None):
+    """Claim ``name`` in a thread of its own, whose release fails."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    release = type(store).release
+
+    def refuse(*a):
+        raise _Unreleased("database is locked")
+
+    def body():
+        with store.lease(name, owner=owner):
+            store.release = refuse
+
+    with ThreadPoolExecutor(1) as ex, pytest.raises(_Unreleased):
+        ex.submit(body).result()
+    del store.release
+    assert type(store).release is release and store.holder(name)
+
+
+@pytest.mark.parametrize("kind", ["memory", "file", "sqlite"])
+def test_a_claim_that_couldnt_be_released_is_taken_back(tmp_path, kind):
+    store = {"memory": sg.MemoryStore, "file": lambda: sg.FileStore(tmp_path / "s"),
+             "sqlite": lambda: sg.SQLiteStore(tmp_path / "s.db")}[kind]()
+    _leak(store, "asset/A", owner="us:1:1")
+    with store.lease("asset/A", owner="us:1:2") as ok:  # the next run's thread
+        assert ok
+        with store.lease("asset/A", owner="us:1:3") as other:  # a claim that is in use is not up for taking
+            assert not other
+    assert store.holder("asset/A") is None
+
+
+@pytest.mark.parametrize("kind", ["file", "sqlite"])
+def test_taking_back_a_claim_leaves_one_that_is_in_use(tmp_path, kind):
+    """One process has several stores on one path, and a thread's name can come back."""
+    one, two = ({"file": lambda: sg.FileStore(tmp_path / "s"), "sqlite": lambda: sg.SQLiteStore(tmp_path / "s.db")}[kind]()
+                for _ in range(2))
+    _leak(one, "asset/A", owner="us:1:1")
+    one.acquire("asset/A", one.holder("asset/A"), ttl=-1)  # it lapses
+    with two.lease("asset/A", owner="us:1:1") as ok, one.lease("asset/A", owner="us:1:2") as other:
+        assert ok and not other
+
+
+def test_two_threads_dont_both_take_back_a_claim(tmp_path, monkeypatch):
+    """A lock file is read and then deleted, so a second release of the same claim could delete the first thread's new one."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    store = sg.FileStore(tmp_path / "s")
+    _leak(store, "asset/A")
+    read, reading, claimed = store._read_lease, threading.Event(), threading.Event()
+
+    def slow(p):
+        held = read(p)
+        if threading.current_thread() is not threading.main_thread() and not reading.is_set():
+            reading.set()
+            claimed.wait(5)
+        return held
+
+    monkeypatch.setattr(store, "_read_lease", slow)
+
+    def late():
+        with store.lease("asset/A") as ok:
+            return ok
+
+    with ThreadPoolExecutor(1) as ex:
+        other = ex.submit(late)
+        assert reading.wait(5)
+        with store.lease("asset/A") as ok:
+            claimed.set()
+            got = other.result(10)
+            assert not (ok and got)
+
+
+def test_a_claim_made_though_the_store_said_it_failed_is_taken_back(tmp_path, monkeypatch):
+    store = sg.SQLiteStore(tmp_path / "s.db")
+    acquire = store.acquire
+
+    def answer_lost(*a):
+        acquire(*a)
+        raise OSError("timed out")
+
+    monkeypatch.setattr(store, "acquire", answer_lost)
+    with pytest.raises(OSError, match="timed out"), store.lease("asset/A"):
+        pass
+    monkeypatch.setattr(store, "acquire", acquire)
+    assert store.holder("asset/A")
+    with store.lease("asset/A") as ok:
+        assert ok
+
+
+def test_another_process_cant_take_a_claim_that_wasnt_released(tmp_path):
+    ours, theirs = sg.SQLiteStore(tmp_path / "s.db"), sg.SQLiteStore(tmp_path / "s.db")
+    _leak(ours, "asset/A", owner="us:1:1")
+    with theirs.lease("asset/A", owner="them:2:1") as ok:
+        assert not ok  # it can't know that nobody is using it
+    ours.acquire("asset/A", ours.holder("asset/A"), ttl=-1)  # it lapses, and someone else claims it
+    with theirs.lease("asset/A", owner="them:2:1") as ok, ours.lease("asset/A", owner="us:1:2") as mine:
+        assert ok and not mine
+
+
+def test_an_asset_whose_claim_couldnt_be_released_is_read_by_the_next_run(tmp_path, monkeypatch):
+    from itertools import count
+
+    from sigint.assets import Asset, AssetRegistry
+    from sigint.runner import FrameSource, Runner
+
+    store = sg.SQLiteStore(tmp_path / "s.db")
+    reg = AssetRegistry(sg.SQLiteStore(tmp_path / "s.db", table="assets"))
+    for i in "ABCD":
+        reg.put(Asset(id=i, tags={"x": "x"}, status="active"))
+    idx = pd.date_range("2026-01-01", periods=10, freq="1min", tz="UTC")
+    r = Runner(reg, store, FrameSource(pd.DataFrame({"x": np.arange(10.0)}, index=idx)), workers=4)
+    release, failed, n = store.release, [], count()
+    monkeypatch.setattr("sigint.state.lease_owner", lambda: f"us:1:{next(n)}")  # each run's threads are new ones
+
+    def once(name, owner):
+        if name == "asset/B" and not failed:
+            failed.append(owner)
+            raise OSError("database is locked")
+        release(name, owner)
+
+    monkeypatch.setattr(store, "release", once)
+    assert r.run_once(now=idx[-1]).failed == ["B"] and store.holder("asset/B") == failed[0]
+    rep = r.run_once(now=idx[-1])
+    assert rep.busy == [] and rep.failed == []
 
 
 def test_label_from_a_stale_monitor_object_keeps_the_runs_progress():

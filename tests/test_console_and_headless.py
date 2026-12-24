@@ -440,7 +440,7 @@ def test_no_key_ends_the_console_while_the_server_is_away(site, tmp_path, monkey
         async with app.run_test(size=(140, 46)) as pilot:
             assert await _wait(pilot, lambda: app.loaded)
             said = lambda: str(app.query_one("#status").render())  # noqa: E731
-            app.events = events = [SimpleNamespace(id="e1", asset="ESP-01")]
+            app.events = events = [SimpleNamespace(id="e1", asset="ESP-01", label=None)]
             labeled: list = []
             away = True
 
@@ -615,12 +615,6 @@ def test_every_tab_fits_a_phone_and_a_desk(site, width):
         app = SigintTUI(site["url"], file=site["file"], refresh=0, splash=False, tab="alerts")
         async with app.run_test(size=(width, 34)) as pilot:
             await pilot.pause(0.3)
-            tabs = [f"{b.key} {b.description}" for b in app.BINDINGS if b.key in "234"]  # Home names the keys as they are
-
-            def home() -> str:
-                return " ".join(str(app.query_one("#home-panel").render()).split())
-
-            assert await _wait(pilot, lambda: all(t in home() for t in tabs)), home()
             table = app.query_one("#alerts-table")
             assert app.query_one("#tabs").active == "alerts" and app.focused is table
             for i, tab in enumerate(("home", "alerts", "assets", "runs"), 1):
@@ -634,8 +628,93 @@ def test_every_tab_fits_a_phone_and_a_desk(site, width):
             await pilot.resize_terminal(188 - width, 34)
             await pilot.pause(0.1)
             wide, few = COLUMNS["alerts-table"]
-            assert len(table.columns) == len(wide if width == 48 else few)
+            assert [k.value for k in table.columns] == [c for c in (wide if width == 48 else few) if c != "label"]  # none has one
             assert app._current() is before and table.cursor_row == 2 and table.row_count == len(app.events)
+
+    _run(drive())
+
+
+def test_home_says_what_needs_a_look_and_opens_it(site):
+    pytest.importorskip("textual")
+    from sigint.tui import SigintTUI
+
+    async def drive():
+        app = SigintTUI(site["url"], file=site["file"], refresh=0, splash=False)
+
+        def keys() -> set[str]:
+            return {b.binding.description for b in app.screen.active_bindings.values() if b.binding.show}
+
+        async with app.run_test(size=(140, 40)) as pilot:
+            assert await _wait(pilot, lambda: app.loaded)
+            await pilot.pause(0.2)
+            assert app.needs and f"{len(app.needs)} thing" in str(app.query_one("#status").render())
+            assert not {"real", "approve", "test sinks", "alerts"} & keys()
+            for tab in dict.fromkeys(tab for tab, _ in app.needs if tab):
+                await pilot.press("1")
+                app.min_sev = "critical"  # a filter that could hide what the line is about
+                await pilot.pause(0.1)
+                lines = ["".join(s.text for s in strip) for strip in app.screen._compositor.render_strips()]
+                says = next(says.plain for at, says in app.needs if at == tab)
+                row = next(i for i, line in enumerate(lines) if says in line)
+                assert row < 10  # the news is at the top, with no banner over it
+                await pilot.click(offset=(lines[row].index(says) + 1, row))
+                await pilot.pause(0.2)
+                assert app.tab == tab
+                if tab == "alerts":
+                    assert app.open_only and app.min_sev is None and all(e.open for e in app.events)
+            await pilot.press("2")
+            await pilot.pause(0.1)
+            assert ({"real", "open only"} <= keys()) is bool(app.events) and "approve" not in keys()
+            await pilot.press("right_square_bracket")
+            await pilot.pause(0.1)
+            assert app.tab == "assets" and "remove" in keys() and "real" not in keys()
+            before = app.needs
+            app.sched = {"error": None, "thread": SimpleNamespace(is_alive=lambda: False), "stop": threading.Event()}
+            app._sched_failed("no disk")
+            assert app.needs[0][1].plain == "the scheduler is failing: no disk" and len(app.needs) == len(before) + 1
+            assert "Needs a look" in str(app.query_one("#needs").content.renderables[0])
+
+    _run(drive())
+
+
+def test_what_needs_a_look_is_worst_first():
+    from sigint.panels import needs
+
+    def asset(name, state="ok", status="active"):
+        return {"asset": name, "state": state, "status": status}
+
+    def alert(severity, held=False, sent=True, label=None):
+        return SimpleNamespace(severity=severity, held=held, sent=sent, label=label)
+
+    h = {"scheduler": {"last": "2026-01-20", "missed": 2},
+         "assets": [asset("A", "stale"), asset("B", "read failing"), asset("C", "waiting for data", "review"), asset("D")]}
+    alerts = [alert("warning"), alert("critical"), alert("critical", held=True), alert("critical", sent=False),
+              alert("critical", label="false"), alert("critical", label="known")]
+    said = [(tab, says.plain) for tab, says in needs(h, alerts, "no disk")]
+    assert said == [("runs", "the scheduler is failing: no disk"), ("runs", "the runner is late: 2 runs missed"),
+                    ("alerts", "1 critical alert is open"), ("assets", "B can't be read"), ("alerts", "1 alert is open"),
+                    ("assets", "A has no new data"), ("assets", "1 asset waits for approval")]
+    assert needs({"scheduler": {"last": "2026-01-20", "missed": 0}, "assets": [asset("D")]}, []) == []
+    assert [tab for tab, _ in needs({"scheduler": {}, "assets": []}, [])] == [""]
+
+
+def test_the_list_stays_on_its_alert_when_a_new_one_comes(site):
+    pytest.importorskip("textual")
+    from sigint.tui import SigintTUI
+
+    async def drive():
+        app = SigintTUI(site["url"], file=site["file"], refresh=0, splash=False, tab="alerts")
+        async with app.run_test(size=(140, 40)) as pilot:
+            assert await _wait(pilot, lambda: len(app.events) > 1)
+            every = list(app.events)
+            app.ops.events = lambda **_: every[1:]
+            app.action_refresh()
+            await pilot.pause(0.2)
+            was = app._current()
+            app.ops.events = lambda **_: every
+            app.action_refresh()
+            await pilot.pause(0.2)
+            assert app._current().id == was.id and app.query_one("#alerts-table").cursor_row == 1
 
     _run(drive())
 
@@ -704,5 +783,30 @@ def test_console_goes_to_another_piece(tmp_path, monkeypatch):
             await pilot.press("0", "2", "1")  # 2 is this one
             await pilot.pause(0.2)
             assert opened == ["http://nuc:8110"] and len(app.screen_stack) == 1
+
+    _run(drive())
+
+
+def test_home_changes_with_an_approval(site, tmp_path):
+    pytest.importorskip("textual")
+    from sigint.tui import SigintTUI
+
+    url = f"sqlite:///{tmp_path}/state.db"
+    reg, store = AssetRegistry.from_url(url), make_store(url)
+    onboard(site["data"].loc[:"2026-01-20"], reg, store)
+    a = reg.get("ESP-01")
+    a.status = "review"
+    reg.put(a)
+
+    async def drive():
+        app = SigintTUI(url, refresh=0, splash=False, tab="assets")
+        async with app.run_test(size=(140, 40)) as pilot:
+            assert await _wait(pilot, lambda: app.loaded)
+            assert "1 asset waits for approval" in [says.plain for _, says in app.needs]
+            app.query_one("#assets-table").move_cursor(row=[x.id for x in app.assets].index("ESP-01"))
+            await pilot.pause(0.1)
+            await pilot.press("a")
+            await pilot.pause(0.1)
+            assert "1 asset waits for approval" not in [says.plain for _, says in app.needs]
 
     _run(drive())

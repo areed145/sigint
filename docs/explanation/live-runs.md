@@ -153,8 +153,9 @@ exception-reported tags lag fast ones. Two settings keep that data:
 
 The console's scheduler and `sigint serve`, or two hosts on one Redis, can share a store safely. The runner claims
 each asset on the store before reading it (an atomic lease in SQLite, Redis or a lock file) and skips an asset
-another process holds, reporting it as `busy`, which is not a failure. A crashed runner's claim lapses after
-`lease_ttl` (15 minutes). Monitor edits (fit, labels, tuning, maintenance, shadows) hold the monitor's own lease and
+another process holds, reporting it as `busy`, which is not a failure and leaves the asset's health as its last real run
+left it. A crashed runner's claim lapses after `lease_ttl` (15 minutes). A claim that couldn't be released, such as on a
+locked store, is taken back by the next run of the same process. Monitor edits (fit, labels, tuning, maintenance, shadows) hold the monitor's own lease and
 reload the stored state first, so a label made in the console can't roll back a scheduled run.
 
 ## Many monitors at once

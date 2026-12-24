@@ -385,6 +385,8 @@ def health(registry: Any, runs: list[dict], log: EventLog | None = None, now: An
     last_row: dict[str, dict] = {}
     for r in runs:
         for row in r.get("rows", []):
+            if row.get("busy"):  # skipped, because it was claimed elsewhere: that says nothing of how it is
+                continue
             last_row.setdefault(row["asset"], {**row, "run": r["started"]})
     open_by = {}
     day_by = {}

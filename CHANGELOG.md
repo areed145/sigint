@@ -66,6 +66,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Pressing `o`, `s` or `p`, or labeling an alert, while the server or the state can't be read no longer ends the console. The list and its filter stay
+  and the status line says why. Pausing or approving an asset says it was saved when only reading the list again failed (#115).
 - With a wrong or missing key, `sigint --connect` says only that it couldn't read the server, and why. It also said the server wasn't
   scheduling and had 0 events, which it didn't know (#109).
 - An asset whose claim couldn't be released, such as on a locked state store, is read again by the next run, where it was skipped as

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import io
 import threading
+from collections.abc import Callable
 from typing import Any
 
 from rich.console import Console
@@ -325,6 +326,7 @@ class SigintTUI(Switching):
         self.assets: list = []
         self.asset_health: dict[str, dict] = {}  # by asset
         self.open_only, self.min_sev = False, None
+        self.filtered: tuple[bool, str | None] = False, None  # what the alerts shown were read with
         self.loaded = False  # whether anything was read yet
         self.unread = ""  # why the last read failed, or "" when it didn't
 
@@ -445,7 +447,7 @@ class SigintTUI(Switching):
             self._load_alerts()
             self._load_assets()
         except Exception as e:  # a server that went away: say so and keep the last lists
-            self._cant_read(str(e.args[0]) if e.args else type(e).__name__)
+            self._cant_read(e)
             return
         self.unread = ""
         if not self.loaded:
@@ -456,8 +458,21 @@ class SigintTUI(Switching):
         self._draw_home()
         self._status("t/f/k label  ·  e explain  ·  ? keys")
 
-    def _cant_read(self, why: str) -> None:
+    def _reread(self, load: Callable[[], None]) -> bool:
+        """Read one list again after a key; whether that worked. When it didn't, the list stays and the status line says why."""
+        if self.unread:  # back after a failure: every page is behind, not only this list
+            self.action_refresh()
+            return not self.unread
+        try:
+            load()
+        except Exception as e:
+            self._cant_read(e)
+            return False
+        return True
+
+    def _cant_read(self, e: Exception) -> None:
         """Say that nothing could be read, and why. Every page says it when nothing was read before either."""
+        why = str(e.args[0]) if e.args else type(e).__name__
         self.unread = why if why.startswith("can't reach") else f"can't read {self.url if self.remote else 'the state'}: {why}"
         if not self.loaded:
             said = Text(self.unread, BAD)
@@ -469,6 +484,7 @@ class SigintTUI(Switching):
         t = self.query_one("#alerts-table", DataTable)
         keep = t.cursor_row
         self.events = self.ops.events(open_only=self.open_only, severity=self.min_sev)
+        self.filtered = self.open_only, self.min_sev
         t.clear()
         self._event_rows()
         if self.events:
@@ -552,7 +568,11 @@ class SigintTUI(Switching):
 
         src = self.last_source
         if not src:  # an asset onboarded from a historian remembers where
-            refs = [(a.source or {}).get("ref") for a in self.ops.assets()]
+            try:
+                refs = [(a.source or {}).get("ref") for a in self.ops.assets()]
+            except Exception as e:
+                self._cant_read(e)
+                return
             src = next((r[5:] if r.startswith("file:") else r for r in refs if r), "")
         self.push_screen(ScheduleScreen(src, self.last_every), lambda _r: self._back_to_main())
 
@@ -563,9 +583,9 @@ class SigintTUI(Switching):
 
         if self.remote:
             return "the server runs its own scheduler: sigint serve --source URL"
-        if not any(runnable(a) for a in self.ops.assets()):
-            return "no active assets yet: press n to onboard some first"
         try:
+            if not any(runnable(a) for a in self.ops.assets()):
+                return "no active assets yet: press n to onboard some first"
             sinks = self.ops._sinks()
             runner = Runner.from_url(self.url, source, every=every, sinks=[s for _, s in sinks] or None)
             runner.events.load_book()
@@ -691,10 +711,10 @@ class SigintTUI(Switching):
             return
         try:
             self.ops.set_status(aid, status)
-            self._load_assets()
         except Exception as e:
             self._status(f"can't: {e.args[0] if e.args else type(e).__name__}")
             return
+        self._reread(self._load_assets)
         self._status(f"{aid} {'approved: active' if status == 'active' else 'paused'}")
 
     def action_remove_asset(self) -> None:
@@ -752,19 +772,23 @@ class SigintTUI(Switching):
         except Exception as e:
             self._status(f"can't label it: {e.args[0] if e.args else type(e).__name__}")
             return
-        self._load_alerts()
+        self._reread(self._load_alerts)
         word = {"true": "real", "false": "a false alarm", "known": "expected", "clear": "unlabelled"}[label]
         self._status(f"{rec.id[:7]} marked {word}")
 
     def action_toggle_open(self) -> None:
-        self.open_only = not self.open_only
-        self._load_alerts()
-        self._status()
+        self._filter(not self.open_only, self.min_sev)
 
     def action_cycle_severity(self) -> None:
-        self.min_sev = {None: "warning", "warning": "critical", "critical": None}[self.min_sev]
-        self._load_alerts()
-        self._status()
+        self._filter(self.open_only, {None: "warning", "warning": "critical", "critical": None}[self.min_sev])
+
+    def _filter(self, open_only: bool, min_sev: str | None) -> None:
+        """Show only these alerts, or keep the ones shown, and their filter, when they can't be read."""
+        self.open_only, self.min_sev = open_only, min_sev
+        if self._reread(self._load_alerts):
+            self._status()
+        else:
+            self.open_only, self.min_sev = self.filtered  # the list's own: it can have been read and the assets not
 
     def action_explain(self) -> None:
         self.query_one("#alert-scroll").focus()

@@ -3,6 +3,7 @@
 import asyncio
 import html
 import threading
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -424,6 +425,62 @@ def test_console_asset_actions_and_sinks(site, tmp_path):
 
     res, tab = _run(drive())
     assert [r["delivered"] for r in res] == [True] and sink.exists() and tab == "runs"
+
+
+def test_no_key_ends_the_console_while_the_server_is_away(site, tmp_path, monkeypatch):
+    pytest.importorskip("textual")
+    from sigint.tui import SigintTUI
+
+    url = f"sqlite:///{tmp_path}/state.db"
+    reg, store = AssetRegistry.from_url(url), make_store(url)
+    onboard(site["data"].loc[:"2026-01-20"], reg, store)
+
+    async def drive():
+        app = SigintTUI(url, refresh=0, splash=False, tab="alerts")
+        async with app.run_test(size=(140, 46)) as pilot:
+            assert await _wait(pilot, lambda: app.loaded)
+            said = lambda: str(app.query_one("#status").render())  # noqa: E731
+            app.events = events = [SimpleNamespace(id="e1", asset="ESP-01")]
+            labeled: list = []
+            away = True
+
+            def read(*_, **__):
+                if away:
+                    raise ValueError("can't reach the server")
+                return []
+
+            def no_assets():
+                raise ValueError("can't reach the server")
+
+            monkeypatch.setattr(app.ops, "label", lambda *a: labeled.append(a))
+            monkeypatch.setattr(app.ops, "events", read)
+            for key in ("t", "o", "s", "o"):  # the first is saved, and only reading the list again fails
+                await pilot.press(key)
+                await pilot.pause(0.05)
+                assert "can't reach the server" in said(), key
+                assert app.events is events and (app.open_only, app.min_sev) == (False, None), key
+            assert labeled == [("e1", "true")]
+
+            away = False
+            await pilot.press("o")
+            await pilot.pause(0.05)
+            assert app.open_only and "can't reach" not in said() and "filter: open only" in said()
+
+            monkeypatch.setattr(app.ops, "assets", no_assets)
+            await pilot.press("3", "z")
+            await pilot.pause(0.05)
+            assert "ESP-01 paused" in said() and "can't reach the server" in said()
+            assert AssetRegistry.from_url(url).get("ESP-01").status == "paused"
+
+            await pilot.press("p")  # it looks for the source in the assets
+            await pilot.pause(0.05)
+            assert len(app.screen_stack) == 1 and "can't reach the server" in said()
+            assert "can't reach the server" in (app.start_scheduler("lake.csv", "15min") or "")
+            await pilot.press("2", "o")  # the alerts are read, and the assets still aren't
+            await pilot.pause(0.05)
+            assert "can't reach the server" in said() and app.open_only == app.filtered[0] is False
+
+    _run(drive())
 
 
 def test_assets_puts_a_problem_first_and_stays_on_the_asset(site, tmp_path):

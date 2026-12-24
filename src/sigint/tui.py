@@ -4,7 +4,8 @@
 
 It opens on a splash of the ``sigint`` banner (any key skips it), then four tabs:
 
-* **Home**: the banner, the site at a glance (assets, runner, events, what needs attention) and the latest events.
+* **Home**: what needs a look, worst first, each line a way to its tab; the site at a glance (assets, runner, events)
+  and the latest events.
 * **Alerts**: events from the event log; the highlighted one is charted and explained below. ``t`` / ``f`` / ``k``
   label it real, false alarm or expected (``u`` clears), ``o`` shows only open events, ``s`` cycles the minimum
   severity.
@@ -46,6 +47,7 @@ from textual.theme import Theme as TextualTheme
 from textual.widgets import DataTable, Footer, Header, Static, TabbedContent, TabPane
 
 from .console import ACCENT, ACCENT_SOFT, BAD, CANVAS, DIM, GOOD, INK, LINE, NARROW, PANEL, THEME, WARN
+from .panels import looks, needs
 from .switcher import Switching
 
 # The shared areed145 dark tokens as a Textual theme, so Textual's own parts (the footer's keys, the tab underline,
@@ -150,11 +152,14 @@ COLUMNS = {
 }
 FOCUS = {"home": "#home-scroll", "alerts": "#alerts-table", "assets": "#assets-table", "runs": "#runs-scroll"}
 TABS = list(FOCUS)
+# the actions that aren't for every tab, with the tab they are for ("" where it is more than the tab that decides)
+ON_TABS = {"label": "alerts", "toggle_open": "alerts", "cycle_severity": "alerts", "explain": "alerts", "asset_status": "assets",
+           "remove_asset": "assets", "test_sinks": "runs", "explore": "", "scheduler": ""}
 MOVED = {"health": "assets", "sinks": "runs", "detectors": "home"}  # tabs there used to be, and where to go now
 
 HELP = f"""[b {ACCENT}]Keys[/]
 
-  [b]1 2 3 4[/]      Home, Alerts, Assets, Runs
+  [b]1 2 3 4[/]      Home, Alerts, Assets, Runs; [b]\\[[/] and [b]][/] step
   [b]↑ ↓ PgUp PgDn[/] move in the list
   [b]enter[/]        jump to the detail pane (tab or esc to come back)
   [b]r[/]            refresh now
@@ -167,7 +172,7 @@ HELP = f"""[b {ACCENT}]Keys[/]
   [b {ACCENT}]Alerts[/]
   [b]t[/] real   [b]f[/] false alarm   [b]k[/] expected   [b]u[/] clear label
   [b]o[/]          only open events
-  [b]s[/]          minimum severity: any, medium, high
+  [b]s[/]          minimum severity: any, warning, critical
   [b]e[/]          jump to the explanation below the list
 
   [b {ACCENT}]Assets[/]
@@ -258,6 +263,7 @@ class SplashScreen(ModalScreen):
 
 class SigintTUI(Switching):
     TITLE = "sigint"
+    ENABLE_COMMAND_PALETTE = False
     CSS = f"""
     Screen {{ background: {CANVAS}; }}
     Header {{ background: {PANEL}; color: {ACCENT}; }}
@@ -278,27 +284,29 @@ class SigintTUI(Switching):
     #status {{ height: 1; padding: 0 1; background: {PANEL}; color: {DIM}; }}
     """
     BINDINGS = [
-        Binding("q", "quit", "quit"),
-        Binding("question_mark", "help", "keys"),
-        Binding("1", "tab('home')", "home"),
-        Binding("2", "tab('alerts')", "alerts"),
-        Binding("3", "tab('assets')", "assets"),
-        Binding("4", "tab('runs')", "runs"),
+        Binding("t", "label('true')", "real"),
+        Binding("f", "label('false')", "false alarm"),
+        Binding("k", "label('known')", "expected"),
+        Binding("u", "label('clear')", "clear label"),
+        Binding("o", "toggle_open", "open only"),
+        Binding("s", "cycle_severity", "severity"),
+        Binding("e", "explain", "explain"),
+        Binding("a", "asset_status('active')", "approve"),
+        Binding("z", "asset_status('paused')", "pause"),
+        Binding("delete", "remove_asset", "remove"),
+        Binding("T", "test_sinks", "test sinks"),
         Binding("x", "explore", "explore"),
-        Binding("r", "refresh", "refresh"),
         Binding("n", "onboard", "onboard"),
         Binding("p", "scheduler", "schedule"),
-        Binding("t", "label('true')", "real", show=False),
-        Binding("f", "label('false')", "false alarm", show=False),
-        Binding("k", "label('known')", "expected", show=False),
-        Binding("u", "label('clear')", "clear label", show=False),
-        Binding("o", "toggle_open", "open only", show=False),
-        Binding("s", "cycle_severity", "severity", show=False),
-        Binding("e", "explain", "explain", show=False),
-        Binding("a", "asset_status('active')", "approve", show=False),
-        Binding("z", "asset_status('paused')", "pause", show=False),
-        Binding("delete", "remove_asset", "remove", show=False),
-        Binding("T", "test_sinks", "test sinks", show=False),
+        Binding("r", "refresh", "refresh"),
+        Binding("question_mark", "help", "keys"),
+        Binding("q", "quit", "quit"),
+        Binding("1", "tab('home')", "home", show=False),
+        Binding("2", "tab('alerts')", "alerts", show=False),
+        Binding("3", "tab('assets')", "assets", show=False),
+        Binding("4", "tab('runs')", "runs", show=False),
+        Binding("left_square_bracket", "step(-1)", "tab before", show=False),
+        Binding("right_square_bracket", "step(1)", "tab after", show=False),
     ]
 
     def __init__(self, state_url: str | None = None, file: str | None = None, source: str | None = None,
@@ -329,6 +337,9 @@ class SigintTUI(Switching):
         self.filtered: tuple[bool, str | None] = False, None  # what the alerts shown were read with
         self.loaded = False  # whether anything was read yet
         self.unread = ""  # why the last read failed, or "" when it didn't
+        self.needs: list[tuple[str, Text]] = []  # what Home says needs a look, each with the tab that has it
+        self.health: dict = {}
+        self.opened: list = []  # the open events
 
     @property
     def remote(self) -> bool:
@@ -340,10 +351,11 @@ class SigintTUI(Switching):
 
     # ------------------------------------------------------------------ layout
     def compose(self) -> ComposeResult:
-        yield Header(show_clock=True)
+        yield Header(icon="")
         with TabbedContent(initial=self.first_tab, id="tabs"):
             with TabPane("1 Home", id="home"):
                 with VerticalScroll(id="home-scroll"):
+                    yield Static(id="needs")
                     yield Panel(id="home-panel")
             with TabPane("2 Alerts", id="alerts"):
                 with Vertical():
@@ -362,11 +374,13 @@ class SigintTUI(Switching):
                     yield Panel(id="sinks-panel")
                     yield Panel(id="runs-panel")
         yield Static(id="status")
-        yield Footer()
+        yield Footer(show_command_palette=False)
 
     def on_mount(self) -> None:
         self.sub_title = self._where()
         self._lay_out(self.size.width)
+        if self.is_web:  # a page starts without the focus, and the footer would hide the list's keys
+            self.call_after_refresh(setattr, self, "app_focus", True)
         self.action_refresh()
         if self.every:
             self.set_interval(self.every, self.action_refresh)
@@ -390,25 +404,30 @@ class SigintTUI(Switching):
         if narrow == self.narrow:
             return
         self.narrow = narrow
-        fill = {"alerts-table": self._event_rows, "assets-table": self._asset_rows}
-        for name, (wide, few) in COLUMNS.items():
-            t = self._list(name)
-            row = t.cursor_row
-            t.clear(columns=True)
-            for c in few if narrow else wide:
-                t.add_column(c, key=c)
-            fill[name]()
-            t.move_cursor(row=row)
+        for name, fill in (("alerts-table", self._event_rows), ("assets-table", self._asset_rows)):
+            row = self._list(name).cursor_row
+            fill()
+            self._list(name).move_cursor(row=row)
 
     def _list(self, name: str) -> DataTable:
         return self.screen_stack[0].query_one(f"#{name}", DataTable)  # also while a dialog covers it
 
-    def _row(self, name: str, cells: list, key: str) -> None:
-        """Add a row given every column's cell, keeping the columns this width shows. Text, never markup."""
+    def _fill(self, name: str, rows: dict[str, list]) -> None:
+        """Fill a list, each row's cells given for every column. It has the columns this width shows, without those that are
+        empty in every row. Text, never markup."""
         wide, few = COLUMNS[name]
-        if self.narrow:
-            cells = [cells[wide.index(c)] for c in few]
-        self._list(name).add_row(*(Text(c) if isinstance(c, str) else c for c in cells), key=key)
+        cells = {key: dict(zip(wide, (Text(c) if isinstance(c, str) else c for c in row))) for key, row in rows.items()}
+        columns = [c for c in (few if self.narrow else wide)
+                   if not rows or any(r[c].plain not in ("", "–") for r in cells.values())]
+        t = self._list(name)
+        if [k.value for k in t.columns] == columns:
+            t.clear()
+        else:
+            t.clear(columns=True)
+            for c in columns:
+                t.add_column(c, key=c)
+        for key, r in cells.items():
+            t.add_row(*(r[c] for c in columns), key=key)
 
     # ------------------------------------------------------------------ data
     def _status(self, msg: str = "") -> None:
@@ -421,9 +440,12 @@ class SigintTUI(Switching):
         if self.unread and self.remote:
             line = Text(self.unread, BAD)  # what the server does, and how much it holds, isn't known
         else:
-            line = self._sched_text()
+            n = len(self.needs)
+            says = f"{n} thing{'s' * (n != 1)} to look at" if n else "nothing needs you"
+            says = self.unread or (says if self.tab == "home" else f"{len(self.events)} events{filt}")
+            line = Text(says if self.loaded or self.unread else "reading", BAD if self.unread else ACCENT)
             line.append("  ·  ", DIM)
-            line.append(self.unread or f"{len(self.events)} events{filt}", BAD if self.unread else ACCENT)
+            line.append_text(self._sched_text())
         if msg:
             line.append("  ·  ", DIM)
             line.append(msg, DIM)
@@ -434,7 +456,31 @@ class SigintTUI(Switching):
             return super().check_action(action, parameters)  # from Explore and Onboard too: they are screens of their own
         if len(self.screen_stack) > 1 and action not in ("quit",):
             return False  # the main screen's keys sleep while onboarding or a dialog is open
+        if action in ON_TABS and not self._takes(action, parameters):
+            return False  # there is nothing here for it to act on, so it doesn't show
         return super().check_action(action, parameters)
+
+    @property
+    def tab(self) -> str:
+        return self.screen_stack[0].query_one("#tabs", TabbedContent).active
+
+    def _takes(self, action: str, parameters: tuple) -> bool:
+        """Whether a key does something on this tab, to the row it is on."""
+        if not self.screen_stack or not self.screen_stack[0].query("#tabs"):
+            return False  # the screen isn't there yet
+        if action == "scheduler":
+            return not self.remote  # the server runs its own
+        if action == "explore":
+            return self._selected_asset() is not None or bool(self.ops.file)
+        if self.tab != ON_TABS[action]:
+            return False
+        if action in ("label", "explain"):
+            rec = self._current()
+            return rec is not None and (parameters != ("clear",) or bool(rec.label))
+        if action in ("asset_status", "remove_asset"):
+            a = next((a for a in self.assets if a.id == self._selected_asset()), None)
+            return a is not None and (action == "remove_asset" or a.status != parameters[0])
+        return True
 
     def action_refresh(self) -> None:
         if len(self.screen_stack) > 1:
@@ -446,6 +492,7 @@ class SigintTUI(Switching):
                 self.server_sched = self.ops.scheduler()
             self._load_alerts()
             self._load_assets()
+            self._read_opened()
         except Exception as e:  # a server that went away: say so and keep the last lists
             self._cant_read(e)
             return
@@ -455,8 +502,9 @@ class SigintTUI(Switching):
             self.sub_title = self._where()
         self._draw_runs()
         self._draw_sinks()
+        self._draw_needs()
         self._draw_home()
-        self._status("t/f/k label  ·  e explain  ·  ? keys")
+        self._status()
 
     def _reread(self, load: Callable[[], None]) -> bool:
         """Read one list again after a key; whether that worked. When it didn't, the list stays and the status line says why."""
@@ -465,10 +513,20 @@ class SigintTUI(Switching):
             return not self.unread
         try:
             load()
+            self._read_opened()
         except Exception as e:
             self._cant_read(e)
             return False
+        self._draw_needs()  # Home says what the key changed
+        self._draw_home()
         return True
+
+    def _read_opened(self) -> None:
+        self.opened = self.ops.events(open_only=True)  # whatever the Alerts tab is filtered to
+
+    def _draw_needs(self) -> None:
+        self.needs = needs(self.health, self.opened, self._sched_error())
+        self.screen_stack[0].query_one("#needs", Static).update(looks(self.needs))
 
     def _cant_read(self, e: Exception) -> None:
         """Say that nothing could be read, and why. Every page says it when nothing was read before either."""
@@ -483,12 +541,13 @@ class SigintTUI(Switching):
     def _load_alerts(self) -> None:
         t = self.query_one("#alerts-table", DataTable)
         keep = t.cursor_row
+        held = self.events[keep].id if 0 <= keep < len(self.events) else None
         self.events = self.ops.events(open_only=self.open_only, severity=self.min_sev)
         self.filtered = self.open_only, self.min_sev
-        t.clear()
         self._event_rows()
-        if self.events:
-            t.move_cursor(row=min(keep, len(self.events) - 1))
+        if self.events:  # on the same alert wherever it is now, since t, f, k and u act on it
+            ids = [r.id for r in self.events]
+            t.move_cursor(row=ids.index(held) if held in ids else min(keep, len(ids) - 1))
             self._show_event(self.events[t.cursor_row])
         else:
             self.query_one("#alert-detail", Panel).show(
@@ -499,6 +558,7 @@ class SigintTUI(Switching):
         from .panels import _duration, _when
         from .termplot import fmt_num
 
+        rows: dict[str, list] = {}
         for r in self.events:
             peak = Text(fmt_num(r.peak_score), SEV_HEX.get(r.severity, ""))
             if r.threshold:
@@ -506,10 +566,12 @@ class SigintTUI(Switching):
             label = Text({"true": "real", "false": "false alarm", "known": "expected"}.get(r.label or "", "–"),
                          LABEL_HEX.get(r.label or "", DIM))
             state = Text("held back", DIM) if r.open and r.held else Text(r.state, f"bold {BAD}" if r.open else DIM)
-            self._row("alerts-table", [
+            rows[r.id] = [
                 Text(r.id[:7], ACCENT), r.asset, r.monitor, Text(f"● {r.severity}", SEV_HEX.get(r.severity, "")),
                 _when(r.start), _duration(r.duration), peak,
-                state, label], key=r.id)
+                state, label]
+        self._fill("alerts-table", rows)
+        self.refresh_bindings()  # which keys show depends on the row
 
     def _load_assets(self) -> None:
         from .panels import worst_first
@@ -518,11 +580,11 @@ class SigintTUI(Switching):
         row = t.cursor_row
         held = self.assets[row].id if 0 <= row < len(self.assets) else None
         by_id = {a.id: a for a in self.ops.assets()}
-        health = [h for h in worst_first(self.ops.health()["assets"]) if h["asset"] in by_id]
+        self.health = self.ops.health()
+        health = [h for h in worst_first(self.health["assets"]) if h["asset"] in by_id]
         self.asset_health = {h["asset"]: h for h in health}
         ids = [*self.asset_health, *(i for i in by_id if i not in self.asset_health)]
         self.assets = assets = [by_id[i] for i in ids]
-        t.clear()
         self._asset_rows()
         if assets:  # on the same asset wherever it is now, since a, z and delete act on it
             t.move_cursor(row=ids.index(held) if held in ids else min(row, len(ids) - 1))
@@ -534,15 +596,18 @@ class SigintTUI(Switching):
     def _asset_rows(self) -> None:
         from .panels import _when
 
+        rows: dict[str, list] = {}
         for a in self.assets:
             fitted = sum(m.status == "fitted" for m in a.monitors)
             h = self.asset_health.get(a.id) or {}
             state, n, day = h.get("state", "–"), h.get("open_events", 0), h.get("events_24h", 0)
-            self._row("assets-table", [
+            rows[a.id] = [
                 Text(a.id, ACCENT), Text(state, STATE_HEX.get(state, DIM)),
                 Text(a.status, {"active": ACCENT, "review": WARN}.get(a.status, DIM)), _when(h.get("last_data")),
                 Text(str(n), f"bold {BAD}" if n else DIM), Text(str(day), "" if day else DIM),
-                f"{fitted}/{len(a.monitors)}", a.template or "generic", _when((a.last_run or {}).get("at"))], key=a.id)
+                f"{fitted}/{len(a.monitors)}", a.template or "generic", _when((a.last_run or {}).get("at"))]
+        self._fill("assets-table", rows)
+        self.refresh_bindings()
 
     def _draw_home(self) -> None:
         self.query_one("#home-panel", Panel).fetch(self.ops, "home")
@@ -627,7 +692,20 @@ class SigintTUI(Switching):
     def _sched_failed(self, msg: str) -> None:
         if self.sched is not None:
             self.sched["error"] = msg
+            if self.health:
+                self._draw_needs()
         self._status(f"scheduler stopped: {msg}")
+
+    def _sched_error(self) -> str:
+        """Why the scheduler, the server's or this console's, isn't running as it should, or ""."""
+        if self.remote:
+            s = self.server_sched or {}
+            return str(s.get("error") or s["scheduler"]) if s.get("scheduler") in ("failed", "failing") else ""
+        s = self.sched or {}
+        if s.get("error"):
+            return str(s["error"])
+        runs = bool(s) and s["thread"].is_alive() and not s["stop"].is_set()
+        return str(s["runner"].error) if runs and s["runner"].failures else ""
 
     def _sched_text(self) -> Text:
         if self.remote:
@@ -751,6 +829,7 @@ class SigintTUI(Switching):
     @on(DataTable.RowHighlighted, "#alerts-table")
     def _alert_highlighted(self, ev: DataTable.RowHighlighted) -> None:
         rec = self._current()
+        self.refresh_bindings()
         if rec is not None:
             self._show_event(rec)
 
@@ -796,6 +875,7 @@ class SigintTUI(Switching):
     # ------------------------------------------------------------------ assets
     @on(DataTable.RowHighlighted, "#assets-table")
     def _asset_highlighted(self, ev: DataTable.RowHighlighted) -> None:
+        self.refresh_bindings()
         if ev.row_key is not None and ev.row_key.value:
             self._show_asset(ev.row_key.value)
 
@@ -815,6 +895,15 @@ class SigintTUI(Switching):
         self.query_one("#tabs", TabbedContent).active = tab
         self.query_one(FOCUS[tab]).focus()
 
+    def action_step(self, by: int) -> None:
+        self.action_tab(TABS[(TABS.index(self.tab) + by) % len(TABS)])
+
+    def action_look(self, tab: str) -> None:
+        """Open the tab that has the rows a line on Home is about: for alerts, the open ones."""
+        if tab == "alerts":
+            self._filter(True, None)
+        self.action_tab(tab)
+
     def action_detail(self) -> None:
         tab = self.query_one("#tabs", TabbedContent).active
         target = {"alerts": "#alert-scroll", "assets": "#asset-scroll"}.get(tab)
@@ -825,6 +914,9 @@ class SigintTUI(Switching):
     def _tab_activated(self, ev: TabbedContent.TabActivated) -> None:
         pane = ev.pane.id if ev.pane is not None else None
         target = FOCUS.get(pane)
+        self.refresh_bindings()
+        if self.loaded or self.unread:
+            self._status()
         if self.is_web and pane:
             self.open_url(f"#{pane}", new_tab=False)  # the page puts it in its address (static/terminal.html)
         if target and not (self.focused and ev.pane in self.focused.ancestors):

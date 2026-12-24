@@ -243,7 +243,7 @@ def test_console_says_only_that_it_could_not_read_the_server(site, monkeypatch):
                 assert says(f"#{page}") == why, page
             app.ops.key = "k3y"
             await pilot.press("r")
-            assert await _wait(pilot, lambda: "events" in says("#status") and why not in says("#home-panel"))
+            assert await _wait(pilot, lambda: "to look at" in says("#status") and why not in says("#home-panel"))
             assert "(?)" not in app.sub_title
             app.ops.key = "bad"  # what was read stays, and the status line doesn't vouch for it
             await pilot.press("r")

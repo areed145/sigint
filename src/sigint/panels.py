@@ -15,11 +15,12 @@ import numpy as np
 import pandas as pd
 from rich.console import Group
 from rich.rule import Rule
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
 from . import termplot as tp
-from .console import ACCENT, CHART, CONTACT, DIM, INK, LINE, PANEL, WARN, _duration
+from .console import ACCENT, BAD, CHART, CONTACT, DIM, GOOD, INK, LINE, PANEL, WARN, _duration
 
 SEV_STYLE = {"critical": f"bold {CONTACT}", "warning": WARN, "info": ACCENT}
 SEV_MARK = {"critical": "●", "warning": "●", "info": "●"}
@@ -437,8 +438,9 @@ def health_view(h: dict, width: int = 120, assets: bool = True) -> Group:
 
 # ---------------------------------------------------------------------------- home
 def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest: int = 6, keys: bool = True) -> Group:
-    """The console's front page: the banner, then the site at a glance (assets, runner, events) and the latest
-    events. ``h`` is :func:`sigint.incidents.health`, ``recs`` the event log's records (any order)."""
+    """The site at a glance (assets, runner, events) and the latest events. ``h`` is :func:`sigint.incidents.health`,
+    ``recs`` the event log's records (any order). The console draws :func:`needs` above it. Without ``keys``, for a page,
+    the banner is above it."""
     from .console import banner, no_password, only
 
     s = h["scheduler"]
@@ -494,7 +496,7 @@ def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest
     if attention:
         g.add_row("attention", Text(",  ".join(f"{a['asset']} {a['state']}" for a in attention[:8])
                                     + ("  …" if len(attention) > 8 else ""), "sig.warn"))
-    parts: list[Any] = [banner(width=width), Rule(style=DIM), g, Text("")]
+    parts: list[Any] = [*([] if keys else [banner(width=width), Rule(style=DIM)]), g, Text("")]
     newest = sorted(recs, key=lambda r: (_ts(r.start) or now), reverse=True)[:latest]
     if newest:
         t = Table(header_style="sig.key", border_style=DIM, title="Latest events", title_style="sig.title",
@@ -506,10 +508,55 @@ def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest
                       _duration(r.duration), state_text(r),
                       label_text(r.label))
         parts.append(only(t, width, "asset", "severity", "start"))
-    if keys:
-        parts.append(Text("\nn onboard  ·  p schedule  ·  x explore  ·  2 alerts  ·  3 assets  ·  4 runs  ·  "
-                          "? keys  ·  q quit", "sig.dim"))
     return Group(*parts)
+
+
+def needs(h: dict, open_events: list, scheduler_error: str = "") -> list[tuple[str, Text]]:
+    """What needs a person, worst first, each with the console's tab that has its rows ("" when none has). ``h`` is
+    :func:`sigint.incidents.health`, ``open_events`` the open events, and ``scheduler_error`` why the scheduler can't run."""
+    assets, s = h["assets"], h["scheduler"]
+    bad: list[tuple[str, Text]] = []
+    warn: list[tuple[str, Text]] = []
+
+    def many(n: int, one: str, more: str) -> str:
+        return f"{n} {one if n == 1 else more}"
+
+    if scheduler_error:
+        bad.append(("runs", Text(f"the scheduler is failing: {scheduler_error}", BAD)))
+    if s.get("missed"):
+        bad.append(("runs", Text(f"the runner is late: {many(s['missed'], 'run', 'runs')} missed", BAD)))
+    # not one held back, nor one nobody is told of (a trial's), nor one a person has said is no problem
+    alerts = [e for e in open_events if not e.held and e.sent and e.label not in ("false", "known")]
+    critical = sum(e.severity == "critical" for e in alerts)
+    if critical:
+        bad.append(("alerts", Text(many(critical, "critical alert is open", "critical alerts are open"), BAD)))
+    if other := len(alerts) - critical:
+        warn.append(("alerts", Text(many(other, "alert is open", "alerts are open"), WARN)))
+    for state, one, more in (("read failing", "can't be read", "can't be read"), ("run failing", "fails to run", "fail to run"),
+                             ("monitor errors", "has monitor errors", "have monitor errors"),
+                             ("stale", "has no new data", "have no new data"),
+                             ("waiting for data", "is waiting for its first data", "are waiting for their first data")):
+        ids = [a["asset"] for a in assets if a["state"] == state and (a["status"] != "review" or state != "waiting for data")]
+        if ids:
+            late = state in ("stale", "waiting for data")
+            says = f"{ids[0]} {one}" if len(ids) == 1 else f"{len(ids)} assets {more}"
+            (warn if late else bad).append(("assets", Text(says, WARN if late else BAD)))
+    if n := sum(a["status"] == "review" for a in assets):
+        warn.append(("assets", Text(many(n, "asset waits for approval", "assets wait for approval"), WARN)))
+    if not assets:
+        warn.append(("", Text("nothing is watched yet: n onboards the first assets", WARN)))
+    elif not s.get("last"):
+        warn.append(("runs", Text("nothing has run yet, so nothing is watched", WARN)))
+    return bad + warn
+
+
+def looks(todo: list[tuple[str, Text]]) -> Group:
+    """What needs a person, a line each. One that a tab has is a link to it, in a link's own color."""
+    out = [Text("Needs a look", f"bold {INK}")]
+    for tab, says in todo:
+        go = Style(meta={"@click": f"app.look({tab!r})"}) if tab else Style.parse(str(says.style))
+        out.append(Text.assemble(("● ", str(says.style)), (says.plain, go)))
+    return Group(*out, *([] if todo else [Text("nothing", GOOD)]), Text(""))
 
 
 # ---------------------------------------------------------------------------- tuning

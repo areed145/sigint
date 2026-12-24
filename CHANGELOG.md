@@ -104,6 +104,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   where its own tags have a value, so a limit's `on_delay` is met by a sparse SCADA poll instead of never.
 ### Changed
 
+- The terminal console's Home starts with what needs a look, worst first and without the banner: a scheduler that fails or is late,
+  open alerts, and assets with a problem or waiting for approval. A click or tap on a line opens its tab. The status line says how many
+  there are, the footer has only the keys that do something here, `[` and `]` go to the tab before and after, and a column with nothing
+  in it isn't shown. `sigint ops view home` has no banner either. Alerts stays on its alert when a new one comes, so a label goes to
+  the one you were reading (#119).
 - The terminal console has four tabs instead of seven: Home, Alerts, Assets and Runs. Assets says how each asset is, with the ones
   that have a problem first. The scheduler and the sinks are on Runs, where `T` sends the test alert. The list of detectors is in the
   docs and in `sigint ops view detectors`. Old names for `--tab` and in addresses still work (#116).

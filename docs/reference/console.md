@@ -44,8 +44,14 @@ went quiet the day before and one well's reads failed in the last run, so there 
 
 ## Home
 
-It opens on the `sigint` banner for a moment (any key skips it; `--no-splash` turns it off), then on **Home**: the
-site at a glance (assets, runner, health, events, what needs attention) and the latest events.
+It opens on the `sigint` banner for a moment (any key skips it; `--no-splash` turns it off), then on **Home**. It
+starts with **Needs a look**, worst first: a scheduler that fails or is late, open alerts, assets that can't be read, have
+no new data or wait for approval. A click or tap on a line opens the tab that has its rows. Below are the site at a glance
+(assets, runner, health, events) and the latest events.
+
+The status line says how many things need a look, or on another tab how many events are listed, and what the scheduler
+does. When nothing can be read it says why. The footer has only the keys that do something on this tab, to the row you are
+on; `?` shows them all. `[` and `]` go to the tab before and after. A column with nothing in any row isn't shown.
 
 ![The console: home](../assets/cli/console-home.svg)
 

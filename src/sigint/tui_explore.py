@@ -50,10 +50,10 @@ class ExploreScreen(Screen):
     BINDINGS = [
         Binding("escape", "back", "back"),
         Binding("q", "back", "back", show=False),
-        Binding("1", "tab('chart')", "chart"),
-        Binding("2", "tab('profile')", "profile"),
-        Binding("3", "tab('discover')", "discover"),
-        Binding("4", "tab('tune')", "tune"),
+        Binding("1", "tab('chart')", "chart", show=False),
+        Binding("2", "tab('profile')", "profile", show=False),
+        Binding("3", "tab('discover')", "discover", show=False),
+        Binding("4", "tab('tune')", "tune", show=False),
         Binding("m", "mode", "layout"),
         Binding("c", "scores", "scores"),
         Binding("d", "detector", "detector"),
@@ -81,14 +81,14 @@ class ExploreScreen(Screen):
         return self.asset_id or self.file or "data"
 
     def compose(self) -> ComposeResult:
-        yield Header(show_clock=True)
+        yield Header(icon="")
         with TabbedContent(initial="ex-chart", id="ex-tabs"):
             for i, t in enumerate(TABS, 1):
                 with TabPane(f"{i} {t.title()}", id=f"ex-{t}"):
                     with VerticalScroll(id=f"ex-{t}-scroll"):
                         yield Panel(id=f"ex-{t}-panel")
         yield Static(id="ex-status")
-        yield Footer()
+        yield Footer(show_command_palette=False)
 
     def on_mount(self) -> None:
         self.sub_title = f"explore · {self.title_text}"

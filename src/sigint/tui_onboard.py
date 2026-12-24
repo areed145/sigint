@@ -90,7 +90,7 @@ class OnboardScreen(Screen):
 
     def compose(self) -> ComposeResult:
         src, hier, since = self.defaults
-        yield Header(show_clock=True)
+        yield Header(icon="")
         yield Static(id="ob-step")
         with ContentSwitcher(initial="step-source", id="ob-switch"):
             with VerticalScroll(id="step-source"):
@@ -119,7 +119,7 @@ class OnboardScreen(Screen):
                 with Horizontal(classes="ob-buttons"):
                     yield Button("Start scheduling  (p)", id="ob-sched", variant="success", disabled=True)
                     yield Button("Done  (esc)", id="ob-done")
-        yield Footer()
+        yield Footer(show_command_palette=False)
 
     def on_mount(self) -> None:
         self.app.sub_title = "onboarding"

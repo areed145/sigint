@@ -44,8 +44,8 @@ Severity comes from the peak score relative to the threshold: under 2× is info,
 
 Outside Python, sinks are URLs (`teams+https://…`, `jsonl:alerts.jsonl`, `mqtt://host/topic`…): pass them to
 `sigint serve --sink` (or the console's `--sink`) to forward every event the scheduled monitors open, escalate or
-close, and check them with `T` on the console's Sinks tab. See
-[The console](../reference/console.md#sinks-check-that-alerts-arrive).
+close, and check them with `T` on the console's Runs tab. See
+[The console](../reference/console.md#check-that-alerts-arrive).
 
 ## The event log and labels
 

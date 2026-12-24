@@ -63,14 +63,14 @@ def build_parser() -> argparse.ArgumentParser:
         prog="sigint", formatter_class=fmt,
         description="Anomaly detection for industrial historian data. Run `sigint` for the keyboard console, or "
                     "`sigint serve` to run headless.",
-        epilog="Console keys: 1-7 tabs, n onboard, p scheduler, x explore, ? help, q quit. "
+        epilog="Console keys: 1-4 tabs, n onboard, p scheduler, x explore, ? help, q quit. "
                "Docs: https://areed145.github.io/sigint/")
     ap.add_argument("-V", "--version", action="version", version=f"sigint {__version__}")
     con = ap.add_argument_group("console (the default)")
     con.add_argument("--state", default=None, help=STATE_HELP)
     con.add_argument("--file", help="CSV/Parquet to chart and explore (default: the file each asset was onboarded from)")
     con.add_argument("--source", help=SRC_HELP + "; for charts, and the default for onboarding and the scheduler")
-    con.add_argument("--sink", action="append", help=SINK_HELP + "; used by the console's scheduler and Sinks tab")
+    con.add_argument("--sink", action="append", help=SINK_HELP + "; used by the console's scheduler and Runs tab")
     con.add_argument("--sinks", help="YAML file: sinks: [{name: ops-teams, url: teams+https://...}, ...]")
     con.add_argument("--refresh", type=float, default=30.0, help="seconds between automatic refreshes (default 30)")
     con.add_argument("--no-splash", action="store_true", help="skip the banner at launch")
@@ -78,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
                      help="drive a running `sigint serve` at URL instead of a local state store (env SIGINT_CONNECT)")
     con.add_argument("--api-key", help="API key for --url (default env SIGINT_API_KEY)")
     con.add_argument("--tab", metavar="NAME", default="home",
-                     help="open on this tab: home, alerts, health, assets, runs, sinks or detectors")
+                     help="open on this tab: home, alerts, assets or runs")
 
     sub = ap.add_subparsers(dest="cmd", metavar="<command>", title="commands")
     s = sub.add_parser("serve", formatter_class=fmt,
@@ -181,17 +181,17 @@ def console(a) -> int:
     from .headless import state_url
 
     try:
-        from .tui import FOCUS, run_tui
+        from .tui import MOVED, TABS, run_tui
     except ImportError as e:  # pragma: no cover - optional dependency
         from .console import console as con
 
         con.print(f"[sig.bad]the console needs Textual:[/] pip install 'sigint-ops[tui]'  ({e}). "
                   "To run headless instead: sigint serve")
         return 1
-    if a.tab not in FOCUS:
+    if a.tab not in (*TABS, *MOVED):
         from .console import console as con
 
-        con.print(f"[sig.bad]no tab {a.tab}:[/] there are {', '.join(FOCUS)}")
+        con.print(f"[sig.bad]no tab {a.tab}:[/] there are {', '.join(TABS)}")
         return 2
     ops = None
     connect = a.connect or os.environ.get("SIGINT_CONNECT")

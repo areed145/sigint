@@ -263,7 +263,7 @@ class Runner:
     include_review: also run assets waiting for review.
     keep_runs:     run-log entries kept.
     events:        an :class:`~sigint.events.EventLog` to keep every event in (``from_url`` uses the state store's).
-    every:         the cadence, recorded in the run log so the Health tab can tell when a run is overdue.
+    every:         the cadence, recorded in the run log so the Runs tab can tell when a run is overdue.
     lease_ttl:     seconds an asset stays claimed while it runs. Each asset is claimed on the monitor store
                    before it is read, so two runners sharing a store (the console's scheduler and
                    ``sigint serve``, or two hosts on one Redis) never run the same asset at once and overwrite

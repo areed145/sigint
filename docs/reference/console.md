@@ -14,11 +14,8 @@ It runs in the terminal and over SSH, with no server or browser, [in the browser
 | [`1` Home](#home) | How is the site doing, and what needs attention? |
 | [`2` Alerts](#alerts-what-fired-and-why) | What fired, where and when? What did the tags do, and which moved first? |
 | [`t` `f` `k` on an alert](#tell-sigint-what-was-real) | This one was real, a false alarm, or expected: remember that |
-| [`3` Health](#health-is-the-runner-keeping-up) | Is the scheduler on time? Which assets are stale, lagging or failing? |
-| [`4` Assets](#assets) | What is monitored, how, and is each asset approved? |
-| [`5` Runs](#runs) | What did each scheduled run read, find and fail on? |
-| [`6` Sinks](#sinks-check-that-alerts-arrive) | Does a test alert reach Teams, Slack, the file share or the bus? |
-| [`7` Detectors](#detectors) | What detectors are there, and how stable is each module? |
+| [`3` Assets](#assets) | Which assets are stale or failing? What is monitored, how, and is each asset approved? |
+| [`4` Runs](#runs-is-the-runner-keeping-up) | Is the scheduler on time? What did each run read, find and fail on? Do alerts reach Teams, Slack or the bus? |
 | [`x` Explore](#explore-charts-profile-discovery-and-tuning) | What do the tags look like? How does the process hang together? Which threshold? |
 | [`n` and `p`](#starting-from-nothing) | Onboard assets, then start the scheduler |
 
@@ -31,7 +28,8 @@ stays at `/ui`, and `/web` goes there.
 - **Signing in.** With `SIGINT_API_KEY` set, a browser is asked for it once and remembers it for 30 days, in a cookie
   that opens the console and nothing else. `--no-console-sign-in` opens it without asking: anyone who can reach the
   port can then onboard, label, tune and remove assets in it.
-- **A link to a tab** is the address with its name, such as `http://<host>:8000/#alerts`.
+- **A link to a tab** is the address with its name, such as `http://<host>:8000/#alerts`. Old tab names still work:
+  `#health` opens Assets, `#sinks` opens Runs and `#detectors` opens Home.
 - **On a phone,** tap a tab, a row or a key, swipe to scroll, and use the row of keys below the screen. The lists show
   fewer columns; the rest is in the detail below them.
 
@@ -42,7 +40,7 @@ WebSocket `/terminal/ws` for the screen; neither is an API for other programs.
 ![The console's Assets tab in a phone's browser](../assets/screens/console-phone.png){ width="320" }
 
 The screenshots are real runs on the simulated ESP pad, scheduled every 6 hours for three weeks. One well's feed
-went quiet the day before and one well's reads failed in the last run, so the health view has something to show.
+went quiet the day before and one well's reads failed in the last run, so there is something to show.
 
 ## Home
 
@@ -93,28 +91,20 @@ clears the label. A label is feedback on Sigint's judgment, not an acknowledgeme
 monitor that raised it, where [Explore's Tune tab](#tune) and `Monitor.tune_threshold()` use it to keep real events
 above the threshold and false alarms below it.
 
-## Health: is the runner keeping up
-
-![The console: health](../assets/cli/console-health.svg)
-
-**Health** reads the run log, the registry and the event log, and refreshes every 30 seconds (`--refresh`):
-
-- **The scheduler line** says whether runs are on time against their cadence. When it is late, the line says how many
-  runs it has missed. Below it are the time each recent run took and the events each one found.
-- **Each asset** gets a state: `ok`, `stale` (no data for 6 h), `read failing` (the last read raised, with the
-  error), `run failing` (an unexpected error stopped the asset's last run, with the error), `monitor errors`, `waiting for data` or `paused`. The lag bar is the time since the source last returned
-  data, and turns red past the stale limit. `rows` is what the last run read. `open` and `24h` count events.
-
-Problem assets sort to the top. It shows the same whether the scheduler runs in this console or in a headless
-`sigint serve` writing to the same state.
-
 ## Assets
 
 ![The console: assets](../assets/cli/console-assets.svg)
 
-**Assets** lists the registry: status, template, tags, fitted monitors, the last run and its events. The highlighted
-asset's detail below has a sparkline per tag over its recent data, its monitors with their detectors and thresholds,
-the methods that apply to it, and its discovery and mapping-QC notes.
+**Assets** has a row for each asset, the ones with a problem at the top: how it is, whether it is approved, when its data
+ends, its open events and those of the last 24 hours, its fitted monitors, its template and its last run.
+
+The **health** column says `ok`, `stale` (no data for 6 h), `read failing` (the last read raised), `run failing` (an
+unexpected error stopped the asset's last run), `monitor errors`, `waiting for data` or `paused`. It shows the same
+whether the scheduler runs in this console or in a headless `sigint serve` writing to the same state.
+
+Below the list are the highlighted asset's health and the error if its last read or run failed, a sparkline per tag over
+its recent data, its monitors with their detectors and thresholds, the methods that apply to it, and its discovery and
+mapping-QC notes.
 
 | Key | Does |
 |---|---|
@@ -123,18 +113,21 @@ the methods that apply to it, and its discovery and mapping-QC notes.
 | `delete` | Remove it and its monitors' state, after a `y` to confirm (its events stay in the log) |
 | `x` | [Explore](#explore-charts-profile-discovery-and-tuning) it |
 
-## Runs
+## Runs: is the runner keeping up
 
 ![The console: runs](../assets/cli/console-runs.svg)
 
-**Runs** is the run log: when each scheduled run started, how long it took, how many assets it ran, the rows it read,
-the events it found, and which assets were stale or failed.
+**Runs** has three parts:
 
-## Sinks: check that alerts arrive
+- **The scheduler:** whether runs are on time against their cadence and, when it is late, how many it has missed. Below it
+  are the time each recent run took and the events each one found.
+- **The sinks:** where events are forwarded.
+- **The run log:** when each scheduled run started, how long it took, how many assets it ran, the rows it read, the events
+  it found, and which assets were stale or failed.
 
-![The console: sinks](../assets/cli/console-sinks.svg)
+### Check that alerts arrive
 
-**Sinks** lists where events are forwarded, from `--sink` (repeatable), `--sinks FILE` or `SIGINT_SINKS`. `T` sends
+Sinks come from `--sink` (repeatable), `--sinks FILE` or `SIGINT_SINKS`. On this tab, `T` sends
 one test alert (`kind: test`, `severity: info`, so receivers can filter it) through each sink and reports delivery, the
 time it took and the error. Webhook paths carry their secret, so they are cut from the screen.
 
@@ -148,15 +141,6 @@ time it took and the error. Webhook paths carry their secret, so they are cut fr
 
 `--sinks sinks.yaml` reads a list (`sinks: [{name: ops-teams, url: "teams+https://…"}]`). The same URLs go to
 `sigint serve --sink` for a headless deployment.
-
-## Detectors
-
-![The console: detectors](../assets/cli/console-detectors.svg)
-
-**Detectors** lists every detector: how it works, whether it scores one tag (`uni`) or all of them together (`multi`)
-and so catches broken relationships, and whether it learns from known-good history first. Below it, every module is
-marked stable, beta or experimental (see [Module stability](stability.md)). The
-[detector reference](detectors.md) has the parameters.
 
 ## Explore: charts, profile, discovery and tuning
 
@@ -252,13 +236,13 @@ setting; nothing on the plant changes. On a plain `--file`, Tune back-tests the 
 
 | Key | Does |
 |---|---|
-| `1` … `7` | Home, Alerts, Health, Assets, Runs, Sinks, Detectors |
+| `1` … `4` | Home, Alerts, Assets, Runs |
 | `↑` `↓` `PgUp` `PgDn` | Move in the list |
 | `enter` | Jump to the detail pane (`esc` or `tab` to come back) |
 | `t` `f` `k` `u` | Label the highlighted event real, false alarm or expected, or clear the label |
 | `o`, `s`, `e` | Only open events; minimum severity; jump to the explanation |
 | `a`, `z`, `delete` | Approve, pause or remove the highlighted asset |
-| `T` | Send a test alert through every sink |
+| `T` | On Runs, send a test alert through every sink |
 | `x` | Explore the highlighted asset or the `--file` |
 | `n` | Onboard assets: source, review, fit |
 | `p` | Start or stop the scheduler inside the console |
@@ -318,7 +302,8 @@ says whether the scheduler in that process is running.
 
 ![Diagnostics UI: one event](../assets/screens/ui-event.png)
 
-**Health**, **Assets** (each asset opens on its detail) and **Runs** follow the console's tabs.
+**Health** is the scheduler and every asset's lag, **Assets** the registry (each asset opens on its detail) and **Runs** the
+run log.
 
 ![Diagnostics UI: health](../assets/screens/ui-health.png)
 

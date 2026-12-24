@@ -210,7 +210,7 @@ def serve_console(app: Any, host: str, port: int, sign_in: bool = True, limit: i
     elif on:
         try:
             from .terminal import mount
-            from .tui import FOCUS
+            from .tui import MOVED, TABS
         except ImportError as e:
             import logging
 
@@ -222,7 +222,7 @@ def serve_console(app: Any, host: str, port: int, sign_in: bool = True, limit: i
             routes = app.router.routes
             before = len(routes)
             mount(app, piece="sigint", command=[sys.executable, "-m", "sigint.cli", "--url", url],
-                  env={"SIGINT_API_KEY": key} if key else {}, token=key, sign_in=sign_in, tabs=list(FOCUS), limit=limit)
+                  env={"SIGINT_API_KEY": key} if key else {}, token=key, sign_in=sign_in, tabs=[*TABS, *MOVED], limit=limit)
             routes[:] = routes[before:] + routes[:before]  # / is the console's, before the diagnostics UI's redirect
             mounted = True
     if not mounted:

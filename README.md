@@ -127,7 +127,7 @@ Or point it at a whole site and let it work out the rest:
 
 ```bash
 sigint                       # the console: n onboards (find assets, check, discover, fit), p schedules,
-                             # 2 alerts and why they fired, 3 runner health, 4 assets, x explore and tune
+                             # 2 alerts and why they fired, 3 assets and how each is, 4 runs, x explore and tune
 sigint serve --source "adx://cluster.region.kusto.windows.net/db" --every 15min --ui   # headless, or from PI
 sigint --connect https://sigint.example.com:8000          # the console, on that server
 sigint serve --source /data/drop --once                    # one pass for cron or CI, JSON report
@@ -156,7 +156,7 @@ Metadata is rarely clean, so check the mapping first with `qc_mapping` (see [Met
 
 | Module | What it does |
 |---|---|
-| `detectors` | Univariate, sub-sequence (Sub-PCA, Sub-IForest), multivariate, Kalman, proxy / soft sensor, sensor fusion and streaming detectors. The console's Detectors tab lists the catalogue. |
+| `detectors` | Univariate, sub-sequence (Sub-PCA, Sub-IForest), multivariate, Kalman, proxy / soft sensor, sensor fusion and streaming detectors. `sigint ops view detectors` lists the catalogue. |
 | `pipeline.Pipeline` | Resampling (time-weighted for PI), cleaning, operating filter, detrend, detector, threshold and event grouping. Can be built from a config dict. |
 | `state.Monitor` | Resumable, persisted monitoring per series id. Also handles maintenance windows, labels, threshold tuning and drift reports. |
 | `assets` | Asset registry and onboarding: `onboard` finds assets in an extract or AF hierarchy, checks the mapping, discovers each one, picks template or discovered monitors and fits them; `run_assets` feeds new data. Console: `n` onboards, the Assets tab manages them. |
@@ -334,7 +334,7 @@ seconds on 4 workers.
 
 ## Stability
 
-The console's Detectors tab lists every module as **stable** (core detection path, benchmark-checked), **beta** (tested,
+`sigint ops view detectors` lists every module as **stable** (core detection path, benchmark-checked), **beta** (tested,
 simulator-validated or API still moving) or **experimental** (oil and gas calculations checked only against our own
 simulator: `production`, `deferment`, `leaks`, `energy`, `emissions`, `flow_assurance`, `air`, `batch`). See
 [module stability](docs/reference/stability.md).

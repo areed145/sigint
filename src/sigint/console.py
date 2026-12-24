@@ -323,7 +323,7 @@ def onboard_view(rows: list[dict], dry_run: bool = False) -> Group:
     if n_rev and not dry_run:
         parts.append(Text.assemble(("  ➜ ", "sig.accent"), f"{n_rev} asset(s) wait for review: ",
                                    "review them on the console's Assets tab (",
-                                   ("sigint", "sig.key"), ", then ", ("4", "sig.key"), "), and press ",
+                                   ("sigint", "sig.key"), ", then ", ("3", "sig.key"), "), and press ",
                                    ("a", "sig.key"), " to approve"))
     return Group(*parts)
 

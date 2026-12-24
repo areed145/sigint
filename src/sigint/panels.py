@@ -344,8 +344,25 @@ def _lag_style(lag: pd.Timedelta | None, stale: pd.Timedelta) -> str:
     return "sig.ok"
 
 
-def health_view(h: dict, width: int = 120) -> Group:
-    """Scheduler status, run history sparklines and one row per asset with its last pull, lag and errors."""
+def worst_first(assets: list[dict]) -> list[dict]:
+    """The assets of :func:`sigint.incidents.health`: the ones with a problem, then the paused, then the ones that are fine."""
+    return sorted(assets, key=lambda a: (a["state"] == "ok", a["state"] == "paused", a["asset"]))
+
+
+def asset_health(a: dict) -> Text:
+    """One asset's health in a line or two: its state, how long ago its data ended, its events, and what failed."""
+    line = Text.assemble((a["state"], STATE_STYLE.get(a["state"], "")), ("  ·  last data ", "sig.dim"),
+                         (_when(a["last_data"]) if a["last_data"] else "never", "sig.key"))
+    if a["lag"] is not None:
+        line.append(f"  ({_ago(pd.Timedelta(a['lag']))})", "sig.dim")
+    line.append(f"  ·  {a['open_events']} open, {a['events_24h']} events in 24 h", "sig.dim")
+    if failed := a.get("read_error") or a.get("run_error"):
+        line.append(f"\n{failed}", "sig.bad")
+    return line
+
+
+def health_view(h: dict, width: int = 120, assets: bool = True) -> Group:
+    """Scheduler status, run history sparklines and, with ``assets``, one row per asset with its last pull, lag and errors."""
     from .console import NARROW, only
 
     s = h["scheduler"]
@@ -383,6 +400,8 @@ def health_view(h: dict, width: int = 120) -> Group:
         g.add_row("scheduler", Text("no runs logged yet: press p in the console, or run "
                                     "`sigint serve --source URL`", "sig.warn"))
     parts.append(g)
+    if not assets:
+        return Group(*parts)
     t = Table(header_style="sig.key", border_style=DIM, title="Assets", title_style="sig.title",
               title_justify="left")
     for c, kw in (("asset", {"style": "sig.accent", "no_wrap": True}), ("state", {"no_wrap": True}),
@@ -395,7 +414,7 @@ def health_view(h: dict, width: int = 120) -> Group:
     lags = [a["lag"] for a in h["assets"] if a["lag"] is not None]
     lag_max = max([stale * 1.5, *lags]) if lags else stale
     bw = 12
-    for a in sorted(h["assets"], key=lambda a: (a["state"] == "ok", a["state"] == "paused", a["asset"])):
+    for a in worst_first(h["assets"]):
         st = _lag_style(a["lag"], stale)
         lag = bar((a["lag"] / lag_max) if a["lag"] is not None else 0.0, bw, st)
         lag.append(f" {_duration(a['lag']) if a['lag'] is not None else '–'}", st)
@@ -488,8 +507,8 @@ def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest
                       label_text(r.label))
         parts.append(only(t, width, "asset", "severity", "start"))
     if keys:
-        parts.append(Text("\nn onboard  ·  p schedule  ·  x explore  ·  2 alerts  ·  3 health  ·  4 assets  ·  "
-                          "5 runs  ·  6 sinks  ·  ? keys  ·  q quit", "sig.dim"))
+        parts.append(Text("\nn onboard  ·  p schedule  ·  x explore  ·  2 alerts  ·  3 assets  ·  4 runs  ·  "
+                          "? keys  ·  q quit", "sig.dim"))
     return Group(*parts)
 
 

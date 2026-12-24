@@ -34,10 +34,10 @@ sigint --sink "teams+https://…" --sink jsonl:/share/sigint/alerts.jsonl
 | `--state URL` | Where the registry, monitors, event log and run log live: `sqlite:///file.db`, `file:///dir`, `redis://host:6379/0`, `memory://` |
 | `--source URL` | PI Web API, ADX or a file or folder: read for charts, and the default for onboarding and the scheduler |
 | `--file PATH` | A CSV or Parquet file to chart and explore (default: the file each asset was onboarded from) |
-| `--sink URL`, `--sinks FILE` | Where the console's scheduler forwards events, and what the Sinks tab tests (else `SIGINT_SINKS`) |
+| `--sink URL`, `--sinks FILE` | Where the console's scheduler forwards events, and what `T` on the Runs tab tests (else `SIGINT_SINKS`) |
 | `--refresh 30` | Seconds between automatic refreshes |
 | `--no-splash` | Skip the banner at launch |
-| `--tab NAME` | Open on this tab: `home`, `alerts`, `health`, `assets`, `runs`, `sinks` or `detectors` |
+| `--tab NAME` | Open on this tab: `home`, `alerts`, `assets` or `runs`. The old `health`, `sinks` and `detectors` open Assets, Runs and Home |
 | `--url URL` (or `--connect`), `--api-key KEY` | Drive a running `sigint serve` instead of a local state store (else `SIGINT_CONNECT`, `SIGINT_API_KEY`); see [Remote](#remote-the-console-on-a-server) |
 
 It needs `pip install 'sigint-ops[tui]'` ([Textual](https://textual.textualize.io)). It runs in any terminal and over

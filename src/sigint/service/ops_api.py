@@ -380,11 +380,11 @@ def ops_router(ops: Ops) -> APIRouter:
     def view(who: Reader, name: str, width: Annotated[int, Query(ge=40, le=400)] = 120, id: str | None = None,
              target: str | None = None, tab: str | None = None, mode: str | None = None, scores: bool | None = None,
              detector: int | None = None, window: int | None = None, tune: int | None = None,
-             height: int | None = None, keys: bool | None = None):
+             height: int | None = None, keys: bool | None = None, assets: bool | None = None):
         no_file(who, target)
         p = {k: v for k, v in {"id": id, "target": target, "tab": tab, "mode": mode, "scores": scores,
                                "detector": detector, "window": window, "tune": tune, "height": height,
-                               "keys": keys}.items() if v is not None}
+                               "keys": keys, "assets": assets}.items() if v is not None}
         return ansi(guard(ops.view, name, width, **p), width)
 
     return r

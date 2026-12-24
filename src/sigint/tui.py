@@ -2,19 +2,17 @@
 
 (The other way to run Sigint is headless, ``sigint serve``: see :mod:`sigint.headless`.)
 
-It opens on a splash of the ``sigint`` banner (any key skips it), then seven tabs:
+It opens on a splash of the ``sigint`` banner (any key skips it), then four tabs:
 
 * **Home**: the banner, the site at a glance (assets, runner, events, what needs attention) and the latest events.
 * **Alerts**: events from the event log; the highlighted one is charted and explained below. ``t`` / ``f`` / ``k``
   label it real, false alarm or expected (``u`` clears), ``o`` shows only open events, ``s`` cycles the minimum
   severity.
-* **Health**: the scheduler and every asset's last pull, lag and errors, refreshed on a timer.
-* **Assets**: the registry; the highlighted asset's monitors and a sparkline per tag. ``a`` approves it (active),
-  ``z`` pauses it, ``delete`` removes it and its monitors' state (after a confirmation).
-* **Runs**: the run log.
-* **Sinks**: where events are forwarded (``--sink``, ``--sinks`` or ``SIGINT_SINKS``); ``T`` sends a test alert
-  through each and shows what was delivered.
-* **Detectors**: every detector, and how stable each module is.
+* **Assets**: the registry and how each asset is, the ones with a problem first; the highlighted asset's last pull,
+  errors, monitors and a sparkline per tag. ``a`` approves it (active), ``z`` pauses it, ``delete`` removes it and its
+  monitors' state (after a confirmation).
+* **Runs**: the scheduler, where events are forwarded (``--sink``, ``--sinks`` or ``SIGINT_SINKS``), and the run log.
+  ``T`` sends a test alert through each sink and shows what was delivered.
 
 ``x`` opens Explore for the highlighted asset (or the ``--file``): charts with anomalies marked, a profile, the
 process map from discovery, and threshold tuning (see :mod:`sigint.tui_explore`).
@@ -22,7 +20,7 @@ process map from discovery, and threshold tuning (see :mod:`sigint.tui_explore`)
 ``n`` onboards assets (source, review, fit) and ``p`` starts or stops a scheduler inside the console, so a blank
 state can be taken all the way to live monitoring here (see :mod:`sigint.tui_onboard`).
 
-``1``-``7`` switch tabs, the arrow keys move, ``enter`` jumps to the detail pane, ``r`` refreshes, ``?`` shows the
+``1``-``4`` switch tabs, the arrow keys move, ``enter`` jumps to the detail pane, ``r`` refreshes, ``?`` shows the
 keys and ``q`` quits. Built on `Textual <https://textual.textualize.io>`_ (``pip install 'sigint-ops[tui]'``); it
 runs in the terminal, over SSH, with no server.
 
@@ -146,15 +144,16 @@ class Panel(Static):
 COLUMNS = {
     "alerts-table": (("id", "asset", "monitor", "severity", "start", "lasted", "peak / thr", "state", "label"),
                      ("asset", "severity", "start")),
-    "assets-table": (("asset", "status", "template", "tags", "monitors", "last run", "events"),
-                     ("asset", "status", "last run", "events")),
+    "assets-table": (("asset", "health", "status", "last data", "open", "24 h", "monitors", "template", "last run"),
+                     ("asset", "health", "status")),
 }
-FOCUS = {"home": "#home-scroll", "alerts": "#alerts-table", "assets": "#assets-table", "health": "#health-scroll",
-         "runs": "#runs-scroll", "sinks": "#sinks-scroll", "detectors": "#detectors-scroll"}
+FOCUS = {"home": "#home-scroll", "alerts": "#alerts-table", "assets": "#assets-table", "runs": "#runs-scroll"}
+TABS = list(FOCUS)
+MOVED = {"health": "assets", "sinks": "runs", "detectors": "home"}  # tabs there used to be, and where to go now
 
 HELP = f"""[b {ACCENT}]Keys[/]
 
-  [b]1 2 3 4 5 6 7[/] Home, Alerts, Health, Assets, Runs, Sinks, Detectors
+  [b]1 2 3 4[/]      Home, Alerts, Assets, Runs
   [b]↑ ↓ PgUp PgDn[/] move in the list
   [b]enter[/]        jump to the detail pane (tab or esc to come back)
   [b]r[/]            refresh now
@@ -173,7 +172,7 @@ HELP = f"""[b {ACCENT}]Keys[/]
   [b {ACCENT}]Assets[/]
   [b]a[/] approve   [b]z[/] pause   [b]delete[/] remove (asks first)
 
-  [b {ACCENT}]Sinks[/]
+  [b {ACCENT}]Runs[/]
   [b]T[/]          send a test alert through every sink
 
   [b]?[/] this help    [b]q[/] quit
@@ -271,9 +270,10 @@ class SigintTUI(Switching):
     DataTable > .datatable--cursor {{ background: {ACCENT_SOFT}; }}
     .detail {{ height: 1fr; border: round {LINE}; background: {CANVAS}; padding: 0 1; }}
     .detail:focus-within {{ border: round {ACCENT}; }}
-    #home-scroll, #health-scroll, #runs-scroll, #sinks-scroll, #detectors-scroll {{
+    #home-scroll, #runs-scroll {{
         height: 1fr; border: round {LINE}; padding: 0 1;
     }}
+    #runner-panel, #sinks-panel, #asset-health {{ margin-bottom: 1; }}
     #status {{ height: 1; padding: 0 1; background: {PANEL}; color: {DIM}; }}
     """
     BINDINGS = [
@@ -281,11 +281,8 @@ class SigintTUI(Switching):
         Binding("question_mark", "help", "keys"),
         Binding("1", "tab('home')", "home"),
         Binding("2", "tab('alerts')", "alerts"),
-        Binding("3", "tab('health')", "health"),
-        Binding("4", "tab('assets')", "assets"),
-        Binding("5", "tab('runs')", "runs"),
-        Binding("6", "tab('sinks')", "sinks", show=False),
-        Binding("7", "tab('detectors')", "detectors", show=False),
+        Binding("3", "tab('assets')", "assets"),
+        Binding("4", "tab('runs')", "runs"),
         Binding("x", "explore", "explore"),
         Binding("r", "refresh", "refresh"),
         Binding("n", "onboard", "onboard"),
@@ -307,7 +304,7 @@ class SigintTUI(Switching):
                  refresh: float = 30.0, now: Any = None, splash: bool = True, sinks: list[str] | None = None,
                  sinks_file: str | None = None, ops: Any = None, tab: str = "home"):
         super().__init__()
-        self.first_tab = tab
+        self.first_tab = MOVED.get(tab, tab)
         self.narrow: bool | None = None  # what the lists' columns were last laid out for
         self.register_theme(TEXTUAL_THEME)
         self.theme = TEXTUAL_THEME.name
@@ -326,6 +323,7 @@ class SigintTUI(Switching):
         self.server_sched: dict | None = None  # the server's, with --connect
         self.events: list = []
         self.assets: list = []
+        self.asset_health: dict[str, dict] = {}  # by asset
         self.open_only, self.min_sev = False, None
         self.loaded = False  # whether anything was read yet
         self.unread = ""  # why the last read failed, or "" when it didn't
@@ -350,23 +348,17 @@ class SigintTUI(Switching):
                     yield DataTable(id="alerts-table", cursor_type="row", zebra_stripes=False)
                     with VerticalScroll(classes="detail", id="alert-scroll"):
                         yield Panel(id="alert-detail")
-            with TabPane("3 Health", id="health"):
-                with VerticalScroll(id="health-scroll"):
-                    yield Panel(id="health-panel")
-            with TabPane("4 Assets", id="assets"):
+            with TabPane("3 Assets", id="assets"):
                 with Vertical():
                     yield DataTable(id="assets-table", cursor_type="row")
                     with VerticalScroll(classes="detail", id="asset-scroll"):
+                        yield Panel(id="asset-health")
                         yield Panel(id="asset-detail")
-            with TabPane("5 Runs", id="runs"):
+            with TabPane("4 Runs", id="runs"):
                 with VerticalScroll(id="runs-scroll"):
-                    yield Panel(id="runs-panel")
-            with TabPane("6 Sinks", id="sinks"):
-                with VerticalScroll(id="sinks-scroll"):
+                    yield Panel(id="runner-panel")
                     yield Panel(id="sinks-panel")
-            with TabPane("7 Detectors", id="detectors"):
-                with VerticalScroll(id="detectors-scroll"):
-                    yield Panel(id="detectors-panel")
+                    yield Panel(id="runs-panel")
         yield Static(id="status")
         yield Footer()
 
@@ -459,8 +451,6 @@ class SigintTUI(Switching):
         if not self.loaded:
             self.loaded = True
             self.sub_title = self._where()
-            self._draw_detectors()
-        self._draw_health()
         self._draw_runs()
         self._draw_sinks()
         self._draw_home()
@@ -471,8 +461,7 @@ class SigintTUI(Switching):
         self.unread = why if why.startswith("can't reach") else f"can't read {self.url if self.remote else 'the state'}: {why}"
         if not self.loaded:
             said = Text(self.unread, BAD)
-            for page in ("home-panel", "alert-detail", "health-panel", "asset-detail", "runs-panel", "sinks-panel",
-                         "detectors-panel"):
+            for page in ("home-panel", "alert-detail", "asset-detail", "runner-panel"):
                 self.query_one(f"#{page}", Panel).show(lambda w: said)
         self._status()
 
@@ -507,15 +496,23 @@ class SigintTUI(Switching):
                 state, label], key=r.id)
 
     def _load_assets(self) -> None:
+        from .panels import worst_first
+
         t = self.query_one("#assets-table", DataTable)
-        keep = t.cursor_row
+        row = t.cursor_row
+        held = self.assets[row].id if 0 <= row < len(self.assets) else None
+        by_id = {a.id: a for a in self.ops.assets()}
+        health = [h for h in worst_first(self.ops.health()["assets"]) if h["asset"] in by_id]
+        self.asset_health = {h["asset"]: h for h in health}
+        ids = [*self.asset_health, *(i for i in by_id if i not in self.asset_health)]
+        self.assets = assets = [by_id[i] for i in ids]
         t.clear()
-        self.assets = assets = self.ops.assets()
         self._asset_rows()
-        if assets:
-            t.move_cursor(row=min(keep, len(assets) - 1))
+        if assets:  # on the same asset wherever it is now, since a, z and delete act on it
+            t.move_cursor(row=ids.index(held) if held in ids else min(row, len(ids) - 1))
             self._show_asset(assets[t.cursor_row].id)
         else:
+            self.query_one("#asset-health", Panel).show(lambda w: Text(""))
             self.query_one("#asset-detail", Panel).show(lambda w: Text("No assets yet: n onboards them.", DIM))
 
     def _asset_rows(self) -> None:
@@ -523,14 +520,13 @@ class SigintTUI(Switching):
 
         for a in self.assets:
             fitted = sum(m.status == "fitted" for m in a.monitors)
-            ev = (a.last_run or {}).get("events", 0)
+            h = self.asset_health.get(a.id) or {}
+            state, n, day = h.get("state", "–"), h.get("open_events", 0), h.get("events_24h", 0)
             self._row("assets-table", [
-                Text(a.id, ACCENT), Text(a.status, {"active": ACCENT, "review": WARN}.get(a.status, DIM)),
-                a.template or "generic", str(len(a.tags)), f"{fitted}/{len(a.monitors)}",
-                _when((a.last_run or {}).get("at")), Text(str(ev), f"bold {BAD}" if ev else DIM)], key=a.id)
-
-    def _draw_health(self) -> None:
-        self.query_one("#health-panel", Panel).fetch(self.ops, "health")
+                Text(a.id, ACCENT), Text(state, STATE_HEX.get(state, DIM)),
+                Text(a.status, {"active": ACCENT, "review": WARN}.get(a.status, DIM)), _when(h.get("last_data")),
+                Text(str(n), f"bold {BAD}" if n else DIM), Text(str(day), "" if day else DIM),
+                f"{fitted}/{len(a.monitors)}", a.template or "generic", _when((a.last_run or {}).get("at"))], key=a.id)
 
     def _draw_home(self) -> None:
         self.query_one("#home-panel", Panel).fetch(self.ops, "home")
@@ -643,12 +639,12 @@ class SigintTUI(Switching):
         if self.sched is not None:  # widgets are gone: just tell the thread to stop
             self.sched["stop"].set()
 
-    # ------------------------------------------------------------------ sinks and detectors
+    # ------------------------------------------------------------------ sinks
     def _draw_sinks(self) -> None:
         self.query_one("#sinks-panel", Panel).fetch(self.ops, "sinks")
 
     def action_test_sinks(self) -> None:
-        if self.query_one("#tabs", TabbedContent).active != "sinks":
+        if self.query_one("#tabs", TabbedContent).active != "runs":
             return
         self._status("sending a test alert through each sink…")
         self._test_sinks()
@@ -663,9 +659,6 @@ class SigintTUI(Switching):
         ok = sum(r["delivered"] for r in res)
         self.call_from_thread(self._draw_sinks)
         self.call_from_thread(self._status, f"test alert: {ok}/{len(res)} delivered")
-
-    def _draw_detectors(self) -> None:
-        self.query_one("#detectors-panel", Panel).fetch(self.ops, "detectors")
 
     # ------------------------------------------------------------------ explore and asset actions
     def _selected_asset(self) -> str | None:
@@ -698,10 +691,10 @@ class SigintTUI(Switching):
             return
         try:
             self.ops.set_status(aid, status)
+            self._load_assets()
         except Exception as e:
             self._status(f"can't: {e.args[0] if e.args else type(e).__name__}")
             return
-        self._load_assets()
         self._status(f"{aid} {'approved: active' if status == 'active' else 'paused'}")
 
     def action_remove_asset(self) -> None:
@@ -725,6 +718,7 @@ class SigintTUI(Switching):
             ("y", "bold"), " remove  ·  any other key keeps it")), done)
 
     def _draw_runs(self) -> None:
+        self.query_one("#runner-panel", Panel).fetch(self.ops, "health", assets=False)
         self.query_one("#runs-panel", Panel).fetch(self.ops, "runs")
 
     # ------------------------------------------------------------------ alerts
@@ -783,10 +777,13 @@ class SigintTUI(Switching):
 
     def _show_asset(self, asset_id: str) -> None:
         from .console import asset_view
+        from .panels import asset_health
 
         a = next((x for x in self.assets if x.id == asset_id), None)
         if a is None:
             return
+        h = self.asset_health.get(asset_id)
+        self.query_one("#asset-health", Panel).show(lambda w: asset_health(h) if h else Text(""))
         self.query_one("#asset-detail", Panel).fetch(self.ops, "asset", id=asset_id, wait=asset_view(a, self.size.width))
 
     # ------------------------------------------------------------------ navigation

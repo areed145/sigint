@@ -36,7 +36,7 @@ flowchart LR
   subgraph TUI["sigint (the console)"]
     N["n  onboard<br/>source · review · fit"]
     P["p  scheduler<br/>every 1 min"]
-    V["Home · Alerts · Health"]
+    V["Home · Alerts · Assets · Runs"]
   end
   AF -- "element tree, templates,<br/>attributes" --> N
   DA -- "2 days of history" --> N
@@ -142,7 +142,7 @@ overlap for late data, and records what it finds. `p` again stops it; quitting t
 
 ![Alerts: the events, and the highlighted one charted around its window](../assets/cli/live-alerts.svg)
 
-![Health: every asset on schedule, read from PI each minute](../assets/cli/live-health.svg)
+![Assets: how each one is, read from PI each minute](../assets/cli/live-assets.svg)
 
 ## What it found
 

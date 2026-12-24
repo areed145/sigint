@@ -35,7 +35,7 @@ What Sigint still needs before it can run unattended for a site, roughly in prio
    removes assets, onboards as a background job, labels events, tunes and tests sinks
    ([Scripts and CI](../reference/cli.md#scripts-and-ci)); the console uses the same calls with
    `sigint --connect`. Still to do: the same as MCP tools, so agents can use them.
-3. **Monitor the monitors.** *Partly done:* every run is logged and stale assets are reported (the console's Runs and Health tabs, and the diagnostics UI).
+3. **Monitor the monitors.** *Partly done:* every run is logged and stale assets are reported (the console's Runs and Assets tabs, and the diagnostics UI).
    Still to do: send an alert through the sinks when a run is missed, an asset goes stale or a monitor keeps
    failing.
 

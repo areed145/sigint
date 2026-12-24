@@ -335,7 +335,7 @@ def test_console_explore_chart_profile_discover_tune(site, tmp_path):
         app = SigintTUI(url, file=site["file"], refresh=0, splash=False)
         async with app.run_test(size=(140, 46)) as pilot:
             await pilot.pause(0.2)
-            await pilot.press("4", "x")
+            await pilot.press("3", "x")
             scr = app.screen
             assert type(scr).__name__ == "ExploreScreen" and scr.asset_id == "ESP-01"
             assert await _wait(pilot, lambda: scr.data is not None)
@@ -389,7 +389,7 @@ def test_console_explores_a_file_without_assets(site, tmp_path):
     assert tunes[0].name == "robust_z" and tunes[1].name == "ewma"
 
 
-def test_console_asset_actions_sinks_and_detectors(site, tmp_path):
+def test_console_asset_actions_and_sinks(site, tmp_path):
     pytest.importorskip("textual")
     from sigint.tui import SigintTUI
 
@@ -402,7 +402,7 @@ def test_console_asset_actions_sinks_and_detectors(site, tmp_path):
         app = SigintTUI(url, refresh=0, splash=False, sinks=[f"jsonl:{sink}"])
         async with app.run_test(size=(140, 46)) as pilot:
             await pilot.pause(0.2)
-            await pilot.press("4", "z")
+            await pilot.press("3", "z")
             await pilot.pause(0.1)
             assert AssetRegistry.from_url(url).get("ESP-01").status == "paused"
             await pilot.press("a")
@@ -418,14 +418,68 @@ def test_console_asset_actions_sinks_and_detectors(site, tmp_path):
             await pilot.press("y")
             await pilot.pause(0.2)
             assert "ESP-02" not in AssetRegistry.from_url(url)
-            await pilot.press("6", "T")
+            await pilot.press("4", "T")
             assert await _wait(pilot, lambda: app.sink_results is not None)
-            await pilot.press("7")
-            await pilot.pause(0.1)
             return app.sink_results, app.query_one("#tabs").active
 
     res, tab = _run(drive())
-    assert [r["delivered"] for r in res] == [True] and sink.exists() and tab == "detectors"
+    assert [r["delivered"] for r in res] == [True] and sink.exists() and tab == "runs"
+
+
+def test_assets_puts_a_problem_first_and_stays_on_the_asset(site, tmp_path):
+    pytest.importorskip("textual")
+    from sigint.tui import SigintTUI
+
+    url = f"sqlite:///{tmp_path}/state.db"
+    reg, store = AssetRegistry.from_url(url), make_store(url)
+    onboard(site["data"].loc[:"2026-01-20"], reg, store)
+    now = pd.Timestamp.now(tz="UTC")
+
+    def heard(asset_id: str, at: pd.Timestamp) -> None:
+        r = AssetRegistry.from_url(url)
+        a = r.get(asset_id)
+        a.last_data = str(at)
+        r.put(a)
+
+    AssetRegistry.from_url(url).delete("ESP-03")
+    heard("ESP-01", now)
+    heard("ESP-02", now - pd.Timedelta("2D"))
+
+    async def drive():
+        app = SigintTUI(url, refresh=0, splash=False, tab="assets")
+        async with app.run_test(size=(140, 46)) as pilot:
+            await pilot.pause(0.3)
+            t = app.query_one("#assets-table")
+            assert [a.id for a in app.assets] == ["ESP-02", "ESP-01"]
+            assert [str(c) for c in t.get_row_at(0)[:2]] == ["ESP-02", "stale"]
+            said = str(app.query_one("#asset-health").render())
+            assert "stale" in said and "(2d ago)" in said
+            heard("ESP-02", now)  # it is well again, and the other has gone quiet
+            heard("ESP-01", now - pd.Timedelta("2D"))
+            await pilot.press("r")
+            await pilot.pause(0.3)
+            assert [a.id for a in app.assets] == ["ESP-01", "ESP-02"]
+            assert app._selected_asset() == "ESP-02"  # so z would not pause the other one
+
+    _run(drive())
+
+
+@pytest.mark.parametrize("old, now", [("health", "assets"), ("sinks", "runs"), ("detectors", "home")])
+def test_an_old_tab_opens_the_one_that_has_its_rows(site, monkeypatch, old, now):
+    pytest.importorskip("textual")
+    from sigint import tui
+
+    async def drive():
+        app = tui.SigintTUI(site["url"], refresh=0, splash=False, tab=old)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.3)
+            assert app.query_one("#tabs").active == now
+
+    _run(drive())
+    seen = {}
+    monkeypatch.setattr(tui, "run_tui", lambda *a, **kw: seen.update(kw))
+    main(["--tab", old])
+    assert seen["tab"] == old
 
 
 # ---------------------------------------------------------------------------- the console in the browser
@@ -504,9 +558,15 @@ def test_every_tab_fits_a_phone_and_a_desk(site, width):
         app = SigintTUI(site["url"], file=site["file"], refresh=0, splash=False, tab="alerts")
         async with app.run_test(size=(width, 34)) as pilot:
             await pilot.pause(0.3)
+            tabs = [f"{b.key} {b.description}" for b in app.BINDINGS if b.key in "234"]  # Home names the keys as they are
+
+            def home() -> str:
+                return " ".join(str(app.query_one("#home-panel").render()).split())
+
+            assert await _wait(pilot, lambda: all(t in home() for t in tabs)), home()
             table = app.query_one("#alerts-table")
             assert app.query_one("#tabs").active == "alerts" and app.focused is table
-            for i, tab in enumerate(("home", "alerts", "health", "assets", "runs", "sinks", "detectors"), 1):
+            for i, tab in enumerate(("home", "alerts", "assets", "runs"), 1):
                 await pilot.press(str(i))
                 await pilot.pause(0.3)
                 w = app.query_one(FOCUS[tab])

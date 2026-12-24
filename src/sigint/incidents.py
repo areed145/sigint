@@ -1,7 +1,7 @@
 """Look back at what the scheduled monitors found: the data around an event, why it fired, what it resembles, and
 how a different threshold or detector would have behaved on the same history.
 
-These are the engines behind the console's Alerts, Health and Explore → Tune screens; :mod:`sigint.panels` draws
+These are the engines behind the console's Alerts, Assets, Runs and Explore → Tune screens; :mod:`sigint.panels` draws
 their results. Everything here reads data and Sigint's own state. The only write is ``apply_threshold``, which
 changes a monitor's threshold (Sigint's own output), never a measurement or a setpoint.
 """

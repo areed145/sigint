@@ -99,11 +99,11 @@ class StateStore:
         couldn't be released is remembered, and the next one on this store releases it rather than wait for it to lapse."""
         owner = f"{owner or lease_owner()}:{uuid.uuid4().hex[:8]}"
         left: dict[str, str] = self.__dict__.setdefault("_unreleased", {})
-        if (was := left.get(name)) is not None:
+        if (was := left.pop(name, None)) is not None:  # taken out first, so that only one thread releases it
             try:
                 self.release(name, was)
-                left.pop(name, None)
             except Exception as e:  # still failing: it lapses, or the next one tries again
+                left.setdefault(name, was)
                 log.warning("the claim on %s still can't be released: %s", name, e)
         try:
             ok = self.acquire(name, owner, ttl)

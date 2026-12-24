@@ -1,6 +1,8 @@
 """Regression tests for the gaps found in the December 2026 review: late tags, ensembles, shadow mode,
 store leases, training-history screening, label feedback and provisional monitors."""
 
+import threading
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -179,6 +181,36 @@ def test_taking_back_a_claim_leaves_one_that_is_in_use(tmp_path, kind):
     one.acquire("asset/A", one.holder("asset/A"), ttl=-1)  # it lapses
     with two.lease("asset/A", owner="us:1:1") as ok, one.lease("asset/A", owner="us:1:2") as other:
         assert ok and not other
+
+
+def test_two_threads_dont_both_take_back_a_claim(tmp_path, monkeypatch):
+    """A lock file is read and then deleted, so a second release of the same claim could delete the first thread's new one."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    store = sg.FileStore(tmp_path / "s")
+    _leak(store, "asset/A")
+    read, reading, claimed = store._read_lease, threading.Event(), threading.Event()
+
+    def slow(p):
+        held = read(p)
+        if threading.current_thread() is not threading.main_thread() and not reading.is_set():
+            reading.set()
+            claimed.wait(5)
+        return held
+
+    monkeypatch.setattr(store, "_read_lease", slow)
+
+    def late():
+        with store.lease("asset/A") as ok:
+            return ok
+
+    with ThreadPoolExecutor(1) as ex:
+        other = ex.submit(late)
+        assert reading.wait(5)
+        with store.lease("asset/A") as ok:
+            claimed.set()
+            got = other.result(10)
+            assert not (ok and got)
 
 
 def test_a_claim_made_though_the_store_said_it_failed_is_taken_back(tmp_path, monkeypatch):

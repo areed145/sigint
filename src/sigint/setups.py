@@ -30,7 +30,7 @@ import urllib.error
 import urllib.parse
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, fields
+from dataclasses import asdict, dataclass, fields
 from typing import Any
 
 import pandas as pd
@@ -39,12 +39,15 @@ from . import conditions
 from .alarm_records import ALARM, AlarmBook, AlarmRecord
 from .alarm_records import check_duration as _duration
 from .assets import Asset, AssetRegistry
-from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, names, ref_of
+from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, forecasts_of, names, ref_of
 from .modes import Modes
 from .single_alarms import STAGE, check_stage, key_of, known, lasting, same_news, setup_of, stage_of, tidy, until_of, whose
+from .site_alarms import Changes, Kept, Watched, came_with, own_of, settings_in, still, words_of
+from .site_alarms import tidy as tidy_change
 from .state import MemoryStore, StateStore, make_store
 
 log = logging.getLogger("sigint.setups")
+CHANGE_WAIT = 5.0  # seconds a change to an alarm waits for the run that has its asset
 _SITE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _MATCH = ("asset", "monitor", "entity", "kind", "name")  # what an alarm record can match on, and its summary name
 _RECORD_KEYS = {f.name for f in fields(AlarmRecord)} - {"klass", "setup"} | {"class"}
@@ -120,6 +123,26 @@ def _check_assets(assets: list[dict[str, Any]]) -> None:
                     _duration(f"{where}.silent_after", lim["silent_after"])
 
 
+def _check_change(monitor: str, own: Watched, changes: Changes, change: dict[str, Any]) -> None:
+    """Refuse a change that leaves an alarm nobody could judge by, one that is off too: it may be on again later."""
+    kind, _, role = monitor.partition(":")
+    for k in ("on_delay", "silent_after"):
+        if k in change:
+            _duration(k, change[k], least=0 if k == "on_delay" else 1e-3)
+    now = own.changed(changes | {monitor: change})
+    if not role:
+        return
+    others = own.changed({m: c for m, c in changes.items() if m != monitor}).alarms()
+    given = (others.get(monitor) or {}) | settings_in(change)
+    _check_assets([{"forecast" if kind == "forecast" else "limits": {role: given}}])
+    low, high = given.get("low"), given.get("high")
+    if low is not None and high is not None and low >= high:
+        raise ValueError(f"low must be below high, not {low} and {high}")
+    if kind == "forecast":
+        forecasts_of({"forecast": {role: given}})
+    forecasts_of({"forecast": now.forecast})
+
+
 def _lately(source: Any, tags: list[str], now: Any) -> dict[str, dict[str, Any]]:
     """Each tag's newest reading, its range in the last day, and whether it was ``only`` 0 or 1. One that said nothing in
     the last day has only its newest reading, if the source can say what that was."""
@@ -185,10 +208,18 @@ class Stale(LookupError):
 def alarm_book(state_url: str | None, path: str | None = None) -> AlarmBook:
     """The alarm records of the file (``path`` or ``$SIGINT_ALARMS``), then those of every stored setup and alarm."""
     kept = [s for ns in ("setups", "alarms") for s in _stored(make_store(state_url, namespace=ns))]
-    return _extend(AlarmBook.load(path), kept, AssetRegistry.from_url(state_url))
+    changes = _changes(make_store(state_url, namespace="alarm_changes"))
+    return _extend(AlarmBook.load(path), kept, AssetRegistry.from_url(state_url), changes)
 
 
-def _extend(book: AlarmBook, setups: list[Setup], registry: AssetRegistry) -> AlarmBook:
+def _changes(store: StateStore) -> list[Kept]:
+    """What people changed about the alarms a site came with, without anything a newer Sigint added."""
+    names = {f.name for f in fields(Kept)}
+    raws = [raw for k in sorted(store.keys()) if (raw := store.get(k)) is not None]
+    return [Kept(**{k: v for k, v in json.loads(raw).items() if k in names}) for raw in raws]
+
+
+def _extend(book: AlarmBook, setups: list[Setup], registry: AssetRegistry, changes: list[Kept]) -> AlarmBook:
     def owner(asset_id: str) -> str | None:
         a = registry.get(asset_id)
         return a.source.get("setup") if a is not None else None
@@ -199,7 +230,7 @@ def _extend(book: AlarmBook, setups: list[Setup], registry: AssetRegistry) -> Al
             records += records_of(s.site, s.setup)
         except (TypeError, ValueError) as e:  # kept by another version: the other sites' alarms still have to go out
             log.error("the alarm records of %s are left out: %s", whose(s.site), e)
-    book.owner, book.records = owner, records
+    book.owner, book.records, book.words = owner, records, words_of(changes, owner)
     return book
 
 
@@ -211,6 +242,7 @@ class Setups:
         self.registry, self.monitors, self.fetch = registry, monitor_store, fetch
         self.store = make_store(state_url, namespace="setups")
         self.alarm_store = make_store(state_url, namespace="alarms")
+        self.change_store = make_store(state_url, namespace="alarm_changes")  # to the alarms a site came with
         self.modes = Modes.from_url(state_url)
         self.gone = make_store(state_url, namespace="alarms_gone")  # the last version of each alarm taken away
         # the books in use in this process, brought up to date with each change
@@ -248,7 +280,7 @@ class Setups:
             if setup.get("refresh"):
                 _duration("refresh", setup["refresh"])
             reader = LatticeAssets(cfg, self.registry, self.monitors, fetch=self.fetch, setup=site,
-                                   holder=lambda a: self.holder(a, site))  # fmt: skip
+                                   holder=lambda a: self.holder(a, site), changes=lambda a: self.changes_to(a, site))  # fmt: skip
             kept = (setup, reader)
         return kept[1]
 
@@ -543,6 +575,123 @@ class Setups:
             self._drop(self.alarm_store, old.site)
             return gone
 
+    # -- the alarms a site came with ------------------------------------------------------------------------
+    def changes_to(self, asset_id: str, setup: str | None = None) -> Changes:
+        """What people changed about the alarms of a setup's asset, or the assets file's, by monitor."""
+        kept = _changes(self.change_store)
+        return {k.monitor: k.change for k in kept if (k.asset, k.setup) == (asset_id, setup) and k.change}
+
+    def site_alarms(self) -> list[dict[str, Any]]:
+        """Every alarm that the assets file and the setups bring, as the site has it and as it is now."""
+        kept, book = _changes(self.change_store), self._book()
+        return [self._site_alarm(a, m, kept, book) for a in self.registry.all() if came_with(a) for m in own_of(a).alarms()]
+
+    def site_alarm(self, alarm_id: str) -> dict[str, Any]:
+        a, monitor = self._came_with(alarm_id)
+        return self._site_alarm(a, monitor, _changes(self.change_store), self._book())
+
+    def _book(self) -> AlarmBook:
+        """The records that alarms are judged by, brought up to date."""
+        books = self.books()
+        return books[0] if books else _extend(AlarmBook.load(), self._kept(), self.registry, _changes(self.change_store))
+
+    def _came_with(self, alarm_id: str) -> tuple[Asset, str]:
+        for a in self.registry.all():
+            monitor = alarm_id.removeprefix(f"{a.id}:")
+            if monitor != alarm_id and came_with(a) and monitor in own_of(a).alarms():
+                return a, monitor
+        raise KeyError(f"no site has the alarm {alarm_id!r}")
+
+    def _site_alarm(self, a: Asset, monitor: str, kept: list[Kept], book: AlarmBook) -> dict[str, Any]:
+        k = next((k for k in kept if k.id == f"{a.id}:{monitor}"), None)
+        change, own = (k.change if k and still(k, a) else None) or {}, own_of(a)
+        role = monitor.partition(":")[2]
+        about = {"asset": a.id, "monitor": monitor, "entity": a.entity, "kind": "", "name": a.name}
+        record, says = book.find(**about), book.classify(**about)
+        site_says = record.describe(about)["summary"] if record else ""
+        now = own.changed({k.monitor: k.change for k in kept if k.asset == a.id and k.change and still(k, a)})
+        tag = a.tags.get(role) or ((a.source.get("own") or {}).get("tags") or {}).get(role, "")
+        settings = now.alarms().get(monitor, own.alarms()[monitor] | settings_in(change))  # what it would be, when it is off
+        misfit = any(settings.get(k) != v for k, v in settings_in(change).items())
+        unused = ["what a person set no longer fits what the site says, so the site's is used"] if misfit else []
+        broken = next((m.error for m in a.monitors if m.name == monitor and m.error), None)
+        return {
+            "id": f"{a.id}:{monitor}", "asset": a.id, "monitor": monitor, "role": role or None, "entity": a.entity,
+            "name": a.name, "unit": a.units.get(tag),
+            "site": a.source.get("site") or (tag.split("/", 1)[0] if "/" in tag else None),
+            "from": a.source.get("setup"), "on": change.get("on", True), "own": own.alarms()[monitor] | {"summary": site_says},
+            "settings": settings | {"summary": change.get("summary") or site_says},
+            "holds": bool((own.limits.get(role) or {}).get("holds")) and monitor.startswith("limits:"),
+            "conditions": own.conditions if monitor == conditions.NAME else None,
+            "change": change or None, "version": k.version if k else 0, "at": k.at if k and change else None,
+            "by": k.by if k and change else None, "record": says["record"], "class": says["class"], "priority": says["priority"],
+            "cause": says["cause"], "consequence": says["consequence"], "response": says["response"],
+            "respond_within_s": says["respond_within_s"], "modes": list(record.modes) if record else [], "status": a.status,
+            "note": "; ".join([*unused, *a.reasons, *([broken] if broken else [])]), "pending": now.alarms() != self._watched(a),
+        }  # fmt: skip
+
+    @staticmethod
+    def _watched(a: Asset) -> dict[str, dict[str, Any]]:
+        """The alarms an asset is watched by at this moment."""
+        return Watched(a.source.get("limits") or {}, a.source.get("forecast") or {}, a.source.get("conditions")).alarms()
+
+    def change_alarm(self, alarm_id: str, change: dict[str, Any], version: int, dry_run: bool = False,
+                     by: str | None = None) -> dict[str, Any]:  # fmt: skip
+        """Change ``version`` (0: nobody has changed it) of an alarm that a site came with, in place of any change before. The
+        same one again changes nothing. ``dry_run`` only checks it."""
+        _not_an_agent(by)
+        with self._lock:
+            a, monitor = self._came_with(alarm_id)
+            own = own_of(a)
+            sent = tidy_change(monitor, own.alarms()[monitor], change)
+            _check_change(monitor, own, self.changes_to(a.id, a.source.get("setup")), sent)
+            return self._change(a, monitor, sent or None, version, dry_run, by)
+
+    def restore_alarm(self, alarm_id: str, version: int, by: str | None = None) -> dict[str, Any]:
+        """Take a person's change to an alarm back: it is as the site has it."""
+        _not_an_agent(by)
+        with self._lock:
+            return self._change(*self._came_with(alarm_id), None, version, False, by)
+
+    def _change(self, a: Asset, monitor: str, change: dict[str, Any] | None, version: int, dry_run: bool, by: str | None
+                ) -> dict[str, Any]:  # fmt: skip
+        key = f"{a.id}:{monitor}"
+        old = next((k for k in _changes(self.change_store) if k.id == key), None)
+        changed = change != (old.change if old and still(old, a) else None)
+        if changed and version != (had := old.version if old else 0):
+            raise Stale(f"alarm {key!r} was changed since: it is at version {had}, not {version}")
+        if changed and not dry_run:
+            at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            new = Kept(key, a.id, monitor, version + 1, change, at, by, a.source.get("setup"))
+            self.change_store.put(key, json.dumps(asdict(new)).encode())
+            self.refresh()
+            self._rework(a)
+        return {"changed": changed, **self.site_alarm(key)}
+
+    def _rework(self, a: Asset) -> None:
+        """Watch an asset by what its alarms are now. While a run has it, it waits for the next one (``pending``)."""
+        setup = a.source.get("setup")
+        cfg = LatticeAssetConfig(url="", namespace=str(a.source["lattice"]))
+        reader = LatticeAssets(cfg, self.registry, self.monitors, fetch=self.fetch, setup=setup,
+                               holder=lambda x: self.holder(x, setup), changes=lambda x: self.changes_to(x, setup))  # fmt: skip
+        reader.wait = CHANGE_WAIT
+        try:
+            reader.rework(a)
+        except TimeoutError as e:
+            log.info("a change to %s waits for the run that has it: %s", a.id, e)
+
+    def _settle_changes(self) -> None:
+        """Put to work the changes that came while a run had their asset."""
+        for asset_id in {k.asset for k in _changes(self.change_store)}:
+            a = self.registry.get(asset_id)
+            if a is None or not came_with(a):
+                continue
+            try:
+                if own_of(a).changed(self.changes_to(a.id, a.source.get("setup"))).alarms() != self._watched(a):
+                    self._rework(a)
+            except Exception as e:  # the others don't wait for this one
+                log.warning("what a person changed about %s isn't in use yet: %s", asset_id, e)
+
     @staticmethod
     def _current(alarm_id: str, old: Setup | None, version: int | None) -> None:
         """Refuse a change to anything but the version that is there, so nobody's change is lost unseen."""
@@ -585,7 +734,7 @@ class Setups:
     def refresh(self) -> None:
         """Bring the books in use up to date with what is stored."""
         for book in self.books():
-            _extend(book, self._kept(), self.registry)
+            _extend(book, self._kept(), self.registry, _changes(self.change_store))
 
     def sync(self, due_only: bool = False) -> dict[str, list[dict[str, Any]]]:
         """Read each site's assets from Lattice again, or only those that are due. One site can't stop another."""
@@ -599,6 +748,11 @@ class Setups:
                         out[s.site] = reader.sync()
                 except Exception as e:
                     out[s.site] = [{"entity": "", "result": "error", "note": f"{type(e).__name__}: {e}"[:300]}]
+            if mine:
+                try:
+                    self._settle_changes()
+                except Exception as e:
+                    log.warning("the changes to a site's alarms could not all be put to work: %s", e)
         return out
 
     def read(self, site: str) -> dict[str, Any]:

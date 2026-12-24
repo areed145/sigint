@@ -82,6 +82,7 @@ import pandas as pd
 from . import conditions
 from .alarm_records import ALARM
 from .assets import Asset, AssetRegistry, MonitorEntry
+from .site_alarms import Changes, Watched, own_of
 from .state import Monitor, StateStore
 
 log = logging.getLogger("sigint.lattice")
@@ -183,7 +184,8 @@ def forecasts_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 continue
             try:
                 # a bare number would be read as nanoseconds
-                ok = not re.fullmatch(r"[\d.\s]+", str(fc[k])) and pd.Timedelta(str(fc[k])) > pd.Timedelta(0)
+                took, none = pd.Timedelta(str(fc[k])), pd.Timedelta(0)
+                ok = not re.fullmatch(r"[\d.\s]+", str(fc[k])) and (took > none or (k == "on_delay" and took == none))
             except ValueError:
                 ok = False
             if not ok:
@@ -194,6 +196,9 @@ def forecasts_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 BUSY = "being run now"
 HELD = "paused by a person"
+NO_TAG = "no tag for"
+NOTHING = "nothing could be monitored"
+FOUND_HERE = (NO_TAG, NOTHING)  # how the reasons that are found while registering an asset start
 
 
 class Claimed(ValueError):
@@ -260,11 +265,13 @@ class LatticeAssets:
         fetch: Fetch | None = None,
         setup: str | None = None,
         holder: Callable[[Asset], str | None] | None = None,
+        changes: Callable[[str], Changes] | None = None,
     ) -> None:
         self.cfg, self.registry, self.store = cfg, registry, monitor_store
         self.fetch = fetch or http_fetch(cfg.token)
         self.setup = setup  # the site whose setup these came with, or None for the assets file's
         self.holder = holder or self._holder  # who else an asset belongs to, in words, or None when it is free
+        self.changes = changes or (lambda asset_id: {})  # what a person changed about an asset's alarms (sigint.site_alarms)
         self.wait = 20.0  # seconds a sync waits, in all, for assets that are being run
         self._until = 0.0
         self.again = False  # something was left to do, so the next sync is due before ``refresh``
@@ -281,7 +288,8 @@ class LatticeAssets:
 
         registry, store = AssetRegistry.from_url(state_url), make_store(state_url)
         setups = Setups(state_url, registry, store)  # a setup keeps an asset only while it is there and names it
-        return cls(LatticeAssetConfig.load(path), registry, store, holder=lambda a: setups.holder(a, None))
+        return cls(LatticeAssetConfig.load(path), registry, store, holder=lambda a: setups.holder(a, None),
+                   changes=setups.changes_to)  # fmt: skip
 
     # -- Lattice reads --------------------------------------------------------------------------------------
     def _api(self, path: str, **q: Any) -> Any:
@@ -562,10 +570,24 @@ class LatticeAssets:
         asset_id: str,
         notes: list[str],
         joined: dict[str, Any] | None = None,
+        upstream: list[str] | None = None,
     ) -> dict[str, Any]:
+        """Register an asset as its entry has it, with what a person changed about its alarms. ``upstream`` is what is upstream
+        of it when that is known already; else Lattice is asked."""
         name = str(ent.get("name") or eid).split("/", 1)[-1]
         limits = {str(r): dict(v or {}) for r, v in (spec.get("limits") or {}).items()}
-        forecasts = forecasts_of(spec)
+        forecasts = {str(r): dict(v or {}) for r, v in (spec.get("forecast") or {}).items()}
+        own: dict[str, Any] | None = None
+        site = Watched(limits, forecasts, spec.get("conditions"))
+        now = site.changed(self.changes(asset_id))
+        if now.alarms() != site.alarms():
+            own = {"limits": limits, "forecast": forecasts, "conditions": spec.get("conditions"), "joined": joined, "tags": tags,
+                   "units": {t: self._units[t] for t in tags.values() if t in self._units}, "notes": notes}  # fmt: skip
+            limits, forecasts = now.limits, forecasts_of({"forecast": now.forecast})
+            if joined and not now.conditions:
+                joined, tags, notes = None, {}, []
+        else:
+            forecasts = forecasts_of(spec)
         missing = sorted(set(limits) - set(tags))
         unread = sorted(set(forecasts) - set(tags) - set(missing))
         want: dict[str, Any] = {"ref": ref, "lattice": self.cfg.namespace, "limits": limits}
@@ -573,6 +595,8 @@ class LatticeAssets:
             want["forecast"] = forecasts
         if joined:
             want["conditions"] = spec["conditions"]
+        if own:
+            want["own"] = own
         if spec.get("site"):
             want["site"] = str(spec["site"])
         if self.setup is not None:
@@ -581,13 +605,14 @@ class LatticeAssets:
             want["trial"] = True
         reasons = list(notes)
         if missing:
-            reasons.append(f"no tag for limit(s) {', '.join(missing)} in Lattice")
+            reasons.append(f"{NO_TAG} limit(s) {', '.join(missing)} in Lattice")
         if unread:
-            reasons.append(f"no tag for forecast(s) {', '.join(unread)} in Lattice")
+            reasons.append(f"{NO_TAG} forecast(s) {', '.join(unread)} in Lattice")
         old = self.registry.get(asset_id)
         if old is not None and (had := self.holder(old)):
             raise Claimed(f"asset id {asset_id!r} is already in {had}")
-        upstream = self.upstream_of(eid, old.upstream if old is not None else [])
+        if upstream is None:
+            upstream = self.upstream_of(eid, old.upstream if old is not None else [])
         units = {t: self._units[t] for t in tags.values() if t in self._units}
         same = old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name
         same = same and old is not None and old.conditions == joined
@@ -615,6 +640,16 @@ class LatticeAssets:
                   conditions=joined)  # fmt: skip
         with self._alone(asset_id):
             return self._register(a, limits, forecasts, reasons, missing, unread)
+
+    def rework(self, a: Asset) -> dict[str, Any]:
+        """Watch a registered asset by what its alarms are now, without asking Lattice: nothing there has changed."""
+        had, src = a.source.get("own") or {}, own_of(a)
+        self._until, self._units = time.monotonic() + self.wait, dict(had.get("units", a.units))
+        notes = had.get("notes", [r for r in a.reasons if not r.startswith(FOUND_HERE)])
+        spec = {"limits": src.limits, "forecast": src.forecast, "conditions": src.conditions, "site": a.source.get("site")}
+        tags, joined = had.get("tags", a.tags), had.get("joined", a.conditions)
+        ref, ent = str(a.source["ref"]), {"name": a.name}
+        return self._apply(spec, ref, ent, str(a.entity), tags, a.id, notes, joined, upstream=a.upstream)
 
     def carry_seen(self, old: Asset, new_id: str) -> None:
         """Tell an alarm's new asset when its readings were last heard, as the one before it knew. A sensor that has been dead
@@ -672,7 +707,8 @@ class LatticeAssets:
         # forecasts first, so a limit crossed in the same run finds the forecast that foretold it
         watch = [("forecast", role, fc, forecast_pipeline(tags[role], fc)) for role, fc in forecasts.items() if role in tags]
         for role, lim in limits.items():
-            if role in tags:
+            off = f"limits:{role}" in own_of(a).alarms() and lim.get("low") is None and lim.get("high") is None
+            if role in tags and not off:  # an alert that is open closes with the monitor
                 cfg = limits_pipeline(tags[role], lim.get("low"), lim.get("high"), lim.get("on_delay"))
                 watch.append(("limits", role, lim, cfg))
         for source, role, given, cfg in watch:
@@ -705,8 +741,9 @@ class LatticeAssets:
                 m.status, m.error = "error", f"{type(e).__name__}: {e}"[:300]
             a.monitors.append(m)
         a.reasons += reasons
-        if not a.conditions and not any(m.status == "fitted" for m in a.monitors):
-            a.reasons.append("nothing could be monitored")
+        off = bool(a.source.get("own")) and not a.monitors  # a person turned it off, but for a silence perhaps
+        if not a.conditions and not off and not any(m.status == "fitted" for m in a.monitors):
+            a.reasons.append(NOTHING)
         latest = self.registry.get(asset_id)  # a person may have paused or resumed it meanwhile
         a.held = latest is not None and latest.held
         a.status = "paused" if a.held else "review" if a.reasons else "active"

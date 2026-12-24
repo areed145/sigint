@@ -112,6 +112,14 @@ class Headless:
             return f"the last {self.runner.failures} runs failed ({s['error']}); trying again every {self.every}"
         return None
 
+    def blind(self) -> str | None:
+        """Why no asset can be read, though the scheduler runs: each one's read or run failed, two runs in a row. The
+        cause is mostly outside this process, such as a historian that is away, so a restart wouldn't help."""
+        if self.runner is None or self.runner.unread < 2:
+            return None
+        return (f"no asset could be read in the last {self.runner.unread} runs ({self.runner.unread_error}), so nothing "
+                f"is being watched; trying again every {self.every}")
+
     def status(self) -> dict[str, Any]:
         running = self.thread is not None and self.thread.is_alive() and not self.stop.is_set()
         from .console import no_password
@@ -121,6 +129,7 @@ class Headless:
                 "source": no_password(name) if (name := getattr(getattr(self.runner, "source", None), "name", None)) else None,
                 "every": self.every,
                 "runs": self.runs, "last": self.last, "error": error,
+                "unread_runs": self.runner.unread if self.runner is not None else 0,
                 **({"lattice": {"last_sync": self.lattice.last_sync, "assets": self.lattice.last}}
                    if self.lattice is not None else {}),
                 **({"setups": s} if self.ops is not None and (s := self.ops.setups.status()) else {})}

@@ -27,12 +27,14 @@ Stores: :class:`MemoryStore`, :class:`FileStore` (directory of files),
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import socket
 import sqlite3
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,8 @@ from . import serialization
 from .base import DetectionResult, StreamingDetector
 from .pipeline import Pipeline
 from .thresholds import AlertRateThreshold
+
+log = logging.getLogger("sigint.state")
 
 
 class StateStore:
@@ -89,14 +93,32 @@ class StateStore:
 
     @contextmanager
     def lease(self, name: str, ttl: float = 900.0, owner: str | None = None):
-        """``with store.lease("asset/COMP-101") as ok:`` - ``ok`` is False when another owner holds it."""
-        owner = owner or lease_owner()
-        ok = self.acquire(name, owner, ttl)
+        """``with store.lease("asset/COMP-101") as ok:`` - ``ok`` is False when another owner holds it.
+
+        Each claim has an owner name of its own, so it can't be mistaken for another by the same thread. One made here that
+        couldn't be released is remembered, and the next one on this store releases it rather than wait for it to lapse."""
+        owner = f"{owner or lease_owner()}:{uuid.uuid4().hex[:8]}"
+        left: dict[str, str] = self.__dict__.setdefault("_unreleased", {})
+        if (was := left.get(name)) is not None:
+            try:
+                self.release(name, was)
+                left.pop(name, None)
+            except Exception as e:  # still failing: it lapses, or the next one tries again
+                log.warning("the claim on %s still can't be released: %s", name, e)
+        try:
+            ok = self.acquire(name, owner, ttl)
+        except Exception:
+            left.setdefault(name, owner)  # it may have been made all the same, as when only the answer was lost
+            raise
         try:
             yield ok
         finally:
             if ok:
-                self.release(name, owner)
+                try:
+                    self.release(name, owner)
+                except Exception:
+                    left[name] = owner
+                    raise
 
 
 _fallback_lock = threading.Lock()

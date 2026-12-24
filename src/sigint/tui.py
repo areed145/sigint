@@ -515,6 +515,8 @@ class SigintTUI(Switching):
         if assets:
             t.move_cursor(row=min(keep, len(assets) - 1))
             self._show_asset(assets[t.cursor_row].id)
+        else:
+            self.query_one("#asset-detail", Panel).show(lambda w: Text("No assets yet: n onboards them.", DIM))
 
     def _asset_rows(self) -> None:
         from .panels import _when

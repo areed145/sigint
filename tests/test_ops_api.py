@@ -257,6 +257,32 @@ def test_console_says_only_that_it_could_not_read_the_server(site, monkeypatch):
         server.should_exit = True
 
 
+def test_console_forgets_the_error_once_an_empty_server_answers(tmp_path, monkeypatch):
+    pytest.importorskip("textual")
+    from sigint.headless import build
+    from sigint.ops import RemoteOps
+    from sigint.tui import SigintTUI
+
+    monkeypatch.setenv("SIGINT_API_KEY", "k3y")
+    base, server = _serve(build(f"sqlite:///{tmp_path}/empty.db").app)
+
+    async def drive():
+        app = SigintTUI(ops=RemoteOps(base, api_key="bad"), refresh=0, splash=False)
+        async with app.run_test(size=(140, 46)) as pilot:
+            await pilot.pause(0.3)
+            assert "can't read" in str(app.query_one("#asset-detail").render())
+            app.ops.key = "k3y"
+            await pilot.press("r")
+            await pilot.pause(0.5)
+            assert "No assets yet" in str(app.query_one("#asset-detail").render())
+            assert "can't read" not in str(app.query_one("#alert-detail").render())
+
+    try:
+        asyncio.run(drive())
+    finally:
+        server.should_exit = True
+
+
 def test_console_drives_a_running_server(site, monkeypatch):
     pytest.importorskip("textual")
     from sigint.headless import build

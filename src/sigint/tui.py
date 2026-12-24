@@ -326,6 +326,7 @@ class SigintTUI(Switching):
         self.assets: list = []
         self.asset_health: dict[str, dict] = {}  # by asset
         self.open_only, self.min_sev = False, None
+        self.filtered: tuple[bool, str | None] = False, None  # what the alerts shown were read with
         self.loaded = False  # whether anything was read yet
         self.unread = ""  # why the last read failed, or "" when it didn't
 
@@ -483,6 +484,7 @@ class SigintTUI(Switching):
         t = self.query_one("#alerts-table", DataTable)
         keep = t.cursor_row
         self.events = self.ops.events(open_only=self.open_only, severity=self.min_sev)
+        self.filtered = self.open_only, self.min_sev
         t.clear()
         self._event_rows()
         if self.events:
@@ -566,7 +568,11 @@ class SigintTUI(Switching):
 
         src = self.last_source
         if not src:  # an asset onboarded from a historian remembers where
-            refs = [(a.source or {}).get("ref") for a in self.ops.assets()]
+            try:
+                refs = [(a.source or {}).get("ref") for a in self.ops.assets()]
+            except Exception as e:
+                self._cant_read(e)
+                return
             src = next((r[5:] if r.startswith("file:") else r for r in refs if r), "")
         self.push_screen(ScheduleScreen(src, self.last_every), lambda _r: self._back_to_main())
 
@@ -577,9 +583,9 @@ class SigintTUI(Switching):
 
         if self.remote:
             return "the server runs its own scheduler: sigint serve --source URL"
-        if not any(runnable(a) for a in self.ops.assets()):
-            return "no active assets yet: press n to onboard some first"
         try:
+            if not any(runnable(a) for a in self.ops.assets()):
+                return "no active assets yet: press n to onboard some first"
             sinks = self.ops._sinks()
             runner = Runner.from_url(self.url, source, every=every, sinks=[s for _, s in sinks] or None)
             runner.events.load_book()
@@ -778,12 +784,11 @@ class SigintTUI(Switching):
 
     def _filter(self, open_only: bool, min_sev: str | None) -> None:
         """Show only these alerts, or keep the ones shown, and their filter, when they can't be read."""
-        was = self.open_only, self.min_sev
         self.open_only, self.min_sev = open_only, min_sev
         if self._reread(self._load_alerts):
             self._status()
         else:
-            self.open_only, self.min_sev = was
+            self.open_only, self.min_sev = self.filtered  # the list's own: it can have been read and the assets not
 
     def action_explain(self) -> None:
         self.query_one("#alert-scroll").focus()

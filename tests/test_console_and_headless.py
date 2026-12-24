@@ -472,6 +472,14 @@ def test_no_key_ends_the_console_while_the_server_is_away(site, tmp_path, monkey
             assert "ESP-01 paused" in said() and "can't reach the server" in said()
             assert AssetRegistry.from_url(url).get("ESP-01").status == "paused"
 
+            await pilot.press("p")  # it looks for the source in the assets
+            await pilot.pause(0.05)
+            assert len(app.screen_stack) == 1 and "can't reach the server" in said()
+            assert "can't reach the server" in (app.start_scheduler("lake.csv", "15min") or "")
+            await pilot.press("2", "o")  # the alerts are read, and the assets still aren't
+            await pilot.pause(0.05)
+            assert "can't reach the server" in said() and app.open_only == app.filtered[0] is False
+
     _run(drive())
 
 

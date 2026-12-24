@@ -220,6 +220,69 @@ async def _wait(pilot, cond, n=600):
     return False
 
 
+def test_console_says_only_that_it_could_not_read_the_server(site, monkeypatch):
+    pytest.importorskip("textual")
+    from sigint.headless import build
+    from sigint.ops import RemoteOps
+    from sigint.tui import SigintTUI
+
+    monkeypatch.setenv("SIGINT_API_KEY", "k3y")
+    base, server = _serve(build(site["url"], file=site["file"]).app)
+
+    async def drive():
+        app = SigintTUI(ops=RemoteOps(base, api_key="bad"), refresh=0, splash=False)
+
+        def says(where: str) -> str:
+            return str(app.query_one(where).render())
+
+        async with app.run_test(size=(140, 46)) as pilot:
+            await pilot.pause(0.3)
+            why = f"can't read {base}: invalid or missing X-API-Key"
+            assert says("#status") == why  # not "server not scheduling" and "0 events": neither is known
+            for page in ("home-panel", "alert-detail", "health-panel", "asset-detail", "runs-panel", "sinks-panel",
+                         "detectors-panel"):
+                assert says(f"#{page}") == why, page
+            app.ops.key = "k3y"
+            await pilot.press("r")
+            assert await _wait(pilot, lambda: "events" in says("#status") and why not in says("#home-panel"))
+            assert "(?)" not in app.sub_title
+            app.ops.key = "bad"  # what was read stays, and the status line doesn't vouch for it
+            await pilot.press("r")
+            await pilot.pause(0.3)
+            assert says("#status") == why and app.events and why not in says("#home-panel")
+
+    try:
+        asyncio.run(drive())
+    finally:
+        server.should_exit = True
+
+
+def test_console_forgets_the_error_once_an_empty_server_answers(tmp_path, monkeypatch):
+    pytest.importorskip("textual")
+    from sigint.headless import build
+    from sigint.ops import RemoteOps
+    from sigint.tui import SigintTUI
+
+    monkeypatch.setenv("SIGINT_API_KEY", "k3y")
+    base, server = _serve(build(f"sqlite:///{tmp_path}/empty.db").app)
+
+    async def drive():
+        app = SigintTUI(ops=RemoteOps(base, api_key="bad"), refresh=0, splash=False)
+        async with app.run_test(size=(140, 46)) as pilot:
+            await pilot.pause(0.3)
+            assert "can't read" in str(app.query_one("#asset-detail").render())
+            app.ops.key = "k3y"
+            await pilot.press("r")
+            await pilot.pause(0.5)
+            assert "No assets yet" in str(app.query_one("#asset-detail").render())
+            assert "can't read" not in str(app.query_one("#alert-detail").render())
+
+    try:
+        asyncio.run(drive())
+    finally:
+        server.should_exit = True
+
+
 def test_console_drives_a_running_server(site, monkeypatch):
     pytest.importorskip("textual")
     from sigint.headless import build

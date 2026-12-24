@@ -327,6 +327,8 @@ class SigintTUI(Switching):
         self.events: list = []
         self.assets: list = []
         self.open_only, self.min_sev = False, None
+        self.loaded = False  # whether anything was read yet
+        self.unread = ""  # why the last read failed, or "" when it didn't
 
     @property
     def remote(self) -> bool:
@@ -369,15 +371,9 @@ class SigintTUI(Switching):
         yield Footer()
 
     def on_mount(self) -> None:
-        if self.remote:
-            try:
-                self.ops.info()
-            except Exception as e:
-                self.notify(f"can't reach {self.url}: {e}", severity="error", timeout=10, markup=False)
         self.sub_title = self._where()
         self._lay_out(self.size.width)
         self.action_refresh()
-        self._draw_detectors()
         if self.every:
             self.set_interval(self.every, self.action_refresh)
         self.query_one(FOCUS[self.first_tab]).focus()
@@ -428,9 +424,12 @@ class SigintTUI(Switching):
         if self.min_sev:
             f.append(f"{self.min_sev}+")
         filt = f"  ·  filter: {', '.join(f)}" if f else ""
-        line = self._sched_text()
-        line.append("  ·  ", DIM)
-        line.append(f"{len(self.events)} events{filt}", ACCENT)
+        if self.unread and self.remote:
+            line = Text(self.unread, BAD)  # what the server does, and how much it holds, isn't known
+        else:
+            line = self._sched_text()
+            line.append("  ·  ", DIM)
+            line.append(self.unread or f"{len(self.events)} events{filt}", BAD if self.unread else ACCENT)
         if msg:
             line.append("  ·  ", DIM)
             line.append(msg, DIM)
@@ -448,17 +447,34 @@ class SigintTUI(Switching):
             return
         try:
             if self.remote:
+                if not self.loaded:
+                    self.ops.info()
                 self.server_sched = self.ops.scheduler()
             self._load_alerts()
             self._load_assets()
         except Exception as e:  # a server that went away: say so and keep the last lists
-            self._status(f"can't refresh: {e.args[0] if e.args else type(e).__name__}")
+            self._cant_read(str(e.args[0]) if e.args else type(e).__name__)
             return
+        self.unread = ""
+        if not self.loaded:
+            self.loaded = True
+            self.sub_title = self._where()
+            self._draw_detectors()
         self._draw_health()
         self._draw_runs()
         self._draw_sinks()
         self._draw_home()
         self._status("t/f/k label  ·  e explain  ·  ? keys")
+
+    def _cant_read(self, why: str) -> None:
+        """Say that nothing could be read, and why. Every page says it when nothing was read before either."""
+        self.unread = why if why.startswith("can't reach") else f"can't read {self.url if self.remote else 'the state'}: {why}"
+        if not self.loaded:
+            said = Text(self.unread, BAD)
+            for page in ("home-panel", "alert-detail", "health-panel", "asset-detail", "runs-panel", "sinks-panel",
+                         "detectors-panel"):
+                self.query_one(f"#{page}", Panel).show(lambda w: said)
+        self._status()
 
     def _load_alerts(self) -> None:
         t = self.query_one("#alerts-table", DataTable)
@@ -499,6 +515,8 @@ class SigintTUI(Switching):
         if assets:
             t.move_cursor(row=min(keep, len(assets) - 1))
             self._show_asset(assets[t.cursor_row].id)
+        else:
+            self.query_one("#asset-detail", Panel).show(lambda w: Text("No assets yet: n onboards them.", DIM))
 
     def _asset_rows(self) -> None:
         from .panels import _when

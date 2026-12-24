@@ -66,6 +66,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- With a wrong or missing key, `sigint --connect` says only that it couldn't read the server, and why. It also said the server wasn't
+  scheduling and had 0 events, which it didn't know (#109).
 - An asset whose claim couldn't be released, such as on a locked state store, is read again by the next run, where it was skipped as
   `busy` for up to 15 minutes. A `busy` run no longer hides that an asset's last real run failed (#73).
 - An alarm made on its own with a `limit` goes off after its delay when the reading passes the limit and then stays the same. Most

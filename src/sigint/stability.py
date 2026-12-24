@@ -10,7 +10,7 @@
   confirmed on field data. Treat outputs as leads to investigate, not numbers
   to report.
 
-The console's Detectors tab and :func:`stability_table` list them. A module
+``sigint ops view detectors`` and :func:`stability_table` list them. A module
 moves up a tier when it gains public or field validation and the tests to
 match.
 """

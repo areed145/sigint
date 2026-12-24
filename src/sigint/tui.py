@@ -691,10 +691,10 @@ class SigintTUI(Switching):
             return
         try:
             self.ops.set_status(aid, status)
+            self._load_assets()
         except Exception as e:
             self._status(f"can't: {e.args[0] if e.args else type(e).__name__}")
             return
-        self._load_assets()
         self._status(f"{aid} {'approved: active' if status == 'active' else 'paused'}")
 
     def action_remove_asset(self) -> None:

@@ -558,6 +558,8 @@ def test_every_tab_fits_a_phone_and_a_desk(site, width):
         app = SigintTUI(site["url"], file=site["file"], refresh=0, splash=False, tab="alerts")
         async with app.run_test(size=(width, 34)) as pilot:
             await pilot.pause(0.3)
+            says = " ".join(str(app.query_one("#home-panel").render()).split())  # Home names the keys as they are
+            assert all(f"{b.key} {b.description}" in says for b in app.BINDINGS if b.key in "234")
             table = app.query_one("#alerts-table")
             assert app.query_one("#tabs").active == "alerts" and app.focused is table
             for i, tab in enumerate(("home", "alerts", "assets", "runs"), 1):

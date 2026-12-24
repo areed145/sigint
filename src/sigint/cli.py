@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="sigint", formatter_class=fmt,
         description="Anomaly detection for industrial historian data. Run `sigint` for the keyboard console, or "
                     "`sigint serve` to run headless.",
-        epilog="Console keys: 1-7 tabs, n onboard, p scheduler, x explore, ? help, q quit. "
+        epilog="Console keys: 1-4 tabs, n onboard, p scheduler, x explore, ? help, q quit. "
                "Docs: https://areed145.github.io/sigint/")
     ap.add_argument("-V", "--version", action="version", version=f"sigint {__version__}")
     con = ap.add_argument_group("console (the default)")

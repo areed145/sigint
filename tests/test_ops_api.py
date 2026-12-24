@@ -301,6 +301,10 @@ def test_console_drives_a_running_server(site, monkeypatch):
             first = app.events[0].id
             await pilot.press("f")
             await pilot.pause(0.3)
+            await pilot.press("4")  # the assets have a tab of their own
+            await pilot.pause(0.5)
+            runs = str(app.query_one("#runner-panel").render())
+            assert "scheduler" in runs and "ESP-01" not in runs
             await pilot.press("3", "z")
             await pilot.pause(0.3)
             await pilot.press("p")  # the server schedules; nothing starts here

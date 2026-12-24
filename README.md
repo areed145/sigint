@@ -127,7 +127,7 @@ Or point it at a whole site and let it work out the rest:
 
 ```bash
 sigint                       # the console: n onboards (find assets, check, discover, fit), p schedules,
-                             # 2 alerts and why they fired, 3 runner health, 4 assets, x explore and tune
+                             # 2 alerts and why they fired, 3 assets and how each is, 4 runs, x explore and tune
 sigint serve --source "adx://cluster.region.kusto.windows.net/db" --every 15min --ui   # headless, or from PI
 sigint --connect https://sigint.example.com:8000          # the console, on that server
 sigint serve --source /data/drop --once                    # one pass for cron or CI, JSON report

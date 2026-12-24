@@ -507,8 +507,8 @@ def home_view(h: dict, recs: list, state_url: str = "", width: int = 120, latest
                       label_text(r.label))
         parts.append(only(t, width, "asset", "severity", "start"))
     if keys:
-        parts.append(Text("\nn onboard  ·  p schedule  ·  x explore  ·  2 alerts  ·  3 health  ·  4 assets  ·  "
-                          "5 runs  ·  6 sinks  ·  ? keys  ·  q quit", "sig.dim"))
+        parts.append(Text("\nn onboard  ·  p schedule  ·  x explore  ·  2 alerts  ·  3 assets  ·  4 runs  ·  "
+                          "? keys  ·  q quit", "sig.dim"))
     return Group(*parts)
 
 

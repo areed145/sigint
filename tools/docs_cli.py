@@ -389,7 +389,7 @@ def live(work: Path, replay: str = "90min"):
                 save(app, "live-alerts")
                 await pilot.press("3")
                 await pilot.pause(1.0)
-                save(app, "live-health")
+                save(app, "live-assets")
 
         asyncio.run(watch())
         server.should_exit = True

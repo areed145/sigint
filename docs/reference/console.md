@@ -28,7 +28,7 @@ stays at `/ui`, and `/web` goes there.
 - **Signing in.** With `SIGINT_API_KEY` set, a browser is asked for it once and remembers it for 30 days, in a cookie
   that opens the console and nothing else. `--no-console-sign-in` opens it without asking: anyone who can reach the
   port can then onboard, label, tune and remove assets in it.
-- **A link to a tab** is the address with its name, such as `http://<host>:8000/#alerts`. The tabs there used to be still work:
+- **A link to a tab** is the address with its name, such as `http://<host>:8000/#alerts`. Old tab names still work:
   `#health` opens Assets, `#sinks` opens Runs and `#detectors` opens Home.
 - **On a phone,** tap a tab, a row or a key, swipe to scroll, and use the row of keys below the screen. The lists show
   fewer columns; the rest is in the detail below them.

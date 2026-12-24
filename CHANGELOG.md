@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /readyz` says whether Sigint can do its job. It answers 503 when `/healthz` does, and after two runs in a row in which no
+  asset could be read, such as when the historian is away. `/healthz` stays 200 then but says `"ok": false`, and `/health` says
+  `"status": "degraded"`, each with the reason, where both used to say all was well (#77).
 - `GET /ops/site-alarms` lists the alarms the assets file and each setup bring, and a person can turn one off or change its limits,
   times and summary with `PUT /ops/site-alarms/<id>`, kept beside the setups with a version. `DELETE` takes that back (#105).
 - An alarm can apply in some operating modes only: `modes` on an alarm record and on `PUT /ops/alarms/<id>`. In any other mode its

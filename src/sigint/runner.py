@@ -231,6 +231,13 @@ class RunReport:
         """Assets skipped because another process sharing the store was running them (not a failure)."""
         return [r["asset"] for r in self.rows if r.get("busy")]
 
+    def unread(self) -> str | None:
+        """What kept every asset from being read, by the names of the errors, or None when one could be. Names only,
+        because a health check shows this to anyone, and a message may hold an address or a password."""
+        rows = [r for r in self.rows if not r.get("busy") and r.get("status") != "removed"]
+        why = [r.get("read_error") or r.get("run_error") for r in rows]
+        return ", ".join(sorted({str(w).split(":", 1)[0] for w in why})) if rows and all(why) else None
+
     def summary(self) -> dict[str, Any]:
         return {"started": self.started, "seconds": round(self.seconds, 2), "source": self.source, "every": self.every,
                 "assets": len(self.rows), "ran": sum(r.get("ran", 0) > 0 for r in self.rows),
@@ -288,6 +295,8 @@ class Runner:
         self.modes: Modes | None = None
         self.failures = 0  # runs in a row that failed as a whole in ``loop``, and the last one's error
         self.error: str | None = None
+        self.unread = 0  # runs in a row in ``loop`` in which no asset could be read, and what kept them from it
+        self.unread_error: str | None = None
 
     @classmethod
     def from_url(cls, state_url: str | None, source: str | DataSource, sinks: list | None = None, **kw) -> Runner:
@@ -586,7 +595,8 @@ class Runner:
 
         Stops after ``max_runs`` or when ``stop`` is set. A run that overruns its slot is followed straight
         away by the next one, not by a burst of missed ones. A run that fails as a whole (or whose ``on_run`` does) is
-        logged and counted in ``failures``, and the next slot tries again. Returns the number of runs made.
+        logged and counted in ``failures``, and the next slot tries again. A run that could read no asset is counted in
+        ``unread``. Returns the number of runs made.
         """
         step = pd.Timedelta(every)
         self.every = every
@@ -598,6 +608,10 @@ class Runner:
             n += 1
             try:
                 rep = self.run_once(now=clock())
+                if (why := rep.unread()) is not None:
+                    self.unread, self.unread_error = self.unread + 1, why
+                elif len(rep.busy) < len(rep.rows) or not rep.rows:  # all claimed elsewhere says nothing either way
+                    self.unread, self.unread_error = 0, None
                 if on_run is not None:
                     on_run(rep)
                 self.failures, self.error = 0, None

@@ -59,7 +59,7 @@ the rest of a deployment to the same process:
   runs it has made and the last error. An unexpected error on one asset is logged and shown on that asset, and the others
   carry on. A run that fails as a whole, such as on a locked state store, is logged and tried again at the next slot.
   After two in a row `/health` and `/healthz` answer 503 with the reason, so a container's health check fails, until a
-  run succeeds.
+  run succeeds. `/readyz` does too, and also after two runs in a row in which no asset could be read, until one can.
 - **`--ui`** serves the read-only [diagnostics UI](console.md#headless-the-diagnostics-ui) at `/ui`: the same panels
   as the console, rendered in the browser.
 

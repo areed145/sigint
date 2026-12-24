@@ -230,7 +230,7 @@ def _extend(book: AlarmBook, setups: list[Setup], registry: AssetRegistry, chang
             records += records_of(s.site, s.setup)
         except (TypeError, ValueError) as e:  # kept by another version: the other sites' alarms still have to go out
             log.error("the alarm records of %s are left out: %s", whose(s.site), e)
-    book.owner, book.records, book.words = owner, records, words_of([k for k in changes if still(k, registry.get(k.asset))])
+    book.owner, book.records, book.words = owner, records, words_of(changes, owner)
     return book
 
 

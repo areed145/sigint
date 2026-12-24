@@ -161,7 +161,13 @@ def tidy(monitor: str, own: dict[str, Any], change: dict[str, Any]) -> dict[str,
     return {k: v for k, v in sent.items() if v != as_it_is.get(k)}
 
 
-def words_of(kept: list[Kept]) -> Callable[[str, str], str | None]:
-    """What a person said a page about an alarm should start with, by its asset and monitor."""
-    said = {(k.asset, k.monitor): str(k.change["summary"]) for k in kept if k.change and k.change.get("summary")}
-    return lambda asset, monitor: said.get((asset, monitor))
+def words_of(kept: list[Kept], owner: Callable[[str], str | None]) -> Callable[[str, str], str | None]:
+    """What a person said a page about an alarm should start with, by its asset and monitor. ``owner`` says whose setup an
+    asset is of when the page goes out: another site may have taken the id since."""
+    said = {(k.asset, k.monitor): (k.setup, str(k.change["summary"])) for k in kept if k.change and k.change.get("summary")}
+
+    def words(asset: str, monitor: str) -> str | None:
+        setup, summary = said.get((asset, monitor), (None, None))
+        return summary if summary and owner(asset) == setup else None
+
+    return words

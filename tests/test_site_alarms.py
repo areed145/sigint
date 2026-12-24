@@ -130,6 +130,7 @@ def test_a_forecast_follows_its_limit_and_can_be_off_alone(state):
     assert s.registry.get("bedroom").source["forecast"]["temperature"]["low"] == 55
     s.change_alarm(LIMIT, {"on": False}, 1)
     assert s.registry.get("bedroom").source["forecast"] == {"temperature": {"horizon": "6h", "low": 60}}
+    assert s.change_alarm(fc, {"on_delay": "0min"}, 0, dry_run=True)["changed"]  # at once
     s.change_alarm(fc, {"horizon": "3h"}, 0)
     assert s.registry.get("bedroom").source["forecast"] == {"temperature": {"horizon": "3h", "low": 60}}
     s.change_alarm(fc, {"on": False}, 1)
@@ -276,12 +277,16 @@ def test_putting_a_joined_alarm_back_still_says_what_is_missing(state):
 def test_another_sites_alarm_of_the_same_id_starts_as_that_site_has_it(state):
     s = _setups(state)
     s.put("lake", {"assets": [WATCHED], "records": [SAYS]})
+    book = alarm_book(state)
+    s.books = lambda: [book]
     s.change_alarm(LIMIT, {"on": False, "summary": "Mine"}, 0)
     s.remove("lake")
     s.put("cabin", {"assets": [WATCHED], "records": [SAYS]})
     r = s.site_alarm(LIMIT)
     assert (r["on"], r["change"], r["from"]) == (True, None, "cabin") and r["settings"]["summary"] == "Bedroom is below 60"
     assert "limits:temperature" in s.registry.get("bedroom").watching() and r["version"] == 1
+    about = {"asset": "bedroom", "monitor": "limits:temperature", "name": "Bedroom"}
+    assert s.books()[0].classify(**about)["summary"] == "Bedroom is below 60"  # the book that pages go by, too
 
 
 def test_an_alarm_without_a_record_says_what_a_person_wrote(state):

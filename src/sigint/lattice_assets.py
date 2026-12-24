@@ -184,7 +184,8 @@ def forecasts_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 continue
             try:
                 # a bare number would be read as nanoseconds
-                ok = not re.fullmatch(r"[\d.\s]+", str(fc[k])) and pd.Timedelta(str(fc[k])) > pd.Timedelta(0)
+                took, none = pd.Timedelta(str(fc[k])), pd.Timedelta(0)
+                ok = not re.fullmatch(r"[\d.\s]+", str(fc[k])) and (took > none or (k == "on_delay" and took == none))
             except ValueError:
                 ok = False
             if not ok:

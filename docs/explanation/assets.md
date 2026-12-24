@@ -128,9 +128,9 @@ sigint serve --source "adx://mycluster.westus.kusto.windows.net/ops?auth=managed
 sigint serve --source "pi+https://pi.example.com/piwebapi?auth=kerberos" --sink "teams+https://…" --ui
 ```
 
-The console's **Runs** tab is the run log (duration, events, failed and stale assets), **Health** is the live status
-(scheduler, lag, stale and failing assets) and **Alerts** is what the runs found. The diagnostics UI shows the same
-three pages in a browser. For a one-off run from cron or a Kubernetes CronJob, call `Runner.run_once()` from Python.
+The console's **Runs** tab has the scheduler and the run log (duration, events, failed and stale assets), **Assets** says
+how each asset is (stale, failing or fine) and **Alerts** is what the runs found. The diagnostics UI shows the same in a
+browser, with the scheduler and every asset's lag on its **Health** page. For a one-off run from cron or a Kubernetes CronJob, call `Runner.run_once()` from Python.
 
 | Behaviour | Default | Option |
 |---|---|---|

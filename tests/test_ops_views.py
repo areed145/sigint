@@ -249,7 +249,7 @@ def test_tui_keys(site):
             await pilot.pause(0.3)
             seen = []
             assert app.query_one("#tabs").active == "home"
-            for k in "34521":
+            for k in "3421":
                 await pilot.press(k)
                 await pilot.pause(0.1)
                 seen.append(app.query_one("#tabs").active)
@@ -265,7 +265,7 @@ def test_tui_keys(site):
             return seen, first, app
 
     seen, first, app = asyncio.run(drive())
-    assert seen == ["health", "assets", "runs", "alerts", "home"]
+    assert seen == ["assets", "runs", "alerts", "home"]
     assert EventLog.from_url(site["url"]).get(first).label is None  # labelled false, then cleared
 
 

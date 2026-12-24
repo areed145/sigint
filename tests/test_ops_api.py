@@ -239,8 +239,7 @@ def test_console_says_only_that_it_could_not_read_the_server(site, monkeypatch):
             await pilot.pause(0.3)
             why = f"can't read {base}: invalid or missing X-API-Key"
             assert says("#status") == why  # not "server not scheduling" and "0 events": neither is known
-            for page in ("home-panel", "alert-detail", "health-panel", "asset-detail", "runs-panel", "sinks-panel",
-                         "detectors-panel"):
+            for page in ("home-panel", "alert-detail", "asset-detail", "runner-panel"):
                 assert says(f"#{page}") == why, page
             app.ops.key = "k3y"
             await pilot.press("r")
@@ -302,7 +301,7 @@ def test_console_drives_a_running_server(site, monkeypatch):
             first = app.events[0].id
             await pilot.press("f")
             await pilot.pause(0.3)
-            await pilot.press("4", "z")
+            await pilot.press("3", "z")
             await pilot.pause(0.3)
             await pilot.press("p")  # the server schedules; nothing starts here
             await pilot.pause(0.1)

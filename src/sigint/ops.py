@@ -393,10 +393,10 @@ class Ops:
 
         return home_view(self.health(), self.event_log.all(), self.url, width=w, keys=_bool(keys))
 
-    def _view_health(self, w: int) -> Any:
+    def _view_health(self, w: int, assets: bool = True) -> Any:
         from .panels import health_view
 
-        return health_view(self.health(), width=w)
+        return health_view(self.health(), width=w, assets=_bool(assets))
 
     def _view_runs(self, w: int) -> Any:
         from rich.text import Text

@@ -1,8 +1,6 @@
 # Module stability
 
-Every module has a tier that says how far to trust it. The console's Detectors tab (`7`) shows the same table.
-
-![The console: detectors and module stability](../assets/cli/console-detectors.svg)
+Every module has a tier that says how far to trust it. `sigint ops view detectors` shows the same table.
 
 | Tier | Meaning |
 |---|---|

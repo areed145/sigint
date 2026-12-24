@@ -484,7 +484,7 @@ out in order. It isn't sent, so it opens no case and pages nobody. To see it:
 - Sigint logs an error that starts with `an alert was NOT sent`, with the alert, its asset and the reason.
 - It is in Relay's dead letters, in its console and at `GET /api/deadletters`, marked `sigint (never published)`. If Relay
   can't take it there either, Sigint tries again when it starts and with its next alert.
-- Sigint keeps it: `GET /ops/sinks` lists it under `set_aside`, and so does the Sinks tab. The event itself is in the event
+- Sigint keeps it: `GET /ops/sinks` lists it under `set_aside`, and so does the Runs tab. The event itself is in the event
   log like any other.
 
 Only what is wrong with the alert itself sets it aside. When Relay can't be reached, everything waits in the outbox.

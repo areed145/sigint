@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/site-alarms` lists the alarms the assets file and each setup bring, and a person can turn one off or change its limits,
+  times and summary with `PUT /ops/site-alarms/<id>`, kept beside the setups with a version. `DELETE` takes that back (#105).
 - An alarm can apply in some operating modes only: `modes` on an alarm record and on `PUT /ops/alarms/<id>`. In any other mode its
   event is kept with `suppressed` and nobody is told, and one that still goes on when the mode changes is told then. The mode comes
   from Relay's hub (`relay.<hub>.mode.changed`), and `GET /ops/modes` gives it. What an alarm finds is judged by the mode it happened in. While the mode is not known, every alarm applies

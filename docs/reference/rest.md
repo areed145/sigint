@@ -409,6 +409,10 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `GET` | `/ops/alarms/{alarm_id}` | One alarm, with the version to send back when changing it |
 | `PUT` | `/ops/alarms/{alarm_id}` | Add an alarm, or change the version of it you name (dry_run only checks). 409 when someone changed it since |
 | `DELETE` | `/ops/alarms/{alarm_id}` | Take the version of an alarm you name away; its history is kept |
+| `GET` | `/ops/site-alarms` | The alarms the assets file and each setup bring, as the site has them (`own`) and as they are now (`settings`) |
+| `GET` | `/ops/site-alarms/{alarm_id}` | One of a site's alarms, with the version to send back when changing it |
+| `PUT` | `/ops/site-alarms/{alarm_id}?version=` | Turn one of a site's alarms off (`on: false`), or change its settings (version 0: nobody has; dry_run only checks). 409 when someone changed it since |
+| `DELETE` | `/ops/site-alarms/{alarm_id}?version=` | Take the change to one of a site's alarms back: it is as the site has it |
 | `GET` | `/ops/modes` | Each site's operating mode, since when, and the names it has, as Relay last said it |
 | `GET` | `/ops/runs` | The run log, newest first |
 | `GET` | `/ops/health` | Runner health: scheduler, and per asset the last pull, lag, state and events |

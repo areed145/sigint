@@ -60,6 +60,7 @@ STABILITY: dict[str, tuple[str, str]] = {
     "modes": (EXPERIMENTAL, "new: alarms that apply in some operating modes (Ops OS)"),
     "conditions": (EXPERIMENTAL, "new: alarms that join several conditions (Ops OS)"),
     "single_alarms": (EXPERIMENTAL, "new: one alarm added or changed on its own (Ops OS)"),
+    "site_alarms": (EXPERIMENTAL, "new: the alarms a site came with, and a person's changes to them (Ops OS)"),
     "tryout": (EXPERIMENTAL, "new: when an alarm would have gone off in the past (Ops OS)"),
     "setups": (EXPERIMENTAL, "new: a site's assets and alarm records over the API (Ops OS)"),
     "alarm_floods": (BETA, "simulator-validated"),

@@ -161,6 +161,27 @@ its alarm record; one with no `response` is an alert rather than an alarm.
 - `DELETE /ops/alarms/<id>?version=3` takes it away. Its history stays, and an open alert closes at the next run.
 - `GET /ops/alarms` lists them with their versions and whether each is being watched.
 
+### Changing an alarm the site came with
+
+Every limit, silence, forecast and set of joined conditions in the assets file or a setup is an alarm that can reach a person.
+`GET /ops/site-alarms` lists them, and a person can change one without editing the file or sending the setup again:
+
+```bash
+curl -X PUT "http://sigint:8000/ops/site-alarms/lake-front-door:limits:door?version=0" -H "X-API-Key: $SIGINT_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"on_delay": "20min"}'      # or {"on": false}
+```
+
+- **What a change doesn't say stays the site's.** It can set `on`, `summary` (what a page starts with), and what that alarm has:
+  `low`, `high` and `on_delay` of a limit, `silent_after` of a silence, `horizon` too of a forecast.
+- **It is kept beside the setups**, so sending a setup again, or a restart, leaves it. `own` is what the site says now.
+- **Off means it isn't watched.** An alert it has open closes at the next run with `reason: monitor_removed`.
+- **It needs no Lattice**, and works at once. While a run has the asset, `pending` is true and it waits for the next one.
+- A forecast without thresholds of its own follows its limit's, changed or not.
+- `DELETE` with the version takes the change back. An agent can't change one, and a caller needs `may: [setup]`.
+
+Its record is shared with every asset it matches, so its class, response and time to respond stay the site's. Monitors that
+Sigint found by itself when it onboarded an asset aren't listed here: their asset can be paused.
+
 ### Several conditions in one alarm
 
 "The front door is open and it is freezing outside" is one alarm that needs two readings. `conditions` joins limits with

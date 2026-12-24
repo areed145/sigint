@@ -198,6 +198,7 @@ class AlarmBook:
     records: list[AlarmRecord] = field(default_factory=list)
     targets: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_TARGETS))
     owner: Callable[[str], str | None] | None = field(default=None, repr=False)  # asset id -> the setup it came with
+    words: Callable[[str, str], str | None] | None = field(default=None, repr=False)  # asset, monitor -> a person's summary
 
     @classmethod
     def load(cls, path: str | None = None) -> AlarmBook:
@@ -236,7 +237,8 @@ class AlarmBook:
                 "response": "",
                 "respond_within_s": None,
             }
-        return r.describe(fields)
+        said = self.words(str(fields.get("asset")), str(fields.get("monitor"))) if self.words else None
+        return r.describe(fields) | ({"summary": said} if said else {})
 
     def kpis(self, events: list[Any]) -> dict[str, Any]:
         """Priority distribution of alarm-class events against the targets, and how triage labelled each record.

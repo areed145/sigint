@@ -189,6 +189,8 @@ class Asset:
         """Every monitor is on a tag that reports only changes, so no data for days doesn't mean a dead source."""
         if self.conditions:
             return all(c.get("holds") for c in conditions.leaves(self.conditions))
+        if self.source.get("own") and not self.watching():  # a person turned all of its alarms off
+            return True
         return bool(self.monitors) and {m.name for m in self.monitors} <= {f"limits:{r}" for r in self.holds()}
 
     @property

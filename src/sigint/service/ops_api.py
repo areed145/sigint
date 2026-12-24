@@ -129,6 +129,20 @@ class AlarmBody(BaseModel):
                                     description="When a trial is over, in the next 31 days. It never turns itself on")
 
 
+class SiteAlarmBody(BaseModel):
+    """What a person changes about an alarm a site came with. What is left out stays as the site has it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    on: bool = Field(True, description="false: it isn't watched, and nobody is told")
+    low: float | None = None
+    high: float | None = None
+    on_delay: str | None = Field(None, examples=["20min"], description="How long a value has to stay outside")
+    silent_after: str | None = Field(None, examples=["12h"], description="For an alarm on a sensor that stopped reporting")
+    horizon: str | None = Field(None, examples=["6h"], description="For a forecast: how far ahead it looks")
+    summary: str | None = Field(None, examples=["The kitchen is below 55 °F"], description="What a page starts with")
+
+
 By = Annotated[str | None, Query(description="Who is asking, when the token doesn't say")]
 
 
@@ -266,6 +280,24 @@ def ops_router(ops: Ops) -> APIRouter:
     def remove_alarm(who: Worker, alarm_id: str, version: int, by: By = None):
         return guard(lambda: ops.setups.remove_alarm(alarm_id, version, by=who.named(by),
                                                      only_drafts=May.SETUP not in who.may))
+
+    @r.get("/site-alarms", summary="The alarms the assets file and each setup bring, as the site has them and as they are now")
+    def site_alarms():
+        return guard(ops.setups.site_alarms)
+
+    @r.get("/site-alarms/{alarm_id:path}", summary="One of a site's alarms, with the version to send back when changing it")
+    def site_alarm(alarm_id: str):
+        return guard(ops.setups.site_alarm, alarm_id)
+
+    @r.put("/site-alarms/{alarm_id:path}", summary="Turn one of a site's alarms off, or change its settings (version 0: nobody "
+                                                   "has; dry_run only checks). 409 when someone changed it since")
+    def change_alarm(who: Installer, alarm_id: str, body: SiteAlarmBody, version: int, dry_run: bool = False, by: By = None):
+        sent = body.model_dump(exclude_unset=True)
+        return guard(lambda: ops.setups.change_alarm(alarm_id, sent, version, dry_run=dry_run, by=who.named(by)))
+
+    @r.delete("/site-alarms/{alarm_id:path}", summary="Take the change to one of a site's alarms back: it is as the site has it")
+    def restore_alarm(who: Installer, alarm_id: str, version: int, by: By = None):
+        return guard(lambda: ops.setups.restore_alarm(alarm_id, version, by=who.named(by)))
 
     @r.get("/modes", summary="Each site's operating mode, since when, and the names it has, as Relay last said it")
     def modes():

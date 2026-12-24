@@ -235,7 +235,7 @@ class RunReport:
         """What kept every asset from being read, by the names of the errors, or None when one could be. Names only,
         because a health check shows this to anyone, and a message may hold an address or a password."""
         rows = [r for r in self.rows if not r.get("busy") and r.get("status") != "removed"]
-        why = [r.get("read_error") or r.get("run_error") for r in rows]
+        why = [None if r.get("rows_read") else r.get("read_error") or r.get("run_error") for r in rows]  # some is not none
         return ", ".join(sorted({str(w).split(":", 1)[0] for w in why})) if rows and all(why) else None
 
     def summary(self) -> dict[str, Any]:

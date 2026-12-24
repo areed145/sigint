@@ -309,7 +309,7 @@ def create_app(service: core.MonitorService | None = None, access: Access | None
         if why := not_watching():
             return JSONResponse({"status": "failed", "version": __version__, "detail": why}, status_code=503)
         if why := not_reading():
-            return {"status": "degraded", "version": __version__, "detail": why}
+            return {"status": "degraded", "ok": False, "version": __version__, "detail": why}
         return {"status": "ok", "version": __version__}
 
     @app.get("/healthz", include_in_schema=False)
@@ -326,11 +326,13 @@ def create_app(service: core.MonitorService | None = None, access: Access | None
     @app.get("/readyz", include_in_schema=False)
     def readyz():
         """Whether Sigint can do its job: 503 when ``/healthz`` is, and while no asset can be read."""
-        checks = {"scheduler": not_watching(), "readings": not_reading()}
-        said = {k: why or "ok" for k, why in checks.items()}
-        if bad := [why for why in checks.values() if why]:
-            return JSONResponse({"ok": False, "detail": "; ".join(bad), "checks": said}, status_code=503)
-        return {"ok": True, "checks": said}
+        if why := not_watching():
+            checks = {"scheduler": why, "readings": "not known: nothing is reading them"}
+        elif why := not_reading():
+            checks = {"scheduler": "ok", "readings": why}
+        else:
+            return {"ok": True, "checks": {"scheduler": "ok", "readings": "ok"}}
+        return JSONResponse({"ok": False, "detail": why, "checks": checks}, status_code=503)
 
     @app.get("/detectors", dependencies=deps, **route("GET /detectors"))
     def detectors():

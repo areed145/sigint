@@ -123,6 +123,7 @@ def test_health_fails_when_the_scheduler_has_ended(tmp_path, site, monkeypatch):
     assert r.status_code == 503 and r.json()["status"] == "failed" and "the store went away" in r.json()["detail"]
     r = c.get("/readyz")
     assert r.status_code == 503 and "the store went away" in r.json()["checks"]["scheduler"]
+    assert r.json()["checks"]["readings"] != "ok"  # nobody knows
     assert c.get("/health/scheduler").json()["scheduler"] == "failed"  # still answers, to say why
     h.close()
 
@@ -201,7 +202,8 @@ def test_health_says_when_no_asset_can_be_read(tmp_path, site, monkeypatch):
     live = c.get("/healthz")  # the process is well, and a restart wouldn't bring the historian back
     assert live.status_code == 200 and live.json() == {"ok": False, "detail": r.json()["detail"]}
     old = c.get("/health")
-    assert old.status_code == 200 and old.json()["status"] == "degraded" and old.json()["detail"] == r.json()["detail"]
+    assert old.status_code == 200 and old.json()["status"] == "degraded" and not old.json()["ok"]
+    assert old.json()["detail"] == r.json()["detail"]
     assert c.get("/health/scheduler").json()["unread_runs"] == 2
     away.discard("A")  # one that can be read is enough: the other's own health says the rest
     r = run()
@@ -213,6 +215,28 @@ def test_health_says_when_no_asset_can_be_read(tmp_path, site, monkeypatch):
     h.runner.registry.set_status("A", "paused")
     h.runner.registry.set_status("B", "paused")
     assert run().status_code == 200  # nothing is meant to be watched
+
+
+def test_a_catch_up_that_reads_some_of_the_gap_is_not_blind(tmp_path):
+    from sigint.assets import Asset, AssetRegistry
+    from sigint.runner import FrameSource, Runner
+    from sigint.state import MemoryStore
+
+    reg = AssetRegistry(MemoryStore())
+    reg.put(Asset(id="A", tags={"x": "x"}, status="active", cursor="2026-01-01"))
+    source = FrameSource(pd.DataFrame({"x": 1.0}, index=pd.date_range("2026-01-01", "2026-01-05", freq="1h", tz="UTC")))
+    r, read, until = Runner(reg, MemoryStore(), source, retries=0), source.read, pd.Timestamp("2026-01-03", tz="UTC")
+
+    def historian(tags, start, end):
+        if end > until:
+            raise TimeoutError
+        return read(tags, start, end)
+
+    source.read = historian
+    rep = r.run_once(now="2026-01-05")
+    assert rep.failed == ["A"] and rep.rows[0]["rows_read"] and rep.unread() is None
+    until = pd.Timestamp("2026-01-01", tz="UTC")
+    assert r.run_once(now="2026-01-05").unread() == "TimeoutError"
 
 
 def test_a_run_whose_assets_are_all_claimed_elsewhere_says_nothing_of_the_historian(tmp_path, site):

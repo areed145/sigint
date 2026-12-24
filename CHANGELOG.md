@@ -63,6 +63,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- With a wrong or missing key, `sigint --connect` says only that it couldn't read the server, and why. It also said the server wasn't
+  scheduling and had 0 events, which it didn't know (#109).
 - An alarm made on its own with a `limit` goes off after its delay when the reading passes the limit and then stays the same. Most
   sensors report only changes, so it went off late or never. Such a limit now `holds` unless it says `"holds": false`, and one saved
   before does from the next start. An alert that is open then goes on (areed145/conn#62).

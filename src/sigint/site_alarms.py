@@ -50,6 +50,7 @@ class Kept:
     change: dict[str, Any] | None
     at: str
     by: str | None = None
+    setup: str | None = None  # whose alarm it was, None for the assets file's: another site's of the same id isn't this one
 
 
 @dataclass
@@ -74,7 +75,10 @@ class Watched:
 
     def changed(self, changes: Changes) -> Watched:
         """This with a person's changes. A forecast without a threshold of its own goes by its limit's, changed or not, and by
-        the site's when that limit is off."""
+        the site's when that limit is off. A change to an alarm that the site no longer has does nothing, and neither do
+        settings that no longer fit the site's."""
+        mine = self.alarms()
+        changes = {m: c for m, c in changes.items() if m in mine}
         limits, forecast, bounds = {}, {}, {}
         for role, lim in self.limits.items():
             now, bounds[role] = dict(lim), lim
@@ -84,17 +88,25 @@ class Watched:
                 if c.get("on") is False:
                     gone = ("low", "high", "on_delay", "holds") if monitor.startswith("limits:") else ("silent_after",)
                     now = {k: v for k, v in now.items() if k not in gone}
-                else:
-                    now |= settings_in(c)
+                    continue
+                now = _laid(now, c)
+                if monitor.startswith("limits:"):
                     bounds[role] = now
             if now or not lim:
                 limits[role] = now
         for role, fc in self.forecast.items():
             c = changes.get(f"forecast:{role}") or {}
             if c.get("on", True):
-                forecast[role] = _aimed(fc | settings_in(c), bounds.get(role))
+                forecast[role] = _laid(_aimed(fc, bounds.get(role)), c)
         off = (changes.get(conditions.NAME) or {}).get("on") is False
         return Watched(limits, forecast, None if off else self.conditions)
+
+
+def _laid(given: dict[str, Any], change: dict[str, Any]) -> dict[str, Any]:
+    """An alarm's settings with a change laid over them, or as they were when the two make a range that nothing is in."""
+    now = given | settings_in(change)
+    low, high = now.get("low"), now.get("high")
+    return given if low is not None and high is not None and low >= high else now
 
 
 def _aimed(fc: dict[str, Any], limit: dict[str, Any] | None) -> dict[str, Any]:
@@ -127,6 +139,11 @@ def own_of(a: Asset) -> Watched:
 def came_with(a: Asset) -> bool:
     """Whether an asset is a site's own, read from Lattice and still there. An alarm made on its own has one too."""
     return bool(a.source.get("lattice")) and not a.dropped and not str(a.source.get("setup") or "").startswith(ALARM)
+
+
+def still(k: Kept, a: Asset | None) -> bool:
+    """Whether a change is about this asset, not one that another site gave the same id later."""
+    return a is None or a.source.get("setup") == k.setup
 
 
 def tidy(monitor: str, own: dict[str, Any], change: dict[str, Any]) -> dict[str, Any]:

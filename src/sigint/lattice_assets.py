@@ -195,6 +195,9 @@ def forecasts_of(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 BUSY = "being run now"
 HELD = "paused by a person"
+NO_TAG = "no tag for"
+NOTHING = "nothing could be monitored"
+FOUND_HERE = (NO_TAG, NOTHING)  # how the reasons that are found while registering an asset start
 
 
 class Claimed(ValueError):
@@ -577,7 +580,8 @@ class LatticeAssets:
         site = Watched(limits, forecasts, spec.get("conditions"))
         now = site.changed(self.changes(asset_id))
         if now.alarms() != site.alarms():
-            own = {"limits": limits, "forecast": forecasts, "conditions": spec.get("conditions"), "joined": joined, "tags": tags}
+            own = {"limits": limits, "forecast": forecasts, "conditions": spec.get("conditions"), "joined": joined, "tags": tags,
+                   "units": {t: self._units[t] for t in tags.values() if t in self._units}, "notes": notes}  # fmt: skip
             limits, forecasts = now.limits, forecasts_of({"forecast": now.forecast})
             if joined and not now.conditions:
                 joined, tags, notes = None, {}, []
@@ -600,9 +604,9 @@ class LatticeAssets:
             want["trial"] = True
         reasons = list(notes)
         if missing:
-            reasons.append(f"no tag for limit(s) {', '.join(missing)} in Lattice")
+            reasons.append(f"{NO_TAG} limit(s) {', '.join(missing)} in Lattice")
         if unread:
-            reasons.append(f"no tag for forecast(s) {', '.join(unread)} in Lattice")
+            reasons.append(f"{NO_TAG} forecast(s) {', '.join(unread)} in Lattice")
         old = self.registry.get(asset_id)
         if old is not None and (had := self.holder(old)):
             raise Claimed(f"asset id {asset_id!r} is already in {had}")
@@ -638,12 +642,13 @@ class LatticeAssets:
 
     def rework(self, a: Asset) -> dict[str, Any]:
         """Watch a registered asset by what its alarms are now, without asking Lattice: nothing there has changed."""
-        self._until, self._units = time.monotonic() + self.wait, dict(a.units)
         had, src = a.source.get("own") or {}, own_of(a)
+        self._until, self._units = time.monotonic() + self.wait, dict(had.get("units", a.units))
+        notes = had.get("notes", [r for r in a.reasons if not r.startswith(FOUND_HERE)])
         spec = {"limits": src.limits, "forecast": src.forecast, "conditions": src.conditions, "site": a.source.get("site")}
         tags, joined = had.get("tags", a.tags), had.get("joined", a.conditions)
         ref, ent = str(a.source["ref"]), {"name": a.name}
-        return self._apply(spec, ref, ent, str(a.entity), tags, a.id, [], joined, upstream=a.upstream)
+        return self._apply(spec, ref, ent, str(a.entity), tags, a.id, notes, joined, upstream=a.upstream)
 
     def carry_seen(self, old: Asset, new_id: str) -> None:
         """Tell an alarm's new asset when its readings were last heard, as the one before it knew. A sensor that has been dead
@@ -737,7 +742,7 @@ class LatticeAssets:
         a.reasons += reasons
         off = bool(a.source.get("own")) and not a.monitors  # a person turned it off, but for a silence perhaps
         if not a.conditions and not off and not any(m.status == "fitted" for m in a.monitors):
-            a.reasons.append("nothing could be monitored")
+            a.reasons.append(NOTHING)
         latest = self.registry.get(asset_id)  # a person may have paused or resumed it meanwhile
         a.held = latest is not None and latest.held
         a.status = "paused" if a.held else "review" if a.reasons else "active"

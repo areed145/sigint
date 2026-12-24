@@ -226,18 +226,18 @@ class AlarmBook:
     def classify(self, **fields: Any) -> dict[str, Any]:
         """What an alert carries: its record's fields, or ``event`` class when no record covers it."""
         r = self.find(**fields)
+        said = self.words(str(fields.get("asset")), str(fields.get("monitor"))) if self.words else None
         if r is None:
             return {
                 "record": None,
                 "class": "event",
                 "priority": "low",
-                "summary": "",
+                "summary": said or "",
                 "cause": "",
                 "consequence": "",
                 "response": "",
                 "respond_within_s": None,
             }
-        said = self.words(str(fields.get("asset")), str(fields.get("monitor"))) if self.words else None
         return r.describe(fields) | ({"summary": said} if said else {})
 
     def kpis(self, events: list[Any]) -> dict[str, Any]:

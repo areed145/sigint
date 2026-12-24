@@ -201,3 +201,91 @@ def test_the_routes(tmp_path, monkeypatch):
     assert c.put(f"{url}?version=0", json={"low": 1}).status_code == 409
     assert c.put(f"{url}?version=1&by=agent:seer", json={"low": 1}).status_code == 403
     assert c.delete(f"{url}?version=1").json()["on"] and c.delete(f"{url[:-1]}?version=1").status_code == 404
+
+
+def test_a_limit_that_is_off_leaves_its_silence_and_its_forecast_alone(state):
+    s = _setups(state)
+    s.put("lake", {"assets": [WATCHED | {"forecast": {"temperature": {"horizon": "6h"}}}]})
+    s.change_alarm(LIMIT, {"on": False}, 0)
+    assert s.change_alarm(SILENT, {"silent_after": "12h"}, 0)["settings"]["silent_after"] == "12h"
+    a = s.registry.get("bedroom")
+    assert a.setpoints == {"temperature": {"silent_after": "12h"}}
+    assert a.source["forecast"] == {"temperature": {"horizon": "6h", "low": 60}}
+    assert s.put("lake", {"assets": [WATCHED]})["assets"][0]["result"] == "updated"
+
+
+def test_one_threshold_of_a_forecast_leaves_the_other(state):
+    s = _setups(state)
+    band = {"limits": {"temperature": {"low": 60, "high": 80}}, "forecast": {"temperature": {"horizon": "6h"}}}
+    s.put("lake", {"assets": [ROOM | band]})
+    s.change_alarm("bedroom:forecast:temperature", {"low": 55}, 0)
+    assert s.registry.get("bedroom").source["forecast"] == {"temperature": {"horizon": "6h", "low": 55, "high": 80}}
+
+
+def test_a_change_does_not_bring_back_an_alarm_the_site_took_away(state):
+    s = _setups(state)
+    s.put("lake", {"assets": [WATCHED]})
+    s.change_alarm(LIMIT, {"low": 55}, 0)
+    s.change_alarm(SILENT, {"silent_after": "12h"}, 0)
+    s.put("lake", {"assets": [ROOM | {"limits": {"temperature": {"silent_after": "6h"}}}]})
+    assert s.registry.get("bedroom").setpoints == {"temperature": {"silent_after": "12h"}}
+    s.put("lake", {"assets": [ROOM | {"limits": {"temperature": {"low": 60}}}]})
+    assert s.registry.get("bedroom").setpoints == {"temperature": {"low": 55}}
+
+
+def test_what_is_off_has_to_make_sense_too(state):
+    s = _setups(state)
+    s.put("lake", {"assets": [WATCHED]})
+    for bad in ({"low": float("nan")}, {"high": 50}, {"on_delay": "soon"}):
+        with pytest.raises(ValueError):
+            s.change_alarm(LIMIT, {"on": False} | bad, 0)
+    assert s.site_alarm(LIMIT)["version"] == 0
+
+
+def test_a_change_that_no_longer_fits_gives_way_to_the_site_and_says_so(state):
+    s = _setups(state)
+    s.put("lake", {"assets": [ROOM | {"limits": {"temperature": {"low": 60}}}]})
+    s.change_alarm(LIMIT, {"low": 65}, 0)
+    s.put("lake", {"assets": [ROOM | {"limits": {"temperature": {"low": 40, "high": 64}}}]})
+    r = s.site_alarm(LIMIT)
+    assert (r["settings"]["low"], r["settings"]["high"]) == (40, 64) and "no longer fits" in r["note"]
+    assert s.registry.get("bedroom").setpoints == {"temperature": {"low": 40, "high": 64}}
+
+
+def test_a_sensor_that_only_speaks_up_on_a_change_is_not_stale_with_its_limit_off(state):
+    s = _setups(state)
+    s.put("lake", {"assets": [WATCHED | {"limits": {"temperature": {"high": 0.5, "holds": True, "silent_after": "30D"}}}]})
+    before = s.registry.get("bedroom").quiet_is_normal
+    s.change_alarm(LIMIT, {"on": False}, 0)
+    assert s.registry.get("bedroom").quiet_is_normal == before is True
+
+
+def test_putting_a_joined_alarm_back_still_says_what_is_missing(state):
+    s = _setups(state)
+    at = {"place": "ha_area=lake/bedroom"}
+    joined = {"all": [at | {"role": "temperature", "low": 40}, at | {"role": "humidity", "high": 90}]}
+    s.put("lake", {"assets": [at | {"id": "cold", "conditions": joined}]})
+    before = s.registry.get("cold")
+    assert before.status == "review" and before.reasons
+    s.change_alarm("cold:conditions", {"on": False}, 0)
+    s.restore_alarm("cold:conditions", 1)
+    after = s.registry.get("cold")
+    assert (after.status, after.reasons, after.units) == ("review", before.reasons, before.units)
+
+
+def test_another_sites_alarm_of_the_same_id_starts_as_that_site_has_it(state):
+    s = _setups(state)
+    s.put("lake", {"assets": [WATCHED], "records": [SAYS]})
+    s.change_alarm(LIMIT, {"on": False, "summary": "Mine"}, 0)
+    s.remove("lake")
+    s.put("cabin", {"assets": [WATCHED], "records": [SAYS]})
+    r = s.site_alarm(LIMIT)
+    assert (r["on"], r["change"], r["from"]) == (True, None, "cabin") and r["settings"]["summary"] == "Bedroom is below 60"
+    assert "limits:temperature" in s.registry.get("bedroom").watching() and r["version"] == 1
+
+
+def test_an_alarm_without_a_record_says_what_a_person_wrote(state):
+    s = _setups(state)
+    s.put("lake", {"assets": [WATCHED]})
+    s.change_alarm(LIMIT, {"summary": "Bedroom is cold"}, 0)
+    assert alarm_book(state).classify(asset="bedroom", monitor="limits:temperature")["summary"] == "Bedroom is cold"

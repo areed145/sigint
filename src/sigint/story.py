@@ -186,6 +186,7 @@ def of(
         "event": rec.id,
         "asset": rec.asset,
         "entity": rec.entity,
+        "namespace": (asset.source or {}).get("lattice") if asset is not None else None,
         "name": rec.name or rec.asset,
         "place": there.place,
         "state": rec.state,

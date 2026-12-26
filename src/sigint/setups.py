@@ -42,7 +42,7 @@ from .around import Around, Surroundings
 from .assets import Asset, AssetRegistry
 from .events import EventRecord
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, forecasts_of, names, ref_of
-from .modes import Modes
+from .modes import Modes, things_of
 from .single_alarms import STAGE, check_stage, key_of, known, lasting, same_news, setup_of, stage_of, tidy, until_of, whose
 from .site_alarms import Changes, Kept, Watched, came_with, own_of, settings_in, still, words_of
 from .site_alarms import tidy as tidy_change
@@ -426,7 +426,7 @@ class Setups:
                 note = "; ".join([*a.reasons, f"it can't tell: no reading of {', '.join(gone)}"])
                 watched |= {"note": note, "unsure": True}
         if record.modes:
-            back, doubt = self.modes.judged(record.modes, watched["site"])
+            back, doubt = self.modes.judged(record.modes, watched["site"], things=things_of(a))
             watched["suppressed"] = back
             if doubt:
                 watched["note"] = "; ".join(x for x in (watched["note"], doubt) if x)

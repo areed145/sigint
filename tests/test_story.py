@@ -177,6 +177,7 @@ def _story(state: str, source: Any = None, lattice: Any = None, rec: EventRecord
 def test_a_freezer_that_lost_its_power(state):
     got = _story(state)
     assert got["notes"] == [] and got["place"] == "Garage" and got["state"] == "open"
+    assert got["namespace"] == "home"  # where in Lattice its things are
     assert got["says"] == "The power went to 0 first. The temperature followed."
     assert [(t["tag"], t["because"], t["watched"]) for t in got["tracks"]] == [
         (TEMP, "in alarm", True),

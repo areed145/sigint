@@ -316,6 +316,10 @@ def ops_router(ops: Ops) -> APIRouter:
     def modes():
         return guard(ops.setups.modes.all)
 
+    @r.get("/modes/things", summary="The same of each thing with a mode of its own, such as a well in workover")
+    def thing_modes():
+        return guard(ops.setups.modes.all_things)
+
     @r.get("/runs", summary="The run log, newest first")
     def runs(n: Annotated[int, Query(ge=1, le=1000)] = 50):
         return jsonable(ops.runs(n))

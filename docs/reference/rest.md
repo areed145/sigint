@@ -422,6 +422,7 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `PUT` | `/ops/site-alarms/{alarm_id}?version=` | Turn one of a site's alarms off (`on: false`), or change its settings (version 0: nobody has; dry_run only checks). 409 when someone changed it since |
 | `DELETE` | `/ops/site-alarms/{alarm_id}?version=` | Take the change to one of a site's alarms back: it is as the site has it |
 | `GET` | `/ops/modes` | Each site's operating mode, since when, and the names it has, as Relay last said it |
+| `GET` | `/ops/modes/things` | The same of each thing with a mode of its own, such as a well in workover: `entity` is its Lattice id |
 | `GET` | `/ops/runs` | The run log, newest first |
 | `GET` | `/ops/health` | Runner health: scheduler, and per asset the last pull, lag, state and events |
 | `GET` | `/ops/scheduler` | The scheduler in this process (sigint serve --source) |

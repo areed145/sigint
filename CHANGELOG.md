@@ -10,6 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `GET /ops/events/<id>/story` picks the readings that explain an alert: the one in alarm, then what else moved on the same thing, on
   what it is part of or depends on, in the same place, and on what depends on it. Each says why it is there, and one sentence says
   what moved first, for Conn's terminal (#129).
+- A mode for one thing, such as a well in workover (areed145/relay#344). An alarm's `modes` are judged by its own thing's mode, else that
+  of what the thing is part of in Lattice, else its site's. `suppressed` says whose it was (`entity`, `of`), and `GET /ops/modes/things`
+  lists them. The mode comes from Relay's hub (`relay.<hub>.entity_mode.changed`). Where no thing has one, nothing changes.
 - `GET /ops/history?tag=&since=1D` gives the past of a reading to chart: the lowest and highest per stretch of time, the last
   reading, and the limits that alarms have on it. Up to 24 tags at a time, for Conn's Trends (#122).
 - `GET /readyz` says whether Sigint can do its job. It answers 503 when `/healthz` does, and after two runs in a row in which no
@@ -111,6 +114,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   where its own tags have a value, so a limit's `on_delay` is met by a sparse SCADA poll instead of never.
 ### Changed
 
+- The files every piece's terminal console shares are Relay's latest: a console can open with a person's own sign-in
+  (areed145/relay#368). Nothing here uses it yet.
 - The files every piece's terminal console shares are Relay's latest: a console can have the browser keep a line of text
   (areed145/relay#339). Nothing here uses it yet.
 - The project pages, the README and the docs home say that alerts travel on Relay and assets come from Lattice (areed145/relay#290).

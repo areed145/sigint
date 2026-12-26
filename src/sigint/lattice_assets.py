@@ -309,6 +309,7 @@ class LatticeAssets:
         self.waits = 0  # the same for a select's asset that another setup still has
         self.last_sync: float | None = None
         self.last: list[dict[str, Any]] = []
+        self._hierarchies: list[str] | None = None  # their names, read once a sync
         self._units: dict[str, str] = {}  # tag -> its unit, as Lattice last gave it
 
     @classmethod
@@ -487,6 +488,31 @@ class LatticeAssets:
             log.warning("what is upstream of %s could not be read, keeping what was known: %s", entity_id, e)
         return known
 
+    def within(self, entity_id: str, known: list[dict[str, str]]) -> list[dict[str, str]]:
+        """What an entity is part of, nearest first, by every hierarchy Lattice has: ids and names, those as near as each other
+        together. ``known`` is kept when Lattice doesn't answer; a Lattice without hierarchies has none."""
+        try:
+            if self._hierarchies is None:
+                self._hierarchies = [str(h["name"]) for h in self._api("/hierarchies")["hierarchies"]]
+            found: list[tuple[int, str, str]] = []
+            for h in self._hierarchies:
+                for path in self._api(f"/hierarchies/{urllib.parse.quote(h, safe='')}/path", ref=entity_id)["paths"]:
+                    found += [(i, str(n["id"]), str(n.get("name") or n["id"])) for i, n in enumerate(reversed(path)) if i]
+            out: dict[int, dict[str, str]] = {}
+            seen = {entity_id}
+            for far, eid, name in sorted(found):
+                if eid not in seen:
+                    out.setdefault(far, {})[eid] = name
+                    seen.add(eid)
+            return list(out.values())
+        except urllib.error.HTTPError as e:
+            if e.code == 404:  # the entity was just read, so it is the route that isn't there
+                return []
+            log.warning("what %s is part of could not be read, keeping what was known: %s", entity_id, e)
+        except Exception as e:
+            log.warning("what %s is part of could not be read, keeping what was known: %s", entity_id, e)
+        return known
+
     # -- the registry ---------------------------------------------------------------------------------------
     def sync(self) -> list[dict[str, Any]]:
         """Bring the registry in step with Lattice. Returns one row per configured asset: what happened."""
@@ -495,6 +521,7 @@ class LatticeAssets:
         retry = False
         failed = False  # an entry couldn't be read, so nobody can say what is gone
         self.again = False
+        self._hierarchies = None
         self._until = time.monotonic() + self.wait
         listed: set[str] = set()  # entities named on their own: a select leaves them to their own entry
         for spec in sorted(self.cfg.assets, key=lambda s: bool(s.get("select"))):
@@ -601,9 +628,10 @@ class LatticeAssets:
         notes: list[str],
         joined: dict[str, Any] | None = None,
         upstream: list[str] | None = None,
+        within: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
-        """Register an asset as its entry has it, with what a person changed about its alarms. ``upstream`` is what is upstream
-        of it when that is known already; else Lattice is asked."""
+        """Register an asset as its entry has it, with what a person changed about its alarms. ``upstream`` and
+        ``within`` are what is upstream of it and what it is part of, when that is known already; else Lattice is asked."""
         name = str(ent.get("name") or eid).split("/", 1)[-1]
         limits = {str(r): dict(v or {}) for r, v in (spec.get("limits") or {}).items()}
         forecasts = {str(r): dict(v or {}) for r, v in (spec.get("forecast") or {}).items()}
@@ -641,16 +669,19 @@ class LatticeAssets:
         old = self.registry.get(asset_id)
         if old is not None and (had := self.holder(old)):
             raise Claimed(f"asset id {asset_id!r} is already in {had}")
+        was = old if old is not None and old.entity == eid else None  # what was known of another thing says nothing
         if upstream is None:
-            upstream = self.upstream_of(eid, old.upstream if old is not None else [])
+            upstream = self.upstream_of(eid, was.upstream if was is not None else [])
+        if within is None:
+            within = self.within(eid, was.within if was is not None else [])
         units = {t: self._units[t] for t in tags.values() if t in self._units}
         same = old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name
         same = same and old is not None and old.conditions == joined
         if old is not None and same and old.reasons[: len(reasons)] == reasons:
-            if old.upstream != upstream or old.units != units:  # neither changes a monitor: keep their state
+            if (old.upstream, old.within, old.units) != (upstream, within, units):  # none changes a monitor: keep their state
                 with self._alone(asset_id):
                     old = self.registry.get(asset_id) or old
-                    old.upstream, old.units = upstream, units
+                    old.upstream, old.within, old.units = upstream, within, units
                     self.registry.put(old)
                 if old.status != "paused":
                     return {"asset": asset_id, "entity": eid, "result": "updated", "tags": len(tags)}
@@ -666,8 +697,8 @@ class LatticeAssets:
                 self.registry.set_status(asset_id, "active" if whole else "review")
                 return {"asset": asset_id, "entity": eid, "result": "resumed", "tags": len(tags), **({} if whole else note)}
             return {"asset": asset_id, "entity": eid, "result": "unchanged", "tags": len(tags), **note}
-        a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream, units=units,
-                  conditions=joined)  # fmt: skip
+        a = Asset(id=asset_id, tags=tags, entity=eid, name=name, source=want, setpoints=limits, upstream=upstream, within=within,
+                  units=units, conditions=joined)  # fmt: skip
         with self._alone(asset_id):
             return self._register(a, limits, forecasts, reasons, missing, unread)
 
@@ -679,7 +710,7 @@ class LatticeAssets:
         spec = {"limits": src.limits, "forecast": src.forecast, "conditions": src.conditions, "site": a.source.get("site")}
         tags, joined = had.get("tags", a.tags), had.get("joined", a.conditions)
         ref, ent = str(a.source["ref"]), {"name": a.name}
-        return self._apply(spec, ref, ent, str(a.entity), tags, a.id, notes, joined, upstream=a.upstream)
+        return self._apply(spec, ref, ent, str(a.entity), tags, a.id, notes, joined, upstream=a.upstream, within=a.within)
 
     def carry_seen(self, old: Asset, new_id: str) -> None:
         """Tell an alarm's new asset when its readings were last heard, as the one before it knew. A sensor that has been dead

@@ -63,6 +63,7 @@ Assets Lattice no longer knows are paused, never deleted, so their history stays
 
 from __future__ import annotations
 
+import http.client
 import itertools
 import json
 import logging
@@ -225,7 +226,7 @@ def _answers(base: str) -> bool:
     try:
         with urllib.request.urlopen(urllib.request.Request(f"{base}/healthz"), timeout=3.0):  # noqa: S310 - as below
             return True
-    except urllib.error.HTTPError:
+    except (urllib.error.HTTPError, http.client.HTTPException):
         return True
     except OSError:
         return False

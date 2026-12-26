@@ -79,10 +79,9 @@ share.
 
 How they work together, with one alert followed end to end: [Ops OS architecture](https://areed145.github.io/relay/ops-os/).
 
-Sigint's findings are what Dispatch turns into cases, Conn shows as alerts and Seer reasons over. They are meant to
-travel on Relay as `sigint.<site>.alert.*` (planned, not built yet; today they leave through sinks). Lattice is to
-hold the asset hierarchy Sigint reads (today PI AF or a CSV). Sigint never changes equipment: a setpoint change is a
-Helm request that a person or Dispatch makes.
+Sigint's findings are what Dispatch turns into cases, Conn shows as alerts and Seer reasons over. They
+travel on Relay as `sigint.<site>.alert.*`, and other sinks still work. Sigint reads its assets from Lattice, or from
+PI AF or a CSV. It never changes equipment: a setpoint change is a Helm request that a person or Dispatch makes.
 
 ## Install
 

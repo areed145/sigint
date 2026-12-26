@@ -5,12 +5,15 @@ What Sigint doesn't cover yet, and the questions still open. Gaps that span piec
 
 ## In Ops OS
 
-- **Alerts don't travel on Relay.** Findings leave through sinks (webhook, Kafka, MQTT, PI), so a Sigint alert can't
-  open a Dispatch case yet ([relay#10](https://github.com/areed145/relay/issues/10)).
-- **The asset hierarchy comes from PI AF or a CSV,** not from Lattice, so alerts don't yet carry Lattice ids from
-  the source.
+Alerts travel on Relay with Lattice ids, and assets come from Lattice ([Sigint in Ops OS](../explanation/ops-os.md)). What is
+left:
+
+- **Not yet a standard piece:** no `/metrics` and no single service class behind its API, MCP server and command line ([relay#83](https://github.com/areed145/relay/issues/83)).
+- **The MCP server over HTTP lets anyone change a monitor** ([#89](https://github.com/areed145/sigint/issues/89)).
 
 ## Open issues
+
+The features. Bugs are in [the issue list](https://github.com/areed145/sigint/issues).
 
 - [#19](https://github.com/areed145/sigint/issues/19) Onboarding: show discovery and mapping findings, and save an
   onboarding report.
@@ -36,14 +39,16 @@ What Sigint still needs before it can run unattended for a site, roughly in prio
    ([Scripts and CI](../reference/cli.md#scripts-and-ci)); the console uses the same calls with
    `sigint --connect`. Still to do: the same as MCP tools, so agents can use them.
 3. **Monitor the monitors.** *Partly done:* every run is logged and stale assets are reported (the console's Runs and Assets tabs, and the diagnostics UI).
-   Still to do: send an alert through the sinks when a run is missed, an asset goes stale or a monitor keeps
-   failing.
+   In Ops OS, Relay notices when
+   Sigint stops and Dispatch pages a person, and an alarm can say that a sensor went silent. Still to do: send an alert through the sinks when a run
+   is missed or a monitor keeps failing.
 
 **Forwarding results to other services**
 
 4. **One incident per asset.** Group alerts from an asset's monitors into one incident that lists them, so the
    receiving service gets one ticket for a bad day on a compressor, not five.
-5. **Reliable delivery.** A stable incident id and dedupe key, a documented payload schema, retries with an outbox so
+5. **Reliable delivery.** *Done for Relay:* alerts wait in an outbox and carry a stable id, and triage in Dispatch comes back as
+   a label. For the other sinks, still to do: a stable incident id and dedupe key, a documented payload schema, retries with an outbox so
    nothing is lost while a receiver is down, and routing by site, asset group or team. Acknowledging and assigning
    happen in the receiving service; a callback can feed its outcome back as a label for threshold tuning.
 6. **Event and score history.** Monitors keep only a short tail. Diagnosing an alert needs a store of events,
@@ -52,14 +57,15 @@ What Sigint still needs before it can run unattended for a site, roughly in prio
 
 **Running safely at scale**
 
-7. **Shared locks.** Per-monitor locks only work inside one process. Two replicas or a runner beside the service can
-   process the same monitor at once. Use a Redis lock per monitor.
+7. **Shared locks.** *Done:* a runner claims each asset on the shared store before it runs it
+   ([Live runs](../explanation/live-runs.md)). On a file store, two can still take over a lapsed claim
+   ([#114](https://github.com/areed145/sigint/issues/114)).
 8. **Background jobs.** Onboarding a site and refitting take minutes. Run them as jobs with progress, not inside a
    request.
-9. **Sign-in.** Only an API key today. For a small admin console, OIDC sign-in with an admin and a read-only role is
-   enough.
-10. **Operations.** Prometheus `/metrics` (run time, rows, lag, failures per asset), structured logs and readiness
-    checks.
+9. **Sign-in.** *Partly done:* `SIGINT_ACCESS` gives each agent and service a token and names the provider people sign in
+   with. The console still opens with the one API key.
+10. **Operations.** Prometheus `/metrics` (run time, rows, lag, failures per asset) and structured logs. `/readyz` is
+    there, but doesn't check the state store ([#110](https://github.com/areed145/sigint/issues/110)).
 
 **Keeping models right**
 

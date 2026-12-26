@@ -30,10 +30,9 @@ in the glossary at https://areed145.github.io/relay/ops-os/glossary/ (source: `d
 relay repo). Name classes, fields, subjects and screens from it, and add a row in the same pull request when you need
 a new word.
 
-Sigint's findings are what Dispatch turns into cases, Conn shows as alerts and Seer reasons over. They are meant to
-travel on Relay as `sigint.<site>.alert.*` (planned, not built yet; today they leave through sinks). Lattice is to
-hold the asset hierarchy Sigint reads (today PI AF or a CSV). Sigint never changes equipment: a setpoint change is a
-Helm request that a person or Dispatch makes.
+Sigint's findings are what Dispatch turns into cases, Conn shows as alerts and Seer reasons over. They
+travel on Relay as `sigint.<site>.alert.*`, and other sinks still work. Sigint reads its assets from Lattice, or from
+PI AF or a CSV. It never changes equipment: a setpoint change is a Helm request that a person or Dispatch makes.
 
 Keep the "Part of Ops OS" section in `README.md` and `docs/index.md` the same in all seven repos, apart from which row
 is this one.

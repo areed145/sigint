@@ -104,6 +104,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   where its own tags have a value, so a limit's `on_delay` is met by a sparse SCADA poll instead of never.
 ### Changed
 
+- The project pages, the README and the docs home say that alerts travel on Relay and assets come from Lattice (areed145/relay#290).
 - The terminal console's Home starts with what needs a look, worst first and without the banner: a scheduler that fails or is late,
   open alerts, and assets with a problem or waiting for approval. A click or tap on a line opens its tab. The status line says how many
   there are, the footer has only the keys that do something here, `[` and `]` go to the tab before and after, and a column with nothing

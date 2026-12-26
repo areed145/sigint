@@ -21,7 +21,7 @@ import pandas as pd
 from . import conditions
 from .alarm_records import ALARM, AlarmBook
 from .assets import Asset
-from .modes import Modes
+from .modes import Modes, things_of
 from .runner import read_history
 from .tryout import POINTS, drawn, span_of, utc
 
@@ -113,7 +113,7 @@ def limits_of(a: Asset, book: AlarmBook, modes: Modes) -> list[tuple[str, dict[s
         about = {"asset": a.id, "monitor": monitor, "entity": a.entity, "kind": "", "name": a.name}
         said, record = book.classify(**about), book.find(**about)
         site = str(a.source.get("site") or (tag.partition("/")[0] if "/" in tag else "")) or None
-        why = modes.judged(record.modes, site)[0] if record else None
+        why = modes.judged(record.modes, site, things=things_of(a))[0] if record else None
         out.append((tag, {
             "alarm": setup.removeprefix(ALARM) if setup.startswith(ALARM) else f"{a.id}:{monitor}",
             "kind": monitor.partition(":")[0], "low": low, "high": high, "summary": said["summary"],

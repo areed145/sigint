@@ -598,3 +598,124 @@ def test_modes_come_from_relay_also_when_it_is_down_at_the_start(state):
     [got] = h.runner.modes.all()
     assert released == [True]
     assert (got["site"], got["mode"], got["modes"]) == ("lake", "home", ["home", "away", "asleep"])
+
+
+WELL = {"lt-gl12": "GL-12"}  # what an alarm on the well itself goes by
+CASING = {"lt-c": "GL-12 casing", "lt-gl12": "GL-12", "lt-field": "Field"}
+RUNNING = ("producing",)
+
+
+def _well(
+    mode: str | None, at: Any = SINCE, names: list[str] | None = None, entity: str = "lt-gl12", **more: Any
+) -> dict[str, Any]:
+    names = ["producing", "workover"] if names is None else names
+    return _in(mode, at) | {"modes": names, "entity": entity} | more
+
+
+def _modes(*said: dict[str, Any]) -> Modes:
+    m = Modes(make_store(None), now=lambda: T)
+    for d in said:
+        m.put(d)
+    return m
+
+
+def test_a_well_in_workover_holds_back_its_own_alarms_and_no_others():
+    m = _modes(_in("home"), _well("workover"), _well("producing", entity="lt-gl13"))
+    why, note = m.judged(RUNNING, "lake", things=WELL)
+    assert (why, note) == ({"mode": "workover", "since": SINCE, "entity": "lt-gl12", "of": "GL-12"}, "")
+    assert m.judged(RUNNING, "lake", things=CASING)[0]["of"] == "GL-12"  # and those of what is part of it
+    assert m.judged(RUNNING, "lake", things={"lt-gl13": "GL-13"}) == (None, "")
+    assert m.judged(RUNNING, "lake", things={"lt-gl14": "GL-14"}) == (
+        None,
+        "lake has no mode producing, so it applies in every mode",
+    )
+    assert [x["site"] for x in m.all()] == ["lake"] and m.get("lake")["mode"] == "home"  # it is never the site's
+    assert [(x["entity"], x["mode"]) for x in m.all_things()] == [("lt-gl12", "workover"), ("lt-gl13", "producing")]
+
+
+def test_the_nearest_mode_that_has_the_names_answers():
+    m = _modes(
+        _in("home"),
+        _well("workover"),
+        _well("producing", entity="lt-c"),
+        _well("shutdown", names=["shutdown"], entity="lt-field"),
+    )
+    assert m.judged(RUNNING, "lake", things=CASING) == (None, "")  # the casing's own goes before its well's
+    assert m.judged(("away",), "lake", things=CASING)[0] == {"mode": "home", "since": SINCE}  # a well doesn't know who is home
+    why, note = m.judged(("away", "producing"), "lake", things=WELL)
+    assert why is None and note.startswith("neither GL-12 nor lake has every mode it lists")
+    assert m.judged(RUNNING, None, things={"lt-x": "x"} | WELL)[0]["mode"] == "workover"  # also where the site has none
+
+
+def test_a_things_mode_that_is_not_known_holds_nothing_back():
+    old = str(T - pd.Timedelta("3D"))
+    for m in (_modes(_well("workover", old)), _modes(_well("workover"), _well(None, T))):
+        why, note = m.judged(RUNNING, "lake", things=WELL)
+        assert why is None and note == "the mode of GL-12 isn't known, so it applies in every mode"
+    unnamed = _modes(_well("workover", names=[]))  # its source doesn't say its names, and it was never heard producing
+    assert unnamed.judged(RUNNING, "lake", things=WELL)[0] is None
+    unnamed.put(_well("producing", T - pd.Timedelta("2h"), [], was="workover"))
+    unnamed.put(_well("workover", T - pd.Timedelta("1h"), [], was="producing"))
+    assert unnamed.judged(RUNNING, "lake", things=WELL)[0]["mode"] == "workover"
+
+
+def test_a_thing_that_has_no_mode_any_more_goes_by_its_sites():
+    m = _modes(_in("home"), _well("away", names=["home", "away"]))
+    assert m.judged(("away",), "lake", things=WELL)[0] is None
+    gone = _well(None, T - pd.Timedelta("1h"), gone=True)
+    assert m.put(gone) and not m.put(gone)
+    assert m.judged(("away",), "lake", things=WELL)[0]["mode"] == "home" and m.all_things() == []
+    assert not m.put(_well("away", names=["home", "away"])) and m.all_things() == []  # delivered again, late
+    assert m.put(_well("home", T, ["home", "away"])) and len(m.all_things()) == 1
+
+
+def test_what_a_things_mode_held_back_is_told_when_it_ends(state):
+    h = _House(state, ALARM | {"modes": ["producing"]})
+    a = h.runner.registry.get("alarm-bedroom-hot")
+    h.runner.modes.put(_well("workover", T, entity=a.entity))
+    h.run(70)
+    rec = h.run(90)
+    assert rec.held and h.told.got == [] and rec.suppressed["entity"] == a.entity
+    assert h.setups.alarm("bedroom-hot")["suppressed"]["of"] == a.name
+    from sigint.panels import event_header
+
+    assert f"held back while {a.name} was in mode workover" in event_header(rec).plain
+    h.runner.modes.put(_well("producing", h.now, entity=a.entity, was="workover"))
+    h.runner.release(read=True)
+    assert h.told.got == ["open"]
+
+
+def test_what_a_thing_is_part_of_comes_from_every_hierarchy_nearest_first():
+    from urllib.error import HTTPError, URLError
+
+    from sigint.assets import AssetRegistry
+    from sigint.lattice_assets import LatticeAssetConfig, LatticeAssets
+
+    def node(name: str) -> dict[str, str]:
+        return {"id": f"lt-{name.lower()}", "name": name, "kind": "x"}
+
+    asked: list[str] = []
+    paths = {"places": [["Field", "Pad", "GL-12"]], "routes": [["North", "GL-12"]], "nothing": [["GL-12"]]}
+
+    def fetch(url: str) -> Any:
+        asked.append(url)
+        if url.endswith("/hierarchies"):
+            return {"hierarchies": [{"name": n} for n in paths]}
+        return {"paths": [[node(n) for n in p] for p in paths[url.split("/hierarchies/")[1].split("/")[0]]]}
+
+    la = LatticeAssets(LatticeAssetConfig(url="http://l"), AssetRegistry(make_store(None)), make_store(None), fetch=fetch)
+    got = la.within("lt-gl-12", {})
+    assert list(got.items()) == [("lt-pad", "Pad"), ("lt-north", "North"), ("lt-field", "Field")]
+    la.within("lt-gl-12", {})
+    assert sum(u.endswith("/hierarchies") for u in asked) == 1
+
+    def fails(e: Exception) -> Any:
+        def get(url: str) -> Any:
+            raise e
+
+        return get
+
+    la.fetch = fails(URLError("away"))
+    assert la.within("lt-gl-12", got) == got
+    la.fetch, la._hierarchies = fails(HTTPError("u", 404, "no", None, None)), None  # type: ignore[arg-type]
+    assert la.within("lt-gl-12", got) == {}  # a Lattice from before hierarchies

@@ -137,6 +137,7 @@ class Asset:
     entity: str | None = None  # the Lattice id this asset is, when it came from Lattice
     name: str | None = None  # a display name (Lattice's), for alerts
     upstream: list[str] = field(default_factory=list)  # Lattice ids whose failure reaches this asset, nearest first
+    within: dict[str, str] = field(default_factory=dict)  # what it is part of in Lattice, nearest first: ids and names
     units: dict[str, str] = field(default_factory=dict)  # tag -> the unit its readings are in, where Lattice says
     seen: dict[str, str] = field(default_factory=dict)  # tag -> its newest reading's time (UTC)
     holding: dict[str, dict[str, Any]] = field(default_factory=dict)  # tag -> its last reading, for a limit that ``holds``

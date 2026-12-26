@@ -190,7 +190,7 @@ def event_header(rec) -> Text:
                          state_text(rec))
     if rec.suppressed:
         until = rec.suppressed.get("until")
-        head.append(f"\n  held back while its site was in mode {rec.suppressed['mode']}"
+        head.append(f"\n  held back while {rec.suppressed.get('of') or 'its site'} was in mode {rec.suppressed['mode']}"
                     + (f", told {_when(until, True)}" if until and rec.sent else ""), "sig.dim")
     if rec.open and rec.stale_since:
         head.append(f"\n  its site went quiet: no news since {_when(rec.stale_since, True)}", "sig.warn")

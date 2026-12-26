@@ -268,39 +268,43 @@ def watch_sites(events: Any, registry: Any) -> int:
 
 
 def watch_modes(runner: Any, again: float = 30.0) -> int:
-    """Keep each site's operating mode as Relay's hub says it, and tell of what the old one held back (relay#48). Where
-    that can't be heard yet, because Relay is down when Sigint starts, it is tried ``again`` until it can: a mode that is out
-    of date silences alarms. Returns how many sinks it is heard from at once."""
+    """Keep the operating mode of each site, and of each thing with its own, as Relay's hub says it, and tell of what
+    the old one held back (relay#48). Where that can't be heard yet, because Relay is down when Sigint starts, it is
+    tried ``again`` until it can: a mode that is out of date silences alarms. Returns how many sinks it is heard from
+    at once."""
     from .relay_link import RelaySink
 
     log = logging.getLogger("sigint.modes")
 
     def changed(data: dict[str, Any]) -> None:
         if runner.modes.put(data):
-            log.info("%s is in mode %s", data["site"], data.get("mode"))
+            log.info("%s is in mode %s", data.get("entity") or data["site"], data.get("mode"))
             if (runner.modes.now() - datetime.fromisoformat(data["said"])).total_seconds() < 300:
                 runner.release(read=True)
             # one said before may not be the last: Sigint was down and hears them all now, and its next run tells
 
-    def keep_trying(sink: Any, wait: float) -> None:
+    def keep_trying(sink: Any, watch: Any, what: str, wait: float) -> None:
         while not sink.stopped.wait(wait):
             try:
-                sink.watch_modes(changed)
-                log.info("hearing of operating modes now")
+                watch(changed)
+                log.info("hearing of %s now", what)
                 return
             except Exception as e:
-                log.debug("still not hearing of operating modes: %s", e)
+                log.debug("still not hearing of %s: %s", what, e)
                 wait = min(wait * 2, 600.0)  # at a leaf nobody says them, and it never will
 
     n = 0
     for s in (runner.events.sinks or []) if runner.modes is not None else []:
         if isinstance(s, RelaySink):
-            try:
-                s.watch_modes(changed)
-                n += 1
-            except Exception as e:  # not at a hub, or an older one, or Relay is down at start
-                log.info("not hearing of operating modes, will try again: %s", e)
-                threading.Thread(target=keep_trying, args=(s, again), name="sigint-modes", daemon=True).start()
+            heard = 0
+            for watch, what in ((s.watch_modes, "operating modes"), (s.watch_thing_modes, "the modes of single things")):
+                try:
+                    watch(changed)
+                    heard += 1
+                except Exception as e:  # not at a hub, or an older one, or Relay is down at start
+                    log.info("not hearing of %s, will try again: %s", what, e)
+                    threading.Thread(target=keep_trying, args=(s, watch, what, again), name="sigint-modes", daemon=True).start()
+            n += heard == 2
     return n
 
 

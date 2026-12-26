@@ -66,6 +66,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A Sigint that restarts or syncs while it is cut off from Lattice goes on with the assets it has after one wait for Lattice. It waited
+  15 seconds for each asset, so a site with many could go unwatched for minutes (areed145/relay#355).
 - Pressing `o`, `s` or `p`, or labeling an alert, while the server or the state can't be read no longer ends the console. The list and its filter stay
   and the status line says why. Pausing or approving an asset says it was saved when only reading the list again failed (#115).
 - With a wrong or missing key, `sigint --connect` says only that it couldn't read the server, and why. It also said the server wasn't

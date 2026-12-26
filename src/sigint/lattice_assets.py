@@ -216,13 +216,30 @@ def names(specs: list[dict[str, Any]], a: Asset) -> bool:
     return any(ref_of(s) == a.source.get("ref") or (not s.get("select") and s.get("id") == a.id) for s in specs)
 
 
+AWAY = 20.0  # seconds a Lattice that couldn't be reached is taken to be away, so a sync asks it once and not for each asset
+_away: dict[str, tuple[float, str]] = {}  # host -> when it couldn't be reached, and why
+
+
 def http_fetch(token: str | None = None, timeout: float = 15.0) -> Fetch:
-    """GET a Lattice URL as JSON."""
+    """GET a Lattice URL as JSON. Each asset waiting out the timeout of a Lattice that is cut off would keep every alarm
+    from being looked at for minutes, at start and at each sync (relay#355)."""
 
     def get(url: str) -> Any:
+        host = urllib.parse.urlsplit(url).netloc
+        at, why = _away.get(host, (float("-inf"), ""))
+        if time.monotonic() - at < AWAY:
+            raise ConnectionError(f"Lattice couldn't be reached a moment ago: {why}")
         req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - the configured Lattice URL
-            return json.loads(r.read())
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - the configured Lattice URL
+                got = json.loads(r.read())
+        except urllib.error.HTTPError:  # it is there, and says no
+            raise
+        except OSError as e:
+            _away[host] = time.monotonic(), str(e)
+            raise
+        _away.pop(host, None)
+        return got
 
     return get
 

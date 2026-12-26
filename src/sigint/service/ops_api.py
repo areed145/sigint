@@ -232,6 +232,13 @@ def ops_router(ops: Ops) -> APIRouter:
     def explain(event_id: str):
         return guard(ops.explain, event_id)
 
+    @r.get("/events/{event_id}/story", summary="The readings that belong beside an alert, on one time axis: why each is there, "
+                                               "when it moved, and one sentence on what moved first")
+    def story(event_id: str,
+              add: Annotated[list[str] | None, Query(max_length=8, description="A tag to show too, as others names it")] = None,
+              points: Annotated[int, Query(ge=20, le=1000)] = 200):
+        return guard(ops.story, event_id, add=add, points=points)
+
     @r.get("/setups", summary="What each site adds: its assets and alarm records")
     def setups():
         return [s.to_dict() for s in ops.setups.all()]

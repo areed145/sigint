@@ -285,6 +285,50 @@ day, and it is null when nothing was read. When the historian can't be read, `no
   tags: 24 tags for a week, or six for a month.
 - When the historian can't be read, `note` says why and the limits still come.
 
+### Explain an alert
+
+`GET /ops/events/<id>/story` picks the readings that belong beside an alert, so a screen can draw them on one time axis. For a
+chest freezer that is too warm:
+
+```json
+{"event": "8f3c...", "name": "Chest Freezer", "place": "Garage", "state": "open", "start": "2026-12-26T14:36:00+00:00",
+ "since": "2026-12-26T08:36:00+00:00", "until": "2026-12-26T16:00:00+00:00",
+ "says": "The power went to 0 first. The temperature followed.",
+ "tracks": [
+  {"kind": "reading", "tag": "lake/sensor.chest_freezer_temperature", "label": "temperature", "unit": "°F", "now": 20.6,
+   "why": "alarm", "because": "in alarm", "watched": true, "limits": [{"alarm": "freezer-warm", "high": 15.0}],
+   "moved": {"at": "2026-12-26T12:14:00+00:00", "until": null, "way": "up", "did": "rose"}, "drawn": []},
+  {"kind": "reading", "tag": "lake/sensor.chest_freezer_power", "label": "power", "unit": "W", "now": 0.0,
+   "why": "same", "because": "same thing", "watched": false, "limits": [],
+   "moved": {"at": "2026-12-26T10:36:00+00:00", "until": null, "way": "down", "did": "went to 0"}, "drawn": []}],
+ "events": [{"n": 1, "at": "2026-12-26T10:36:00+00:00", "kind": "moved", "what": "the power went to 0"},
+            {"n": 2, "at": "2026-12-26T12:14:00+00:00", "kind": "moved", "what": "the temperature rose"},
+            {"n": 3, "at": "2026-12-26T14:36:00+00:00", "kind": "alarm", "what": "this alarm began"}],
+ "others": [{"tag": "lake/sensor.garage_humidity", "label": "Garage Humidity", "because": "also in Garage", "moved": null}],
+ "notes": []}
+```
+
+- `tracks` has at most five, besides those you ask for with `add`: the reading in alarm (up to three, for an alarm on several),
+  then what moved, the nearest first. `why` is `alarm`, `asked`, `same` (another reading of the same thing), `inside`, `whole` (it is part of that),
+  `depends_on`, `place`, `beside` (another part of the same whole) or `dependent`, and `because` says it in words. What is around
+  a thing comes from Lattice: `part_of`, `located_in`, `measures`, and the relations marked with `impact`. Of what depends on a
+  thing, only the readings an alarm watches are looked at, and other parts of the same whole only when there are 12 or fewer.
+- Four or more alike readings that moved are one track, with `kind` `band` and a row in `rows` for each, the first to move first.
+- A reading `moved` when it left the range it kept in the day before by a clear margin and stayed out for 5 minutes, when one that
+  goes up and down stopped doing so, or when a door or a switch isn't as it usually is. A return to normal of up to 15 minutes, such
+  as a restart that didn't help, is part of the same move. Moves are looked for from 12 hours before the alert, or up to 30 before a
+  long one: something that failed earlier than that counts as usual.
+- `says` gives the order in time of what hadn't gone back as the alert began. Two that moved within 2 minutes are said to have moved
+  together, and of one that is read too seldom to tell it says so. It never says that one thing caused another, and it is null when the reading in alarm has no readings to go by.
+- `watched` says whether an alarm or a detector that is on reads it. `events` are the moments to number on the axis, with the
+  first alert on each other track.
+- `states` has the words for 0 and 1 of a reading that is only that, such as `["shut", "open"]`, and is null for others.
+- `now` is the last reading of the time that is drawn, which is no longer the present for an alert that ended or went on for days.
+- `others` is what was looked at and isn't drawn. Send its `tag` back as `add` (up to eight) to have it drawn.
+- What is drawn starts at least 6 hours before the alert, or before the first move, and stops 3 days into a longer one. When Lattice or the historian can't be
+  read, `notes` says so and the rest still comes. What is around a thing is asked of Lattice again after 10
+  minutes, or when an alarm changes.
+
 ### Try it on the past
 
 `POST /ops/alarms/try?since=7D` takes the same body and says when the alarm would have gone off, before it is saved:

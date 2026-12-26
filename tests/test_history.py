@@ -11,7 +11,7 @@ from test_setups import _setups
 from test_single_alarms import DAMP
 from test_tryout import END, TAG, _Source, _week
 
-from sigint.assets import Asset
+from sigint.assets import Asset, MonitorEntry
 
 DOOR = "lake/binary_sensor.front"
 
@@ -21,6 +21,10 @@ def state(tmp_path, monkeypatch) -> str:
     monkeypatch.setenv("LATTICE_URL", "http://lattice")
     monkeypatch.delenv("SIGINT_ALARMS", raising=False)
     return f"sqlite:///{tmp_path}/s.db"
+
+
+def _runs(*names: str, status: str = "fitted") -> list[MonitorEntry]:
+    return [MonitorEntry(n, n, "limits", "range", "univariate", None, status) for n in names]
 
 
 class _Two:
@@ -80,8 +84,10 @@ def test_every_kind_of_threshold_is_named_by_its_alarm(state):
     s = _setups(state)
     joined = {"all": [{"role": "t", "tag": TAG, "high": 80}, {"not": {"role": "d", "tag": DOOR, "high": 0.5}}]}
     s.registry.put(Asset("room", {"t": TAG}, setpoints={"t": {"low": 55}, "gone": {"low": 1}}, units={TAG: "°F"},
-                         source={"forecast": {"t": {"low": 58, "horizon": "6h"}}}))  # fmt: skip
+                         source={"forecast": {"t": {"low": 58, "horizon": "6h"}}},
+                         monitors=_runs("limits:t", "limits:gone", "forecast:t")))  # fmt: skip
     s.registry.put(Asset("both", {"t": TAG, "d": DOOR}, conditions=joined))
+    s.registry.put(Asset("broken", {"t": TAG}, setpoints={"t": {"low": 1}}, monitors=_runs("limits:t", status="error")))
     s.registry.put(Asset("quiet", {"t": TAG}, setpoints={"t": {"silent_after": "6h"}}))
     room, door = s.history([TAG, DOOR], _Two(), until=END)["tags"]
     assert room["unit"] == "°F" and door["limits"] == []  # past what must not be so is fine
@@ -93,7 +99,7 @@ def test_every_kind_of_threshold_is_named_by_its_alarm(state):
 
 def test_without_a_historian_the_limits_still_come(state):
     s = _setups(state)
-    s.registry.put(Asset("room", {"t": TAG}, setpoints={"t": {"low": 55}}))
+    s.registry.put(Asset("room", {"t": TAG}, setpoints={"t": {"low": 55}}, monitors=_runs("limits:t")))
     for source, why in ((None, "reads no historian"), (object(), "historian can't be read")):
         got = s.history([TAG], source, until=END)
         assert why in got["note"] and got["tags"][0]["limits"][0]["low"] == 55 and got["tags"][0]["now"] is None
@@ -120,3 +126,42 @@ def test_history_over_http(state, tmp_path, monkeypatch):
 def test_a_source_without_a_last_reading_is_enough(state):
     got = _setups(state).history([TAG], _Source(_week()), since="6h", until=END)["tags"][0]
     assert got["before"] is None and got["now"] is not None
+
+
+def test_a_template_forecasts_to_its_outer_limit(state):
+    s = _setups(state)
+    s.registry.put(Asset("c", {"t": TAG}, setpoints={"t": {"high_high": 180}}, monitors=_runs("limits:t", "forecast:t")))
+    [limit] = s.history([TAG], _Two(), until=END)["tags"][0]["limits"]
+    assert (limit["kind"], limit["high"]) == ("forecast", 180)
+
+
+def test_an_alarm_that_the_mode_holds_back_says_so(state):
+    s = _setups(state)
+    s.put_alarm("damp", DAMP | {"modes": ["away"]})
+    [tag] = s.registry.get("alarm-damp").tags.values()
+    now = pd.Timestamp.now(tz="UTC").isoformat()
+
+    def held(mode: str) -> Any:
+        s.modes.put({"site": "lake", "mode": mode, "since": now, "said": pd.Timestamp.now(tz="UTC").isoformat(),
+                     "modes": ["home", "away"]})  # fmt: skip
+        return s.history([tag], _Two(), until=END)["tags"][0]["limits"][0]["held"]
+
+    assert held("home") == "home" and held("away") is None
+
+
+def test_the_readings_are_drawn_when_the_ones_before_cant_be_read(state):
+    src = _Two()
+    src.last = lambda *_: 1 / 0  # type: ignore[method-assign]
+    got = _setups(state).history([TAG], src, until=END)
+    assert got["note"] is None and got["tags"][0]["drawn"] and got["tags"][0]["before"] is None
+
+
+def test_too_much_at_a_time_is_refused(state):
+    with pytest.raises(ValueError, match="too much at a time"):
+        _setups(state).history([f"t{i}" for i in range(24)], _Two(), since="31D")
+
+
+def test_a_tag_is_only_text_to_influx():
+    from sigint.connectors.influx import flux
+
+    assert r'"\${r.site}"' in flux("b", ["${r.site}"], END, END)

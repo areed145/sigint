@@ -1,16 +1,19 @@
 """The past of a reading, for a screen that charts it, with the limits that alarms have on it now (areed145/sigint#122).
 
-``GET /ops/history?tag=lake/sensor.x&since=1D`` answers for several tags at once, in one read of the historian. The readings
+``GET /ops/history?tag=lake/sensor.x&since=1D`` answers for several tags at once, read together. The readings
 come as the lowest and highest per stretch of time, so a week of them is small and a short spike still shows. ``before`` is
 what a tag last said before that, because one that reports only changes, such as a door, is still what it last was.
 
-The limits are those of the alarms that are on: what a person would be told about. When the historian can't be read they
-still come, with ``note`` saying why there is nothing to draw.
+The limits are those of the alarms that are on. One that doesn't apply in its site's operating mode says so (``held``), since
+nobody is told then. When the historian can't be read they still come, with ``note`` saying why there is nothing to draw.
+Any tag can be asked for, not only what is watched, as with the rest of ``/ops``.
 """
 
 from __future__ import annotations
 
+import logging
 import math
+import threading
 from typing import Any
 
 import pandas as pd
@@ -18,19 +21,27 @@ import pandas as pd
 from . import conditions
 from .alarm_records import ALARM, AlarmBook
 from .assets import Asset
+from .modes import Modes
 from .runner import read_history
 from .tryout import POINTS, drawn, span_of, utc
 
+log = logging.getLogger("sigint.history")
 MOST = 24  # tags in one answer
+MOST_DAYS = 200  # of one tag: every reading is read, however few are drawn
+WAIT = 20.0  # seconds to wait for a turn
+_turns = threading.BoundedSemaphore(2)  # several open screens mustn't crowd the runs out of the historian
 
 
-def of(tags: list[str], source: Any, assets: list[Asset], book: AlarmBook, since: Any = "1D", until: Any = None,
-       points: int = POINTS) -> dict[str, Any]:  # fmt: skip
-    """Each tag's readings from ``since`` (a duration such as ``1D``) to ``until`` (now), and its limits."""
+def of(tags: list[str], source: Any, assets: list[Asset], book: AlarmBook, modes: Modes, since: Any = "1D",
+       until: Any = None, points: int = POINTS) -> dict[str, Any]:  # fmt: skip
+    """Each tag's readings from ``since`` (a duration such as ``1D``) to ``until`` (now), and its limits. ``LookupError`` when
+    too many others are being read."""
     tags = list(dict.fromkeys(tags))
     if len(tags) > MOST:
         raise ValueError(f"at most {MOST} tags at a time, not {len(tags)}")
     span = span_of(since)
+    if (days := span / pd.Timedelta("1D")) * len(tags) > MOST_DAYS:
+        raise ValueError(f"{len(tags)} tags over {days:.0f} days is too much at a time: ask for fewer, or a shorter time")
     end = utc(until) if until is not None else pd.Timestamp.now(tz="UTC")
     start = end - span
     blank = {"unit": None, "now": None, "at": None, "before": None}
@@ -38,41 +49,56 @@ def of(tags: list[str], source: Any, assets: list[Asset], book: AlarmBook, since
     for a in assets:
         for tag in set(a.tags.values()) & rows.keys():
             rows[tag]["unit"] = rows[tag]["unit"] or a.units.get(tag)
-        for tag, limit in limits_of(a, book):
+        for tag, limit in limits_of(a, book, modes):
             if tag in rows:
                 rows[tag]["limits"].append(limit)
-    note = None
-    try:
-        if source is None:
-            raise LookupError("this Sigint reads no historian, so there is no past to show")
-        frame = read_history(source, tags, since=str(span), until=end)
-        last = getattr(source, "last", None)
-        older = last(tags, start) if last is not None else None
-        for tag, row in rows.items():
-            seen, first = _numbers(frame, tag), _numbers(older, tag)
-            seen = seen[(seen.index >= start) & (seen.index <= end)]
-            row["before"] = _reading(first)
-            row["drawn"] = drawn(seen, start, end, points)
-            newest = _reading(seen) or row["before"]
-            if newest:
-                row |= {"now": newest["value"], "at": newest["at"]}
-    except LookupError as e:
-        note = str(e)
-    except Exception as e:  # any source error: the limits are still known
-        note = f"the historian can't be read: {type(e).__name__}: {e}"[:300]
+    note = "this Sigint reads no historian, so there is no past to show" if source is None else None
+    if source is not None:
+        if not _turns.acquire(timeout=WAIT):
+            raise LookupError("others are reading the past just now: try again in a minute")
+        try:
+            note = _read(rows, source, start, end, points)
+        finally:
+            _turns.release()
     return {"since": start.isoformat(), "until": end.isoformat(), "note": note, "tags": list(rows.values())}
 
 
-def limits_of(a: Asset, book: AlarmBook) -> list[tuple[str, dict[str, Any]]]:
+def _read(rows: dict[str, dict[str, Any]], source: Any, start: pd.Timestamp, end: pd.Timestamp, points: int) -> str | None:
+    """Fill in each tag's readings. Gives why there are none, when the historian can't be read."""
+    try:
+        frame = read_history(source, list(rows), since=str(end - start), until=end)
+    except Exception as e:  # any source error: the limits are still known
+        return f"the historian can't be read: {type(e).__name__}: {e}"[:300]
+    older = None
+    if (last := getattr(source, "last", None)) is not None:
+        try:
+            older = last(list(rows), start)
+        except Exception as e:  # what there is to draw still is
+            log.warning("what the tags said before %s can't be read: %s", start, e)
+    for tag, row in rows.items():
+        seen = _numbers(frame, tag)
+        seen = seen[(seen.index >= start) & (seen.index <= end)]
+        row["before"] = _reading(_numbers(older, tag))
+        row["drawn"] = drawn(seen, start, end, points)
+        if newest := _reading(seen) or row["before"]:
+            row |= {"now": newest["value"], "at": newest["at"]}
+    return None
+
+
+def limits_of(a: Asset, book: AlarmBook, modes: Modes) -> list[tuple[str, dict[str, Any]]]:
     """The thresholds an asset's alarms have on its tags, each with its alarm's id and what a page about it says. None for
     one that is paused or on trial. A condition that must *not* be met has none: there, past it is fine."""
     if a.dropped or a.trial or not (a.status == "active" or a.partly_watched):
         return []
     setup = str(a.source.get("setup") or "")
+    runs = {m.name for m in a.monitors if m.status != "error"}
     found: list[tuple[str, str, dict[str, Any]]] = []
     for role, lim in a.setpoints.items():
         if isinstance(lim, dict) and role in a.tags:
             found.append((a.tags[role], f"limits:{role}", lim))
+            if role not in (a.source.get("forecast") or {}):  # a template's: it goes by the outer limits too
+                ends = {"low": lim.get("low_low", lim.get("low")), "high": lim.get("high_high", lim.get("high"))}
+                found.append((a.tags[role], f"forecast:{role}", ends))
     for role, lim in (a.source.get("forecast") or {}).items():
         if role in a.tags:
             found.append((a.tags[role], f"forecast:{role}", lim))
@@ -82,12 +108,16 @@ def limits_of(a: Asset, book: AlarmBook) -> list[tuple[str, dict[str, Any]]]:
     out = []
     for tag, monitor, lim in found:
         low, high = lim.get("low"), lim.get("high")
-        if low is None and high is None:
+        if (low is None and high is None) or not (monitor in runs or monitor == conditions.NAME):
             continue
-        said = book.classify(asset=a.id, monitor=monitor, entity=a.entity, kind="", name=a.name)
+        about = {"asset": a.id, "monitor": monitor, "entity": a.entity, "kind": "", "name": a.name}
+        said, record = book.classify(**about), book.find(**about)
+        site = str(a.source.get("site") or (tag.partition("/")[0] if "/" in tag else "")) or None
+        why = modes.judged(record.modes, site)[0] if record else None
         out.append((tag, {
             "alarm": setup.removeprefix(ALARM) if setup.startswith(ALARM) else f"{a.id}:{monitor}",
             "kind": monitor.partition(":")[0], "low": low, "high": high, "summary": said["summary"],
+            "held": why["mode"] if why else None,
         }))  # fmt: skip
     return out
 

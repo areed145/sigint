@@ -271,7 +271,7 @@ day, and it is null when nothing was read. When the historian can't be read, `no
   {"tag": "lake/sensor.chest_freezer_temperature", "unit": "°F", "now": -4.5, "at": "2026-12-26T13:58:00+00:00",
    "before": {"value": -4.2, "at": "2026-12-25T13:59:00+00:00"},
    "drawn": [["2026-12-25T14:00:00+00:00", -4.4, -4.1]],
-   "limits": [{"alarm": "freezer-warm", "kind": "limits", "low": null, "high": 15.0, "summary": "The freezer is warm"}]}]}
+   "limits": [{"alarm": "freezer-warm", "kind": "limits", "low": null, "high": 15.0, "summary": "The freezer is warm", "held": null}]}]}
 ```
 
 - `drawn` has the lowest and highest reading of each stretch of time, `points` stretches in all (300). A stretch with no reading
@@ -279,7 +279,10 @@ day, and it is null when nothing was read. When the historian can't be read, `no
 - `before` is the last reading from before that, however old, when the historian can say. A door that has been shut for a week is
   still shut, and `now` says so.
 - `limits` are the thresholds of the alarms that are on. `kind` is `limits`, `forecast` (the trend is on course to pass it) or
-  `conditions` (one part of an alarm that joins several). A paused alarm, a draft and a trial have none here.
+  `conditions` (one part of an alarm that joins several). `held` names the operating mode that holds the alarm back now. A paused
+  alarm, a draft and a trial have none here.
+- Any tag in the historian can be asked for, by whoever may read `/ops`. At most 200 days of readings come at once, over all the
+  tags: 24 tags for a week, or six for a month.
 - When the historian can't be read, `note` says why and the limits still come.
 
 ### Try it on the past

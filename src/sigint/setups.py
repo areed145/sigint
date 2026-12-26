@@ -562,7 +562,7 @@ class Setups:
         """Each tag's past, and the limits that alarms have on it (:mod:`sigint.history`)."""
         from . import history
 
-        return history.of(tags, source, self.registry.all(), self._book(), since, until, points)
+        return history.of(tags, source, self.registry.all(), self._book(), self.modes, since, until, points)
 
     def _where(self) -> dict[str, str]:
         """Where in Lattice an alarm looks when it doesn't say: where the assets file does."""

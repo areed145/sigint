@@ -255,6 +255,12 @@ def ops_router(ops: Ops) -> APIRouter:
                  namespace: str | None = None, tag_scheme: str | None = None, role_attribute: str | None = None):
         return guard(ops.readings, entity, namespace=namespace, tag_scheme=tag_scheme, role_attribute=role_attribute)
 
+    @r.get("/history", summary="The past of some tags (since, up to 31D) to chart, each with its last reading and the limits "
+                               "that alarms have on it")
+    def history(tag: Annotated[list[str], Query(min_length=1, description="A historian tag, as GET /ops/readings names it")],
+                since: str = "1D", points: Annotated[int, Query(ge=20, le=1000)] = 300):
+        return guard(ops.history, tag, since=since, points=points)
+
     @r.get("/alarms", summary="The alarms made one at a time, and whether each is being watched")
     def alarms():
         return ops.alarms()

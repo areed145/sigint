@@ -26,7 +26,7 @@ def split_tag(tag: str) -> tuple[str | None, str]:
 
 
 def _flux_str(v: str) -> str:
-    return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return '"' + v.replace("\\", "\\\\").replace('"', '\\"').replace("${", "\\${") + '"'
 
 
 def flux(bucket: str, tags: list[str], start: pd.Timestamp | None, end: pd.Timestamp, field: str = "value",

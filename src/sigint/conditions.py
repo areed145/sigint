@@ -114,6 +114,11 @@ def leaves(node: dict[str, Any]) -> list[dict[str, Any]]:
     return [leaf for _, leaf, _ in _walk(node)]
 
 
+def wanted(node: dict[str, Any]) -> list[dict[str, Any]]:
+    """Those of :func:`leaves` whose being met counts toward the alarm, so without what is under a ``not``."""
+    return [leaf for _, leaf, negated in _walk(node) if not negated]
+
+
 def _walk(node: dict[str, Any], path: str = "", negated: bool = False) -> Iterator[tuple[str, dict[str, Any], bool]]:
     if "not" in node:
         yield from _walk(node["not"], f"{path}n", not negated)

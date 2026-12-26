@@ -76,14 +76,14 @@ class _Log(EventLog):
             if transition == "open":
                 # the newest stretch is what opens it, unless it began and ended in this one run
                 over = i + 1 < len(out) and out[i + 1][0] == "close" and out[i + 1][1] is rec and rec.id not in known
-                start = _utc(rec.start if over or not spans else spans[-1][0])
+                start = utc(rec.start if over or not spans else spans[-1][0])
                 if self.times:
-                    start = max(start, _utc(self.times[-1]["end"] or start))
+                    start = max(start, utc(self.times[-1]["end"] or start))
                 self.times.append({"at": self.now.isoformat(), "start": start.isoformat(), "end": None})
                 known.add(rec.id)
             elif transition == "close" and self.times:
                 again = any(t == "open" and r is rec for t, r in out[i + 1 :])
-                self.times[-1]["end"] = _utc(spans[-2][1] if again and len(spans) > 1 else rec.end).isoformat()
+                self.times[-1]["end"] = utc(spans[-2][1] if again and len(spans) > 1 else rec.end).isoformat()
         return None if plan else out  # it is in memory and recorded already, so a monitor has nothing to owe
 
 
@@ -139,25 +139,24 @@ def _met(asset: Asset, data: pd.DataFrame, start: pd.Timestamp, runs: list[pd.Ti
     return some, whole
 
 
-def _utc(t: Any) -> pd.Timestamp:
+def utc(t: Any) -> pd.Timestamp:
     ts = pd.Timestamp(t)
     return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
 
 
-def _drawn(values: pd.Series, since: pd.Timestamp, until: pd.Timestamp) -> list[list[Any]]:
-    """The readings as ``[time, lowest, highest]`` per bucket, so a short spike still shows."""
+def drawn(values: pd.Series, since: pd.Timestamp, until: pd.Timestamp, points: int = POINTS, last: bool = False
+          ) -> list[list[Any]]:  # fmt: skip
+    """The readings as ``[time, lowest, highest]`` per bucket, so a short spike still shows. ``last`` adds the bucket's last one,
+    which is what a door that opened and shut in it was left at."""
     values = values[(values.index >= since) & (values.index <= until)].replace([np.inf, -np.inf], np.nan).dropna()
     if values.empty:
         return []
-    got = values.groupby(values.index.floor((until - since) / POINTS)).agg(["min", "max"])
-    return [[t.isoformat(), float(lo), float(hi)] for t, lo, hi in got.itertuples()]
+    got = values.groupby(values.index.floor((until - since) / points)).agg(["min", "max", *(["last"] if last else [])])
+    return [[t.isoformat(), *map(float, row)] for t, *row in got.itertuples()]
 
 
-def times_off(asset: Asset, store: StateStore, source: DataSource, since: Any, until: Any = None, every: str = "15min"
-              ) -> dict[str, Any]:  # fmt: skip
-    """When an asset with one alarm would have gone off, had it been watched from ``since`` (a duration such as ``7D``) to
-    ``until`` (now). ``store`` has its fitted monitors, and is changed. ``ConnectionError`` when the historian can't be
-    read, ``LookupError`` when another alarm is still being tried."""
+def span_of(since: Any) -> pd.Timedelta:
+    """A duration such as ``7D``, how far back to look; ``ValueError`` when it isn't one, or is too short or long."""
     try:
         span = pd.Timedelta(str(since))
         ok = SHORTEST <= span <= LONGEST and not str(since).strip().replace(".", "").isdigit()
@@ -165,6 +164,15 @@ def times_off(asset: Asset, store: StateStore, source: DataSource, since: Any, u
         ok = False
     if not ok:
         raise ValueError(f"since must be a duration such as 7D, from an hour to {LONGEST.days} days, not {since!r}")
+    return span
+
+
+def times_off(asset: Asset, store: StateStore, source: DataSource, since: Any, until: Any = None, every: str = "15min"
+              ) -> dict[str, Any]:  # fmt: skip
+    """When an asset with one alarm would have gone off, had it been watched from ``since`` (a duration such as ``7D``) to
+    ``until`` (now). ``store`` has its fitted monitors, and is changed. ``ConnectionError`` when the historian can't be
+    read, ``LookupError`` when another alarm is still being tried."""
+    span = span_of(since)
     if not _turn.acquire(timeout=WAIT):
         raise LookupError("another alarm is being tried on the past: try this one again in a minute")
     try:
@@ -175,7 +183,7 @@ def times_off(asset: Asset, store: StateStore, source: DataSource, since: Any, u
 
 def _run(asset: Asset, store: StateStore, source: DataSource, span: pd.Timedelta, until: Any, every: pd.Timedelta
          ) -> dict[str, Any]:  # fmt: skip
-    end = _utc(until) if until is not None else pd.Timestamp.now(tz="UTC")
+    end = utc(until) if until is not None else pd.Timestamp.now(tz="UTC")
     start = end - span
     asset.watched_since = asset.created = start.timestamp()
     lookback = pd.Timedelta("7D") if asset.carried() else pd.Timedelta("1D")  # what a runner first reads
@@ -248,7 +256,7 @@ def _run(asset: Asset, store: StateStore, source: DataSource, span: pd.Timedelta
             "first": seen.index[0].isoformat() if len(seen) else None,
             "last": seen.index[-1].isoformat() if len(seen) else None,
             "unit": asset.units.get(tag),
-            "drawn": _drawn(data[tag], start, end),
+            "drawn": drawn(data[tag], start, end),
         }
 
     joined: dict[str, Any] = {}

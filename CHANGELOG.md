@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/history?tag=&since=1D` gives the past of a reading to chart: the lowest and highest per stretch of time, the last
+  reading, and the limits that alarms have on it. Up to 24 tags at a time, for Conn's Trends (#122).
 - `GET /readyz` says whether Sigint can do its job. It answers 503 when `/healthz` does, and after two runs in a row in which no
   asset could be read, such as when the historian is away. `/healthz` stays 200 then but says `"ok": false`, and `/health` says
   `"status": "degraded"`, each with the reason, where both used to say all was well (#77).

@@ -62,6 +62,7 @@ STABILITY: dict[str, tuple[str, str]] = {
     "single_alarms": (EXPERIMENTAL, "new: one alarm added or changed on its own (Ops OS)"),
     "site_alarms": (EXPERIMENTAL, "new: the alarms a site came with, and a person's changes to them (Ops OS)"),
     "tryout": (EXPERIMENTAL, "new: when an alarm would have gone off in the past (Ops OS)"),
+    "history": (EXPERIMENTAL, "new: the past of a reading, to chart, with its alarms' limits (Ops OS)"),
     "setups": (EXPERIMENTAL, "new: a site's assets and alarm records over the API (Ops OS)"),
     "alarm_floods": (BETA, "simulator-validated"),
     "loops": (BETA, "simulator-validated"),

@@ -176,6 +176,10 @@ class Ops:
         """What a thing in Lattice has for an alarm to watch."""
         return self.setups.readings(entity, self._historian(), now=self.now, **where)
 
+    def history(self, tags: list[str], since: str = "1D", points: int = 300) -> dict[str, Any]:
+        """The past of some tags, to chart, with the limits that alarms have on them."""
+        return self.setups.history(tags, self._historian(), since=since, until=self.now, points=points)
+
     def _historian(self) -> Any:
         from .runner import source_from_url
 

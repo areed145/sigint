@@ -557,6 +557,13 @@ class Setups:
                 "tag_scheme": reader.cfg.tag_scheme, "role_attribute": reader.cfg.role_attribute,
                 "site": sites.pop() if len(sites) == 1 else None, "readings": rows, "note": note}  # fmt: skip
 
+    def history(self, tags: list[str], source: Any = None, since: str = "1D", until: Any = None, points: int = 300
+                ) -> dict[str, Any]:  # fmt: skip
+        """Each tag's past, and the limits that alarms have on it (:mod:`sigint.history`)."""
+        from . import history
+
+        return history.of(tags, source, self.registry.all(), self._book(), since, until, points)
+
     def _where(self) -> dict[str, str]:
         """Where in Lattice an alarm looks when it doesn't say: where the assets file does."""
         lat = self.lattice

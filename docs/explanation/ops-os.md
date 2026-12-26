@@ -261,6 +261,27 @@ null for a reading that said nothing in it. `steps` says that a reading without 
 door is: its limit is `{"high": 0.5, "holds": true}`. That is a guess for a person to correct, since a count can sit at 0 all
 day, and it is null when nothing was read. When the historian can't be read, `note` says why and the values are null.
 
+### Chart a reading
+
+`GET /ops/history?tag=lake/sensor.chest_freezer_temperature&since=1D` gives a screen what it needs to draw a reading, for up to
+24 tags at a time (repeat `tag`), from an hour to 31 days back:
+
+```json
+{"since": "2026-12-25T14:00:00+00:00", "until": "2026-12-26T14:00:00+00:00", "note": null, "tags": [
+  {"tag": "lake/sensor.chest_freezer_temperature", "unit": "°F", "now": -4.5, "at": "2026-12-26T13:58:00+00:00",
+   "before": {"value": -4.2, "at": "2026-12-25T13:59:00+00:00"},
+   "drawn": [["2026-12-25T14:00:00+00:00", -4.4, -4.1]],
+   "limits": [{"alarm": "freezer-warm", "kind": "limits", "low": null, "high": 15.0, "summary": "The freezer is warm"}]}]}
+```
+
+- `drawn` has the lowest and highest reading of each stretch of time, `points` stretches in all (300). A stretch with no reading
+  isn't in it.
+- `before` is the last reading from before that, however old, when the historian can say. A door that has been shut for a week is
+  still shut, and `now` says so.
+- `limits` are the thresholds of the alarms that are on. `kind` is `limits`, `forecast` (the trend is on course to pass it) or
+  `conditions` (one part of an alarm that joins several). A paused alarm, a draft and a trial have none here.
+- When the historian can't be read, `note` says why and the limits still come.
+
 ### Try it on the past
 
 `POST /ops/alarms/try?since=7D` takes the same body and says when the alarm would have gone off, before it is saved:

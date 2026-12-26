@@ -410,6 +410,7 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `PUT` | `/ops/setups/{site}` | Set a site up: replace its assets and alarm records, and read the assets from Lattice (dry_run only checks) |
 | `DELETE` | `/ops/setups/{site}` | Take a site's setup away; its assets are paused and keep their history |
 | `GET` | `/ops/readings` | What a thing in Lattice has for an alarm to watch: each reading's role, unit, value now and range in the last day |
+| `GET` | `/ops/history` | The past of some tags (`since`, up to 31D) to chart, each with its last reading and the limits that alarms have on it |
 | `GET` | `/ops/alarms` | The alarms made one at a time, and whether each is being watched |
 | `POST` | `/ops/alarms/try` | When an alarm that isn't saved would have gone off in the past (since, up to 31D). Nothing is saved or sent |
 | `GET` | `/ops/alarms/{alarm_id}` | One alarm, with the version to send back when changing it |

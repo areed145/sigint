@@ -1,0 +1,3909 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Anomaly detection, diagnosis and forecasting for PI and ADX process data from oil and gas operations.">
+      
+      
+      
+        <link rel="canonical" href="https://areed145.github.io/sigint/explanation/ops-os/">
+      
+      
+        <link rel="prev" href="../alerts/">
+      
+      
+        <link rel="next" href="../../project/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/logo/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Sigint in Ops OS - Sigint</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=DM+Sans:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"DM Sans";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#sigint-in-ops-os" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Sigint" class="md-header__button md-logo" aria-label="Sigint" data-md-component="logo">
+      
+  <img src="../../assets/logo/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Sigint
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Sigint in Ops OS
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/areed145/sigint" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    areed145/sigint
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../tutorials/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Tutorials
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../how-to/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  How-to guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Explanation
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../project/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Project
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Sigint" class="md-nav__button md-logo" aria-label="Sigint" data-md-component="logo">
+      
+  <img src="../../assets/logo/logo.svg" alt="logo">
+
+    </a>
+    Sigint
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/areed145/sigint" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    areed145/sigint
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../tutorials/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/first-monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first monitor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/live-from-pi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live from PI, set up in the console
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../how-to/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to guides
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../how-to/use-cases/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use cases
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_2" id="__nav_3_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Use cases
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_2_2" id="__nav_3_2_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compressors and rotating equipment
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_3_2_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Compressors and rotating equipment
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/10-three-stage-compressor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Three-stage compressor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/30-compressor-types/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compressors by type
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/29-instrument-air/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Instrument air
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/13-pump-train/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pump train
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/20-equipment-health/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Equipment health and remaining life
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/25-energy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/28-health-scores/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Health scores
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_2_3" id="__nav_3_2_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Wells and production
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_3_2_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Wells and production
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/11-well-decline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Well decline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/12-gas-lift-field/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gas-lift field
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/14-esp-wells/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ESP wells
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/15-allocation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Allocation and virtual well tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/27-deferment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deferment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_2_4" id="__nav_3_2_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flow assurance and pipelines
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_3_2_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Flow assurance and pipelines
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/21-flow-assurance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flow assurance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/22-leak-detection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Leak detection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/18-pipeline-linepack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pipeline line pack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_2_5" id="__nav_3_2_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Facilities and control
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_3_2_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Facilities and control
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/16-column-unit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Column and control loops
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/17-multi-facility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-facility balance of plant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/24-soft-sensor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Soft sensors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/31-batch-process/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Batch processes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_2_6" id="__nav_3_2_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Alarms, data and emissions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_3_2_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Alarms, data and emissions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/23-alarm-floods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Alarm floods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/19-metadata-qc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Metadata QC
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-cases/26-emissions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Emissions and flaring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/connect-data-sources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect data sources
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-from-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use Sigint from agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/deploy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deploy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/sign-in/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Know who is calling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/operate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate Sigint
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/console/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The console
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command line
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/detectors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Detectors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/rest/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    REST endpoints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/templates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Asset templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/stability/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Module stability
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_9" id="__nav_4_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Screens
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Screens
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/screens/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Screens
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/api-docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    REST API docs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explanation
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Explanation
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../scope/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The boundary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../assets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Assets and onboarding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../live-runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live runs and state
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../alerts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Alerts and hand-off
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sigint in Ops OS
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sigint in Ops OS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#assets-from-lattice" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Assets from Lattice
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-sites-setup-over-the-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A site's setup over the API
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-alarm-on-its-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One alarm on its own
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="One alarm on its own">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changing-an-alarm-the-site-came-with" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing an alarm the site came with
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#several-conditions-in-one-alarm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Several conditions in one alarm
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#drafts-and-trials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Drafts and trials
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-a-thing-has-to-watch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a thing has to watch
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#chart-a-reading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Chart a reading
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#try-it-on-the-past" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Try it on the past
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#forecasts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Forecasts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-alert-says" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the alert says
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#silent-sensors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Silent sensors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#doors-locks-and-other-onoff-tags" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Doors, locks and other on/off tags
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-was-over-before-sigint-looked" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What was over before Sigint looked
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#knock-on-alarms" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Knock-on alarms
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alarm-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alarm records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alarms-for-some-operating-modes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alarms for some operating modes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alerts-on-relay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alerts on Relay
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#triage-labels-back" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Triage labels back
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alerts-at-a-quiet-site" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alerts at a quiet site
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-home-historian" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The home historian
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../project/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Project
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Project
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/plan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/gaps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gaps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/proposed-screens/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposed monitoring screens
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/building-the-screens/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building the screens
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#assets-from-lattice" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Assets from Lattice
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-sites-setup-over-the-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A site's setup over the API
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-alarm-on-its-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One alarm on its own
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="One alarm on its own">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changing-an-alarm-the-site-came-with" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing an alarm the site came with
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#several-conditions-in-one-alarm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Several conditions in one alarm
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#drafts-and-trials" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Drafts and trials
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-a-thing-has-to-watch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a thing has to watch
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#chart-a-reading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Chart a reading
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#try-it-on-the-past" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Try it on the past
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#forecasts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Forecasts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-alert-says" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the alert says
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#silent-sensors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Silent sensors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#doors-locks-and-other-onoff-tags" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Doors, locks and other on/off tags
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-was-over-before-sigint-looked" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What was over before Sigint looked
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#knock-on-alarms" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Knock-on alarms
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alarm-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alarm records
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alarms-for-some-operating-modes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alarms for some operating modes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alerts-on-relay" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alerts on Relay
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#triage-labels-back" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Triage labels back
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alerts-at-a-quiet-site" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alerts at a quiet site
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-home-historian" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The home historian
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="sigint-in-ops-os">Sigint in Ops OS<a class="headerlink" href="#sigint-in-ops-os" title="Permanent link">&para;</a></h1>
+<p>Sigint is the behavior piece of Ops OS. In Release 1 (the thin loop at home) three links are built:</p>
+<pre class="diagram"><code>flowchart LR
+  L[Lattice&lt;br/&gt;what the freezer is] -- assets and tags --&gt; S[Sigint]
+  H[(InfluxDB&lt;br/&gt;readings Relay wrote)] -- influx+http source --&gt; S
+  S -- sigint.site.alert.* --&gt; R[Relay]
+  R --&gt; D[Dispatch&lt;br/&gt;triage case]
+  D -- work.site.case.triaged --&gt; R
+  R -- label true, false or consequential --&gt; S</code></pre>
+<h2 id="assets-from-lattice">Assets from Lattice<a class="headerlink" href="#assets-from-lattice" title="Permanent link">&para;</a></h2>
+<p>Lattice owns what things are; Sigint owns how they behave. A YAML file names the Lattice entities Sigint watches and
+their limits (<code>SIGINT_LATTICE_ASSETS</code>, or <code>sigint serve --lattice-assets</code>):</p>
+<div class="highlight"><pre><span></span><code><span class="nt">lattice</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">url</span><span class="p">:</span><span class="w"> </span><span class="nv">http</span><span class="p p-Indicator">:</span><span class="nv">//lattice</span><span class="p p-Indicator">:</span><span class="nv">8095</span><span class="p p-Indicator">,</span><span class="nt"> namespace</span><span class="p">:</span><span class="w"> </span><span class="nv">home</span><span class="p p-Indicator">,</span><span class="nt"> token_env</span><span class="p">:</span><span class="w"> </span><span class="nv">LATTICE_TOKEN</span><span class="p p-Indicator">}</span>
+<span class="nt">tag_scheme</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ha_entity</span><span class="w">              </span><span class="c1"># the identifier that names a series in the historian</span>
+<span class="nt">refresh</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1h</span>
+<span class="nt">assets</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">entity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ha_device=lake/d0f1e2a3b4c5d6e7f8091a2b3c4d5e6f</span>
+<span class="w">    </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lake-chest-freezer</span>
+<span class="w">    </span><span class="nt">limits</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">high</span><span class="p">:</span><span class="w"> </span><span class="nv">-10</span><span class="p p-Indicator">,</span><span class="nt"> on_delay</span><span class="p">:</span><span class="w"> </span><span class="nv">10min</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p>For each one Sigint looks the reference up, reads the entities that are <code>part_of</code> it and takes each one's
+<code>tag_scheme</code> identifier as a tag, named by its device class. Each limit becomes a <code>limits:&lt;role&gt;</code> range monitor that
+needs no history: it opens an event once the value has been outside for <code>on_delay</code>, and closes it when the value is
+back. The asset keeps its Lattice id, and every alert it raises carries it in <code>entities</code>.</p>
+<p>An entry in <code>assets</code> names what it watches in one of three ways:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>What Sigint watches</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>entity</code></td>
+<td>One Lattice entity, and the tags that are <code>part_of</code> it</td>
+</tr>
+<tr>
+<td><code>place</code></td>
+<td>A room or area. For each limit, the one sensor there with that role</td>
+</tr>
+<tr>
+<td><code>select</code></td>
+<td>Every entity of a <code>kind</code>, narrowed by relations. <code>id</code> is a pattern, such as <code>"{name}"</code></td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="nt">role_attribute</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">device_class</span><span class="w">       </span><span class="c1"># the Lattice attribute that names a tag's role</span>
+<span class="nt">assets</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">place</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ha_area=lake/bedroom</span>
+<span class="w">    </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lake-bedroom</span>
+<span class="w">    </span><span class="nt">limits</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">low</span><span class="p">:</span><span class="w"> </span><span class="nv">60</span><span class="p p-Indicator">,</span><span class="nt"> on_delay</span><span class="p">:</span><span class="w"> </span><span class="nv">15min</span><span class="p p-Indicator">}</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">select</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="nv">well</span><span class="p p-Indicator">,</span><span class="nt"> lift_gas_from</span><span class="p">:</span><span class="w"> </span><span class="nv">af_element=northfield/GLC</span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="s">"{name}"</span>
+<span class="w">    </span><span class="nt">limits</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">casing_p</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">low</span><span class="p">:</span><span class="w"> </span><span class="nv">920</span><span class="p p-Indicator">,</span><span class="nt"> on_delay</span><span class="p">:</span><span class="w"> </span><span class="nv">30min</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p>A <code>place</code> keeps its asset, its Lattice id and its history when its sensor is swapped. Its sensor is the one Lattice says
+<code>measures</code> it, else the one <code>located_in</code> it, itself or through the device it is part of. Sigint doesn't guess between
+two: it keeps the one it reads already, or puts the asset in review and names them. Settle it in Lattice with a
+<code>measures</code> relation, or with <code>where: {&lt;attribute&gt;: &lt;value&gt;}</code> on the entry. A <code>select</code> follows the register: a new well
+is watched at the next sync, and one that no longer fits is paused. An entity with an entry of its own is left to it.</p>
+<p>The sync is idempotent. A change in the asset's tags or in the limits refits its monitors; an entity that is gone is
+paused, never deleted. <code>sigint ops lattice-sync</code> runs it once and prints what changed; <code>sigint serve</code> runs it at start
+and every <code>refresh</code>, and <code>/health/scheduler</code> shows the last result.</p>
+<p>When a limit or forecast is removed, or its role loses its tag, while its alert is open, the next run closes the alert.
+The <code>sigint.&lt;site&gt;.alert.closed</code> message says <code>reason: monitor_removed</code> instead of <code>cleared</code>: nothing watches for the
+problem any more, which doesn't mean it went away. The same happens to the alerts of an asset that leaves Lattice or the
+config, which is paused. If it comes back with the problem still there, the alert opens again. An asset that a person
+paused keeps its alerts open, and stays paused until a person resumes it: a sync takes in its new tags and limits, but
+doesn't start it again.</p>
+<p>An asset with a tag missing for one of its limits goes to review, and Sigint keeps watching the limits that still have
+theirs. It is active again at the first sync that finds the tag.</p>
+<h2 id="a-sites-setup-over-the-api">A site's setup over the API<a class="headerlink" href="#a-sites-setup-over-the-api" title="Permanent link">&para;</a></h2>
+<p>A running Sigint takes a site's assets and alarm records over its API, with no file to place and no restart:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-X<span class="w"> </span>PUT<span class="w"> </span>http://sigint:8000/ops/setups/lake<span class="w"> </span>-H<span class="w"> </span><span class="s2">"X-API-Key: </span><span class="nv">$SIGINT_API_KEY</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Content-Type: application/json"</span><span class="w"> </span>-d<span class="w"> </span>@lake.json
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"namespace"</span><span class="p">:</span><span class="w"> </span><span class="s2">"home"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"assets"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"entity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ha_device=lake/d0f1e2a3"</span><span class="p">,</span><span class="w"> </span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"lake-chest-freezer"</span><span class="p">,</span>
+<span class="w">             </span><span class="nt">"limits"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"temperature"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"high"</span><span class="p">:</span><span class="w"> </span><span class="mi">-10</span><span class="p">,</span><span class="w"> </span><span class="nt">"on_delay"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10min"</span><span class="p">}}}],</span>
+<span class="w"> </span><span class="nt">"records"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"freezer-warm"</span><span class="p">,</span><span class="w"> </span><span class="nt">"match"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"monitor"</span><span class="p">:</span><span class="w"> </span><span class="s2">"limits:temperature"</span><span class="p">},</span><span class="w"> </span><span class="nt">"severity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"major"</span><span class="p">,</span>
+<span class="w">              </span><span class="nt">"response"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Check the door is shut and the freezer has power"</span><span class="p">,</span><span class="w"> </span><span class="nt">"respond_within"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2h"</span><span class="p">}]}</span>
+</code></pre></div>
+<p><code>assets</code> and <code>records</code> have the shapes of the two files on this page. Sigint checks the whole setup, keeps it in its
+state store, reads the assets from Lattice at once and answers with what became of each; <code>warnings</code> says what is still
+missing, such as a limit with no tag. <code>?dry_run=true</code> checks the setup and changes nothing.</p>
+<ul>
+<li><strong>A site has one setup, and sending it replaces the last one whole.</strong> An asset left out is paused, never deleted.
+  Sending the same setup twice changes nothing, so a script can send it every time.</li>
+<li><strong>The files keep working.</strong> An asset id or a record id belongs to the files or to one site; a second claim is refused.
+  To move an asset from the file to a setup, take it out of the file and restart first. An asset you onboarded yourself is
+  never taken over.</li>
+<li><strong>A change waits for a run in progress</strong>, up to 20 seconds. If an asset is still being run, a warning says so, and it is
+  changed at the next sync, or when you send the setup again.</li>
+<li><strong>Nothing is paused while Lattice can't be read.</strong> Sigint tries again after a minute, then two, then
+  four, up to <code>refresh</code>. An asset that Lattice moves from
+  one site's <code>select</code> to another's goes with it.</li>
+<li><strong>A setup's records judge only that site's own assets</strong>, after the records file has had its say. The KPI targets stay
+  in the records file.</li>
+<li><strong>Where Lattice is stays with the node</strong>: the assets file's <code>lattice</code>, else <code>LATTICE_URL</code> and <code>LATTICE_TOKEN</code>.</li>
+<li><code>DELETE /ops/setups/&lt;site&gt;</code> takes a setup away: its records go and its assets are paused with their history.</li>
+</ul>
+<p><a href="https://areed145.github.io/relay/how-to/onboard-a-site/">Onboard a site</a> sends this along with what the other pieces
+need.</p>
+<h2 id="one-alarm-on-its-own">One alarm on its own<a class="headerlink" href="#one-alarm-on-its-own" title="Permanent link">&para;</a></h2>
+<p>A setup suits a folder in Git. A person changing one alarm on a phone shouldn't have to send the whole site, so Sigint
+also takes one alarm at a time:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-X<span class="w"> </span>PUT<span class="w"> </span>http://sigint:8000/ops/alarms/front-door-open<span class="w"> </span>-H<span class="w"> </span><span class="s2">"X-API-Key: </span><span class="nv">$SIGINT_API_KEY</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Content-Type: application/json"</span><span class="w"> </span>-d<span class="w"> </span>@front-door-open.json
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"entity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ha_entity=lake/binary_sensor.front_door"</span><span class="p">,</span><span class="w"> </span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"door"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"limit"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"high"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.5</span><span class="p">,</span><span class="w"> </span><span class="nt">"on_delay"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10min"</span><span class="p">,</span><span class="w"> </span><span class="nt">"holds"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">},</span>
+<span class="w"> </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="s2">"The front door has been open for 10 minutes"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"consequence"</span><span class="p">:</span><span class="w"> </span><span class="s2">"The heat gets out"</span><span class="p">,</span><span class="w"> </span><span class="nt">"response"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Close it, or ask who is there"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"respond_within"</span><span class="p">:</span><span class="w"> </span><span class="s2">"30min"</span><span class="p">,</span><span class="w"> </span><span class="nt">"severity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"major"</span><span class="p">}</span>
+</code></pre></div>
+<p>It watches one reading (<code>role</code>) of an <code>entity</code> or a <code>place</code>, and exactly one thing is wrong with it:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>It goes off when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>limit</code></td>
+<td>the value is below <code>low</code> or above <code>high</code> for <code>on_delay</code></td>
+</tr>
+<tr>
+<td><code>silent_after</code></td>
+<td>the sensor has sent nothing for that long</td>
+</tr>
+<tr>
+<td><code>forecast</code></td>
+<td>its trend is on course to pass <code>low</code> or <code>high</code> within <code>horizon</code></td>
+</tr>
+<tr>
+<td><code>conditions</code></td>
+<td>several limits, on different things if need be, are met together: see <a href="#several-conditions-in-one-alarm">below</a></td>
+</tr>
+</tbody>
+</table>
+<p>A <code>limit</code> here holds unless it says <code>"holds": false</code>: the last reading stands until the next one. A room that goes cold and then
+stays at exactly 56 says so once, and is still cold 15 minutes later. So a sensor that dies past its limit keeps the alert open
+until it reports again. In the assets file and in a setup a limit holds only when it says <code>holds: true</code>.</p>
+<p>Two things wrong are two alarms, because what to do about a cold room isn't what to do about a dead sensor. The rest is
+its alarm record; one with no <code>response</code> is an alert rather than an alarm.</p>
+<ul>
+<li><strong>A change names the version it changes</strong>: <code>PUT /ops/alarms/&lt;id&gt;?version=3</code>. If someone changed it first, Sigint answers
+  409 and keeps theirs. Without a version it only adds. Sending the same alarm again changes nothing.</li>
+<li><strong>Alarms are kept beside the setups.</strong> Sending a site's setup, or taking it away, leaves them as they are.</li>
+<li><strong>Lattice has to have what it watches.</strong> An unknown thing or role is refused with 422, and 502 means Lattice can't be
+  read. Nothing is saved then. <code>?dry_run=true</code> makes the same checks and saves nothing.</li>
+<li><strong>Each has an asset of its own</strong>, <code>alarm-&lt;id&gt;</code>, so changing one never disturbs another. Its record comes before the
+  records file's.</li>
+<li><strong>An open alert goes on when you change the limit or the words.</strong> When you change what the alarm watches, or it becomes an
+  alarm where it was an alert, the open one closes with <code>reason: monitor_removed</code> and what is wrong now opens a new one.</li>
+<li><strong>It says who saved it last</strong>, in <code>by</code>: the caller whose token it was, or the name a request with the shared key gives in
+  <code>?by=</code>. An agent may only save and remove drafts. See <a href="../../how-to/sign-in/">Know who is calling</a>.</li>
+<li><code>DELETE /ops/alarms/&lt;id&gt;?version=3</code> takes it away. Its history stays, and an open alert closes at the next run.</li>
+<li><code>GET /ops/alarms</code> lists them with their versions and whether each is being watched.</li>
+</ul>
+<h3 id="changing-an-alarm-the-site-came-with">Changing an alarm the site came with<a class="headerlink" href="#changing-an-alarm-the-site-came-with" title="Permanent link">&para;</a></h3>
+<p>Every limit, silence, forecast and set of joined conditions in the assets file or a setup is an alarm that can reach a person.
+<code>GET /ops/site-alarms</code> lists them, and a person can change one without editing the file or sending the setup again:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-X<span class="w"> </span>PUT<span class="w"> </span><span class="s2">"http://sigint:8000/ops/site-alarms/lake-front-door:limits:door?version=0"</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">"X-API-Key: </span><span class="nv">$SIGINT_API_KEY</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span>-d<span class="w"> </span><span class="s1">'{"on_delay": "20min"}'</span><span class="w">      </span><span class="c1"># or {"on": false}</span>
+</code></pre></div>
+<ul>
+<li><strong>What a change doesn't say stays the site's.</strong> It can set <code>on</code>, <code>summary</code> (what a page starts with), and what that alarm has:
+  <code>low</code>, <code>high</code> and <code>on_delay</code> of a limit, <code>silent_after</code> of a silence, <code>horizon</code> too of a forecast.</li>
+<li><strong>It is kept beside the setups</strong>, so sending a setup again, or a restart, leaves it. <code>own</code> is what the site says now.</li>
+<li><strong>Off means it isn't watched.</strong> An alert it has open closes at the next run with <code>reason: monitor_removed</code>.</li>
+<li><strong>It needs no Lattice</strong>, and works at once. While a run has the asset, <code>pending</code> is true and it waits for the next one.</li>
+<li>A forecast without thresholds of its own follows its limit's, changed or not.</li>
+<li><code>DELETE</code> with the version takes the change back. An agent can't change one, and a caller needs <code>may: [setup]</code>.</li>
+</ul>
+<p>Its record is shared with every asset it matches, so its class, response and time to respond stay the site's. Monitors that
+Sigint found by itself when it onboarded an asset aren't listed here: their asset can be paused.</p>
+<h3 id="several-conditions-in-one-alarm">Several conditions in one alarm<a class="headerlink" href="#several-conditions-in-one-alarm" title="Permanent link">&para;</a></h3>
+<p>"The front door is open and it is freezing outside" is one alarm that needs two readings. <code>conditions</code> joins limits with
+<code>all</code>, <code>any</code> and <code>not</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"conditions"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"all"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">   </span><span class="p">{</span><span class="nt">"entity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ha_entity=lake/binary_sensor.front_door"</span><span class="p">,</span><span class="w"> </span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"door"</span><span class="p">,</span><span class="w"> </span><span class="nt">"high"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.5</span><span class="p">,</span><span class="w"> </span><span class="nt">"holds"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"on_delay"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10min"</span><span class="p">},</span>
+<span class="w">   </span><span class="p">{</span><span class="nt">"entity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ha_entity=lake/sensor.outside"</span><span class="p">,</span><span class="w"> </span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"temperature"</span><span class="p">,</span><span class="w"> </span><span class="nt">"low"</span><span class="p">:</span><span class="w"> </span><span class="mi">32</span><span class="p">},</span>
+<span class="w">   </span><span class="p">{</span><span class="nt">"not"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"entity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ha_entity=lake/switch.heat_tape"</span><span class="p">,</span><span class="w"> </span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"switch"</span><span class="p">,</span><span class="w"> </span><span class="nt">"high"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.5</span><span class="p">,</span><span class="w"> </span><span class="nt">"holds"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">}}]},</span>
+<span class="w"> </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="s2">"The front door is open and it is freezing"</span><span class="p">,</span><span class="w"> </span><span class="nt">"response"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Shut it"</span><span class="p">,</span><span class="w"> </span><span class="nt">"respond_within"</span><span class="p">:</span><span class="w"> </span><span class="s2">"30min"</span><span class="p">}</span>
+</code></pre></div>
+<p>Each condition names an <code>entity</code> or a <code>place</code>, a <code>role</code>, and a <code>low</code> or a <code>high</code>. Each condition, and each <code>all</code>, <code>any</code> or
+<code>not</code>, may have an <code>on_delay</code> of its own: it is true once it has been true for that long. Up to 12 conditions can be joined, 4
+deep.</p>
+<ul>
+<li><strong>The alert is about one thing</strong>: the alarm's own <code>entity</code> or <code>place</code>, or the first thing its conditions name. The alert's
+  <code>conditions</code> list every condition with its value, and whether it was <code>true</code> and <code>met</code> when they were last seen to be met
+  together. One under <code>not</code> is met when it is false.</li>
+<li><strong>Readings aren't lined up or averaged.</strong> Each stands from when it was read until the next one of its own tag, and the
+  alarm is judged at every moment that one changes. A late reading counts toward its condition's <code>on_delay</code> from when it was
+  read, but time that was judged already isn't judged again.</li>
+<li><strong>A silent input neither opens an alert nor closes one.</strong> A reading stands for <code>stale_after</code>, 2 hours when left out, and
+  after that its condition is unknown. A tag that <code>holds</code> stands until it says otherwise, unless it has a <code>stale_after</code>.
+  Unknown matters only when the rest doesn't settle it: a shut door closes the alert above whatever the thermometer says.</li>
+<li><strong>The alarm says when it can't tell</strong>: <code>unsure: true</code>, with the silent input in <code>note</code>. Nobody is paged for that. Give a
+  sensor that must not go silent an alarm of its own with <code>silent_after</code>.</li>
+<li><strong>An input that leaves Lattice is silent too.</strong> The rest is still judged. The alarm is in <code>review</code> with the reason in <code>note</code>,
+  and the health check counts an error. When it is the thing the alarm is about that leaves, the alarm is paused, as any is.</li>
+<li><strong>An alert can stay open because an input is silent.</strong> With <code>any</code>, one condition that is no longer met doesn't clear the
+  alert while another is unknown. It clears when that one is heard again and isn't met.</li>
+<li><strong>Changing a condition starts afresh.</strong> The open alert closes with <code>reason: monitor_removed</code>, and if the new conditions are
+  met it opens a new one. New words leave it open.</li>
+</ul>
+<p>An asset in a site's setup or the assets file takes <code>conditions</code> too, in place of <code>limits</code> and <code>forecast</code>, and its records match
+<code>monitor: conditions</code>. Changing them there leaves an open alert open if the new ones are met, as with a limit. An older
+Sigint doesn't know them and watches nothing, so take these alarms away before going back to one. Register the kinds again at
+the Relay hub when you update, since the alert carries a new field.</p>
+<h3 id="drafts-and-trials">Drafts and trials<a class="headerlink" href="#drafts-and-trials" title="Permanent link">&para;</a></h3>
+<p>An alarm is on as soon as it is saved, unless it says <code>stage</code>:</p>
+<table>
+<thead>
+<tr>
+<th><code>stage</code></th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>draft</code></td>
+<td>Nothing. It is kept as it is, so it may be unfinished, and <code>note</code> says what it still needs.</td>
+</tr>
+<tr>
+<td><code>trial</code></td>
+<td>It runs on live readings, and nobody is told. <code>trial_until</code> says when the trial is over, in the next 31 days.</td>
+</tr>
+<tr>
+<td><code>on</code></td>
+<td>What an alarm does. The same as leaving <code>stage</code> out.</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>A trial never reaches a sink.</strong> Its events are kept with <code>sent: false</code>, so there is no message on Relay, no case and no
+  page. <code>GET /ops/alarms</code> lists its <code>times</code>: when it would have gone off. The alarm KPIs leave it out.</li>
+<li><strong>It never turns itself on.</strong> After <code>trial_until</code> it goes on quietly with <code>over: true</code> until a person sends the alarm
+  without a <code>stage</code>, gives it a later <code>trial_until</code>, or takes it away.</li>
+<li><strong>Turning it on makes what is wrong now news.</strong> The alarm gets a new asset, so an alert opens at the next run even if the
+  trial had one open. A sensor that has been silent for days still counts from its last reading. A limit is judged on the
+  last day of readings at first, so one with a longer <code>on_delay</code> waits for the rest of it.</li>
+<li><strong>An alarm that is on can't become a draft or a trial.</strong> It would fall silent and nobody would see why. Pause it or take it
+  away.</li>
+<li><strong>Before going back to an older Sigint, take drafts and trials away.</strong> It doesn't know <code>stage</code>, and would send a trial's
+  alerts.</li>
+</ul>
+<h3 id="what-a-thing-has-to-watch">What a thing has to watch<a class="headerlink" href="#what-a-thing-has-to-watch" title="Permanent link">&para;</a></h3>
+<p>An alarm names a reading by its role, so whoever makes one has to know which roles a thing has. <code>GET /ops/readings?entity=</code>
+takes a Lattice reference or id and lists them:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"entity"</span><span class="p">:</span><span class="w"> </span><span class="s2">"lt-538b57c98d"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"lake/Chest Freezer"</span><span class="p">,</span><span class="w"> </span><span class="nt">"namespace"</span><span class="p">:</span><span class="w"> </span><span class="s2">"home"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tag_scheme"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ha_entity"</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"role_attribute"</span><span class="p">:</span><span class="w"> </span><span class="s2">"device_class"</span><span class="p">,</span><span class="w"> </span><span class="nt">"site"</span><span class="p">:</span><span class="w"> </span><span class="s2">"lake"</span><span class="p">,</span><span class="w"> </span><span class="nt">"note"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"readings"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">  </span><span class="p">{</span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"temperature"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tag"</span><span class="p">:</span><span class="w"> </span><span class="s2">"lake/sensor.chest_freezer_temperature"</span><span class="p">,</span><span class="w"> </span><span class="nt">"unit"</span><span class="p">:</span><span class="w"> </span><span class="s2">"°F"</span><span class="p">,</span><span class="w"> </span><span class="nt">"now"</span><span class="p">:</span><span class="w"> </span><span class="mf">-4.5</span><span class="p">,</span>
+<span class="w">   </span><span class="nt">"at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-22T14:00:00+00:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"low"</span><span class="p">:</span><span class="w"> </span><span class="mf">-6.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"high"</span><span class="p">:</span><span class="w"> </span><span class="mf">-2.1</span><span class="p">,</span><span class="w"> </span><span class="nt">"steps"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">}]}</span>
+</code></pre></div>
+<p>An alarm on it is sent with the same <code>namespace</code>, <code>tag_scheme</code> and <code>role_attribute</code>. <code>low</code> and <code>high</code> are of the last day, and
+null for a reading that said nothing in it. <code>steps</code> says that a reading without a unit was only 0 or 1 in what was read, as a
+door is: its limit is <code>{"high": 0.5, "holds": true}</code>. That is a guess for a person to correct, since a count can sit at 0 all
+day, and it is null when nothing was read. When the historian can't be read, <code>note</code> says why and the values are null.</p>
+<h3 id="chart-a-reading">Chart a reading<a class="headerlink" href="#chart-a-reading" title="Permanent link">&para;</a></h3>
+<p><code>GET /ops/history?tag=lake/sensor.chest_freezer_temperature&amp;since=1D</code> gives a screen what it needs to draw a reading, for up to
+24 tags at a time (repeat <code>tag</code>), from an hour to 31 days back:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"since"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-25T14:00:00+00:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"until"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-26T14:00:00+00:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"note"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"tags"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">  </span><span class="p">{</span><span class="nt">"tag"</span><span class="p">:</span><span class="w"> </span><span class="s2">"lake/sensor.chest_freezer_temperature"</span><span class="p">,</span><span class="w"> </span><span class="nt">"unit"</span><span class="p">:</span><span class="w"> </span><span class="s2">"°F"</span><span class="p">,</span><span class="w"> </span><span class="nt">"now"</span><span class="p">:</span><span class="w"> </span><span class="mf">-4.5</span><span class="p">,</span><span class="w"> </span><span class="nt">"at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-26T13:58:00+00:00"</span><span class="p">,</span>
+<span class="w">   </span><span class="nt">"before"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"value"</span><span class="p">:</span><span class="w"> </span><span class="mf">-4.2</span><span class="p">,</span><span class="w"> </span><span class="nt">"at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-25T13:59:00+00:00"</span><span class="p">},</span>
+<span class="w">   </span><span class="nt">"drawn"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="s2">"2026-12-25T14:00:00+00:00"</span><span class="p">,</span><span class="w"> </span><span class="mf">-4.4</span><span class="p">,</span><span class="w"> </span><span class="mf">-4.1</span><span class="p">,</span><span class="w"> </span><span class="mf">-4.2</span><span class="p">]],</span>
+<span class="w">   </span><span class="nt">"limits"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"alarm"</span><span class="p">:</span><span class="w"> </span><span class="s2">"freezer-warm"</span><span class="p">,</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"limits"</span><span class="p">,</span><span class="w"> </span><span class="nt">"low"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"high"</span><span class="p">:</span><span class="w"> </span><span class="mf">15.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="s2">"The freezer is warm"</span><span class="p">,</span><span class="w"> </span><span class="nt">"held"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">}]}]}</span>
+</code></pre></div>
+<ul>
+<li><code>drawn</code> has the lowest, highest and last reading of each stretch of time, <code>points</code> stretches in all (300). A stretch with no reading
+  isn't in it.</li>
+<li><code>before</code> is the last reading from before that, however old, when the historian can say. A door that has been shut for a week is
+  still shut, and <code>now</code> says so.</li>
+<li><code>limits</code> are the thresholds of the alarms that are on. <code>kind</code> is <code>limits</code>, <code>forecast</code> (the trend is on course to pass it) or
+  <code>conditions</code> (one part of an alarm that joins several). <code>held</code> names the operating mode that holds the alarm back now. A paused
+  alarm, a draft and a trial have none here.</li>
+<li>Any tag in the historian can be asked for, by whoever may read <code>/ops</code>. At most 200 days of readings come at once, over all the
+  tags: 24 tags for a week, or six for a month.</li>
+<li>When the historian can't be read, <code>note</code> says why and the limits still come.</li>
+</ul>
+<h3 id="try-it-on-the-past">Try it on the past<a class="headerlink" href="#try-it-on-the-past" title="Permanent link">&para;</a></h3>
+<p><code>POST /ops/alarms/try?since=7D</code> takes the same body and says when the alarm would have gone off, before it is saved:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"class"</span><span class="p">:</span><span class="w"> </span><span class="s2">"alarm"</span><span class="p">,</span><span class="w"> </span><span class="nt">"priority"</span><span class="p">:</span><span class="w"> </span><span class="s2">"high"</span><span class="p">,</span><span class="w"> </span><span class="nt">"since"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-14T06:00:00+00:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"until"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-21T06:00:00+00:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"every_s"</span><span class="p">:</span><span class="w"> </span><span class="mf">900.0</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">"times"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-18T01:15:00+00:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"start"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-18T01:00:00+00:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"end"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-18T03:00:00+00:00"</span><span class="p">}],</span>
+<span class="w"> </span><span class="nt">"readings"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"count"</span><span class="p">:</span><span class="w"> </span><span class="mi">10081</span><span class="p">,</span><span class="w"> </span><span class="nt">"first"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-14T06:00:00+00:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"last"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-21T06:00:00+00:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"unit"</span><span class="p">:</span><span class="w"> </span><span class="s2">"°F"</span><span class="p">,</span>
+<span class="w">              </span><span class="nt">"drawn"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="s2">"2026-12-14T06:00:00+00:00"</span><span class="p">,</span><span class="w"> </span><span class="mf">69.8</span><span class="p">,</span><span class="w"> </span><span class="mf">70.4</span><span class="p">]]}}</span>
+</code></pre></div>
+<p>Each of <code>times</code> is an alert Sigint would have sent: <code>at</code> is when, <code>start</code> is when that stretch of trouble began, and <code>end</code> is
+null when it is still going on. One that comes back within the hour is sent again, so it has an entry for each stretch.
+<code>drawn</code> has the lowest and highest reading of each stretch of time, enough for a small chart. Check <code>readings.first</code> before you
+trust a quiet result: a sensor added yesterday has no week to try.</p>
+<p>The alarm runs as it does live, on what the historian holds (an hour to 31 days), at the scheduler's times. When
+too much is going on in a long stretch (more than 400 runs it can't pass over) it skips some, and <code>every_s</code> says how far apart they were: a trend
+is tried every half hour over a week, because it is slow to work out. Nothing is saved, published or paged, and one alarm is tried at a time (409 when another takes
+too long). A knock-on isn't marked: it is one alarm on its own.</p>
+<p>Sigint doesn't say who hears about an alarm. That is Dispatch's.</p>
+<h2 id="forecasts">Forecasts<a class="headerlink" href="#forecasts" title="Permanent link">&para;</a></h2>
+<p>A limit says nothing about a slow problem until it is crossed. <code>forecast</code> watches the trend, so the alert comes while
+there is still time to act:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">limits</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">gas_rate</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">low</span><span class="p">:</span><span class="w"> </span><span class="nv">300</span><span class="p p-Indicator">,</span><span class="nt"> on_delay</span><span class="p">:</span><span class="w"> </span><span class="nv">30min</span><span class="p p-Indicator">}</span>
+<span class="nt">forecast</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">gas_rate</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">horizon</span><span class="p">:</span><span class="w"> </span><span class="nv">6h</span><span class="p p-Indicator">,</span><span class="nt"> on_delay</span><span class="p">:</span><span class="w"> </span><span class="nv">45min</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>low</code>, <code>high</code></td>
+<td>The threshold to look ahead to. Without either, the role's thresholds in <code>limits</code></td>
+</tr>
+<tr>
+<td><code>horizon</code></td>
+<td>Alert when the trend crosses the threshold within this long. Required</td>
+</tr>
+<tr>
+<td><code>window</code></td>
+<td>How much of the past makes the trend. Default: a quarter of the horizon</td>
+</tr>
+<tr>
+<td><code>on_delay</code></td>
+<td>How long the forecast has to hold before it alerts. Default: at once</td>
+</tr>
+</tbody>
+</table>
+<p>Each becomes a <code>forecast:&lt;role&gt;</code> monitor (the <code>trend_forecast</code> detector), which needs no history either. An
+outlier, a single step or random noise doesn't start it, but a tag that wanders up and down near its threshold can look
+like a trend for an hour. If one raises false forecasts, set <code>window</code> longer than it wanders for, or shorten <code>horizon</code>.
+Always set <code>window</code> longer than the tag's normal cycles, such as a compressor's or a defrost's, and long enough to hold
+a dozen readings or more. Set <code>on_delay</code> longer than the tag takes to settle after a restart. Durations need a unit.</p>
+<p>The alert carries <code>time_to_threshold_s</code>, how long is left at the current trend, and closes when the trend no longer
+gets there. It needs an alarm record of its own: match <code>forecast:gas_rate</code>, or <code>"*:gas_rate"</code> for both. A limit and its
+forecast are one problem, so whichever alerts second is marked as the other's consequence, like any knock-on, and a
+Dispatch trigger with <code>group_by: data.root_entity</code> puts both on one case. Give that trigger a <code>window</code> longer than the horizon.</p>
+<h2 id="what-the-alert-says">What the alert says<a class="headerlink" href="#what-the-alert-says" title="Permanent link">&para;</a></h2>
+<p>A limit's alert carries the reading that is past it, so whoever is told doesn't have to work out what a score means:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">"reading"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"value"</span><span class="p">:</span><span class="w"> </span><span class="mf">57.2</span><span class="p">,</span><span class="w"> </span><span class="nt">"unit"</span><span class="p">:</span><span class="w"> </span><span class="s2">"°F"</span><span class="p">,</span><span class="w"> </span><span class="nt">"at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-22T11:05:00+00:00"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"side"</span><span class="p">:</span><span class="w"> </span><span class="s2">"below"</span><span class="p">,</span><span class="w"> </span><span class="nt">"limit"</span><span class="p">:</span><span class="w"> </span><span class="mi">60</span><span class="p">,</span><span class="w"> </span><span class="nt">"since"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-22T10:50:00+00:00"</span><span class="p">}</span>
+</code></pre></div>
+<p>It is the newest reading when the alert was sent; <code>since</code> is the first of the readings past it in a row, before any
+<code>on_delay</code>, even when Sigint counts an earlier dip within the hour as the same alert. <code>unit</code> comes from the <code>unit</code> attribute of the tag's entity in Lattice, and is left out when it has none.
+A limit that <code>holds</code> says when its last reading came, which may be hours ago, and has no <code>reading</code> when the tag has no unit:
+a door's 1 says nothing to a person. A forecast, a silent sensor and a learned monitor have no <code>reading</code>.</p>
+<h2 id="silent-sensors">Silent sensors<a class="headerlink" href="#silent-sensors" title="Permanent link">&para;</a></h2>
+<p>A limit only judges the readings it gets, so a dead sensor looks the same as a quiet one. <code>silent_after</code> on a limit says
+how long is too long:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">limits</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">temperature</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">low</span><span class="p">:</span><span class="w"> </span><span class="nv">60</span><span class="p p-Indicator">,</span><span class="nt"> on_delay</span><span class="p">:</span><span class="w"> </span><span class="nv">15min</span><span class="p p-Indicator">,</span><span class="nt"> silent_after</span><span class="p">:</span><span class="w"> </span><span class="nv">6h</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p>Sigint then opens a <code>silent:temperature</code> event and closes it when readings return. It counts from the last reading, or
+from when Sigint began to watch the sensor if it never sent one, and it covers a <code>place</code> that has no sensor to read.
+Home Assistant sends a reading only when the value changes, so pick a time longer than the value can hold still. When
+the historian can't be read at all, nothing is called silent. Give it a record that matches <code>silent:*</code>, like any other
+alarm, or nobody hears of it. When there are no readings around such an alert to chart, the console and
+<code>GET /ops/events/&lt;id&gt;/explain</code> say so, with when the last one was.</p>
+<h2 id="doors-locks-and-other-onoff-tags">Doors, locks and other on/off tags<a class="headerlink" href="#doors-locks-and-other-onoff-tags" title="Permanent link">&para;</a></h2>
+<p>A temperature sensor sends readings all day. A door sends one when it opens and then nothing until it closes, so a
+limit with <code>on_delay</code> never sees it stay open. <code>holds: true</code> on a limit says that the tag reports only changes, and its
+last reading lasts until the next one:</p>
+<div class="highlight"><pre><span></span><code><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">entity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ha_entity=lake/binary_sensor.front_door</span>
+<span class="w">  </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lake-front-door</span>
+<span class="w">  </span><span class="nt">limits</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">door</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">high</span><span class="p">:</span><span class="w"> </span><span class="nv">0.5</span><span class="p p-Indicator">,</span><span class="nt"> on_delay</span><span class="p">:</span><span class="w"> </span><span class="nv">10min</span><span class="p p-Indicator">,</span><span class="nt"> holds</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">}</span><span class="w">        </span><span class="c1"># 1 is open</span>
+<span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">entity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ha_entity=lake/lock.front_door_lock</span>
+<span class="w">  </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lake-front-door-lock</span>
+<span class="w">  </span><span class="nt">limits</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">front_door_lock</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">low</span><span class="p">:</span><span class="w"> </span><span class="nv">0.5</span><span class="p p-Indicator">,</span><span class="nt"> on_delay</span><span class="p">:</span><span class="w"> </span><span class="nv">30min</span><span class="p p-Indicator">,</span><span class="nt"> holds</span><span class="p">:</span><span class="w"> </span><span class="nv">true</span><span class="p p-Indicator">}</span><span class="w">   </span><span class="c1"># 0 is unlocked</span>
+</code></pre></div>
+<p>Sigint judges numbers, so the historian has to hold 1 and 0. Relay's InfluxDB bridge writes them when its route says
+which word is which (its <code>values</code> and <code>words</code>). A lock has no <code>device_class</code> in Home Assistant, so its role is the last part of its
+entity id.</p>
+<p>The alert opens at the first run after <code>on_delay</code> is over, starts when the door opened, and closes when it shuts. What
+the door last said is kept with the asset, so a restart of Sigint changes nothing. When nothing is known of it yet, or
+Sigint was down for longer than one run reads back, Sigint asks InfluxDB for its last reading, however old, so a door
+that was opened weeks ago counts too. (Other historians are read back 7 days.) "Unavailable" is not a reading: a
+door that was shut stays shut and one that was open stays open, until it says otherwise. Because silence is normal
+here, such an asset is never called stale. To hear of a dead sensor, watch its battery, or add a long <code>silent_after</code>,
+such as <code>14d</code>.</p>
+<p>An entry can name one Home Assistant entity, as here, instead of its device. Do that for a device with several tags of
+one kind, such as a weather station with a temperature, a dew point and a feels-like.</p>
+<h2 id="what-was-over-before-sigint-looked">What was over before Sigint looked<a class="headerlink" href="#what-was-over-before-sigint-looked" title="Permanent link">&para;</a></h2>
+<p>When Sigint first reads an asset it goes back a day or more, so it may find last night's cold spell or yesterday's open
+door. What had ended before the asset was watched is kept in the event log and not sent. What is still going is sent.</p>
+<h2 id="knock-on-alarms">Knock-on alarms<a class="headerlink" href="#knock-on-alarms" title="Permanent link">&para;</a></h2>
+<p>One failure sets off others: a compressor trips, the header it feeds loses pressure, and every well on the header
+alarms. Lattice knows what feeds what. When its ontology marks a relation with
+<a href="https://areed145.github.io/lattice/explanation/ontology/#impact"><code>impact</code></a>, each sync also reads what is upstream of
+each asset, and keeps it, so a Sigint that is cut off from Lattice still knows.</p>
+<p>When an alert opens, Sigint looks for one that was active upstream at that moment. If there is one, the new alert
+carries:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>What it says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>consequence_of</code></td>
+<td>The <code>alert_id</code> of the first alert in the chain. The header names the compressor's trip, and so does every well, not the header</td>
+</tr>
+<tr>
+<td><code>root_entity</code></td>
+<td>The Lattice id that first alert is about</td>
+</tr>
+<tr>
+<td><code>root_correlation</code></td>
+<td>The correlation of its messages</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>A knock-on alert is marked, never dropped. Dispatch can fold it into the first alert's case.</li>
+<li>An alert that was already open before the trip isn't marked: its cause is its own.</li>
+<li>With several alerts active upstream, the latest to start is taken as the cause.</li>
+<li>An event with no alarm record, one from a provisional monitor, or one a person labelled <code>false</code> is never a cause.</li>
+<li>Each run goes through the assets causes first, so a trip and its symptoms found in the same run are still told
+  apart. An alert found in an earlier run than its cause (a longer <code>on_delay</code> upstream, say) stays unmarked.</li>
+</ul>
+<p><code>sigint ops alarms</code> counts a marked alarm that nobody labelled as <code>consequential</code>.</p>
+<h2 id="alarm-records">Alarm records<a class="headerlink" href="#alarm-records" title="Permanent link">&para;</a></h2>
+<p>Not every event deserves a page. Following ISA-18.2, each alarm Sigint can raise has a record in the master alarm
+database (<code>SIGINT_ALARMS</code>): its cause, its consequence, the response expected, how long someone has to respond, and so
+its priority.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">targets</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">low</span><span class="p">:</span><span class="w"> </span><span class="nv">80</span><span class="p p-Indicator">,</span><span class="nt"> normal</span><span class="p">:</span><span class="w"> </span><span class="nv">15</span><span class="p p-Indicator">,</span><span class="nt"> high</span><span class="p">:</span><span class="w"> </span><span class="nv">5</span><span class="p p-Indicator">}</span>
+<span class="nt">records</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">freezer-warm</span>
+<span class="w">    </span><span class="nt">match</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">monitor</span><span class="p">:</span><span class="w"> </span><span class="s">"limits:temperature"</span><span class="p p-Indicator">,</span><span class="nt"> asset</span><span class="p">:</span><span class="w"> </span><span class="s">"*freezer*"</span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">summary</span><span class="p">:</span><span class="w"> </span><span class="s">"{name}</span><span class="nv"> </span><span class="s">is</span><span class="nv"> </span><span class="s">warm"</span>
+<span class="w">    </span><span class="nt">cause</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">The door was left open, the freezer lost power, or the compressor is failing</span>
+<span class="w">    </span><span class="nt">consequence</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">The food in it spoils</span>
+<span class="w">    </span><span class="nt">severity</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">major</span>
+<span class="w">    </span><span class="nt">response</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">Check the door is shut and the freezer has power</span>
+<span class="w">    </span><span class="nt">respond_within</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2h</span>
+</code></pre></div>
+<p>A record with a response is an <code>alarm</code>; one without is an <code>alert</code> (worth seeing, nobody needs to act); an event with
+no record is an <code>event</code>. Priority comes from the matrix of severity against time to respond, not from how far past a
+limit the value went. Only alarms open cases in Dispatch. <code>sigint ops alarms</code> reports the KPIs: the share of alarms by
+priority against the targets, and how triage labelled each record, with its false-alarm rate.</p>
+<h2 id="alarms-for-some-operating-modes">Alarms for some operating modes<a class="headerlink" href="#alarms-for-some-operating-modes" title="Permanent link">&para;</a></h2>
+<p>Motion in an empty house is news, and motion at breakfast isn't. A record can list the operating modes its alarm applies in, as can
+an alarm made on its own; without <code>modes</code> it applies in every one:</p>
+<div class="highlight"><pre><span></span><code><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">motion-inside</span>
+<span class="w">    </span><span class="nt">match</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">monitor</span><span class="p">:</span><span class="w"> </span><span class="s">"limits:motion"</span><span class="p p-Indicator">}</span>
+<span class="w">    </span><span class="nt">summary</span><span class="p">:</span><span class="w"> </span><span class="s">"Something</span><span class="nv"> </span><span class="s">moved</span><span class="nv"> </span><span class="s">in</span><span class="nv"> </span><span class="s">{name}"</span>
+<span class="w">    </span><span class="nt">modes</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">away</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">vacation</span><span class="p p-Indicator">]</span>
+</code></pre></div>
+<p>The mode is the site's own, such as a helper in Home Assistant, and Relay's hub says when it changes
+(<code>relay.&lt;hub&gt;.mode.changed</code>). <code>GET /ops/modes</code> gives each site's mode and the names it has. In any other mode:</p>
+<ul>
+<li><strong>It is kept, and nobody is told.</strong> The event has <code>suppressed</code>, with the <code>mode</code> that held it back and <code>since</code> when the site is
+  in it, and the consoles say <em>held back</em>. <code>sigint ops alarms</code> counts those apart, as <code>suppressed</code>.</li>
+<li><strong>What still goes on when the mode changes is told then</strong>, with the time it began. A door that was opened at home and is open
+  when everyone has left is an alert at that moment.</li>
+<li><strong>It is judged by the mode it happened in</strong>, not by the one when Sigint looks. Motion while everyone was away is told, though someone
+  came home before the next run, or word of the mode came after it. An asset is read before it is let go, so what ended since the
+  last run pages nobody, and a paused alarm stays quiet.</li>
+<li><strong>What somebody was already told isn't taken back.</strong> It closes when what is wrong ends.</li>
+</ul>
+<p>When in doubt an alarm goes off. Nothing is held back while the site's mode isn't known: none was heard yet, or Relay, which says it
+again each day, hasn't for two. Nor is it when the record lists a mode the site
+doesn't have; <code>GET /ops/alarms</code> says so in the alarm's <code>note</code>. An alarm that must always go off, such as a leak, lists none.
+<a href="#try-it-on-the-past">Trying an alarm</a> doesn't look at modes yet.</p>
+<h2 id="alerts-on-relay">Alerts on Relay<a class="headerlink" href="#alerts-on-relay" title="Permanent link">&para;</a></h2>
+<p>A <code>relay+nats://</code> sink publishes every transition as <code>sigint.&lt;site&gt;.alert.opened</code>, <code>.updated</code> or <code>.closed</code>, with the
+fields of its alarm record:</p>
+<div class="highlight"><pre><span></span><code>sigint<span class="w"> </span>serve<span class="w"> </span>--source<span class="w"> </span><span class="s2">"influx+http://influxdb:8086?org=home&amp;bucket=readings"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--sink<span class="w"> </span><span class="s2">"relay+nats://hub:4222?site=lake&amp;alarms=/etc/sigint/alarms.yaml"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--lattice-assets<span class="w"> </span>/etc/sigint/assets.yaml
+</code></pre></div>
+<p>The user and password come from <code>SIGINT_NATS_USER</code> and <code>SIGINT_NATS_PASSWORD</code>. Every transition goes into an outbox in
+the state store first and is published from there in order, so an alarm raised while NATS is down is sent when it is
+back, and stored once. What was waiting when Sigint stopped goes out as soon as it starts watching again (<code>--source</code>).
+An alert's later transitions carry the correlation of the message that opened it, so the case, the page and anything
+that follows share one chain. Each later transition also names the one before it as its causation (<code>updated</code> and
+<code>closed</code> name the alert's previous message); <code>opened</code> comes from readings, not from a message, so it has none.</p>
+<p>An alert that Relay will never take, because it breaks the schema of its kind, is <strong>set aside</strong>, and the ones behind it go
+out in order. It isn't sent, so it opens no case and pages nobody. To see it:</p>
+<ul>
+<li>Sigint logs an error that starts with <code>an alert was NOT sent</code>, with the alert, its asset and the reason.</li>
+<li>It is in Relay's dead letters, in its console and at <code>GET /api/deadletters</code>, marked <code>sigint (never published)</code>. If Relay
+  can't take it there either, Sigint tries again when it starts and with its next alert.</li>
+<li>Sigint keeps it: <code>GET /ops/sinks</code> lists it under <code>set_aside</code>, and so does the Runs tab. The event itself is in the event
+  log like any other.</li>
+</ul>
+<p>Only what is wrong with the alert itself sets it aside. When Relay can't be reached, everything waits in the outbox.</p>
+<p>An alarm record with a wrong type, such as <code>response: 5</code> or <code>respond_within: 30</code>, would do that to each of its alerts, so
+Sigint refuses the file when it reads it and doesn't start. <code>sigint ops alarms --alarms FILE</code> checks a file first.</p>
+<p>The kinds are in <code>sigint/kinds/sigint.yaml</code>, inside the package; register them with Relay once:
+<code>relay kinds --push http://hub:8090 $(python -c "import sigint.relay_link as r; print(r.kinds_path())")</code>.</p>
+<h2 id="triage-labels-back">Triage labels back<a class="headerlink" href="#triage-labels-back" title="Permanent link">&para;</a></h2>
+<p>When the person on call accepts, declines or merges the case, Dispatch publishes <code>work.&lt;site&gt;.case.triaged</code>. The Relay
+sink listens (unless <code>labels=off</code>) and labels the Sigint event it came from: accepted is <code>true</code>, declined is <code>false</code>
+(a false alarm), merged is <code>consequential</code> (real, but caused by another alarm). The monitor's threshold tuning counts
+<code>consequential</code> as real. Sigint only reads the label; it never asks Dispatch anything.</p>
+<h2 id="alerts-at-a-quiet-site">Alerts at a quiet site<a class="headerlink" href="#alerts-at-a-quiet-site" title="Permanent link">&para;</a></h2>
+<p>When Relay's hub stops hearing a site it publishes <code>relay.&lt;hub&gt;.site.quiet</code>, and <code>relay.&lt;hub&gt;.site.back</code> when the site
+returns. A Sigint at the hub marks the open alerts of that site's assets <strong>stale</strong>: <code>stale_since</code> on the event (when
+the site was last heard), and <code>stale</code> instead of <code>open</code> in the consoles. An open alert at a quiet site says what was
+true then, not now. It turns fresh again when the site is back or as soon as readings arrive. Nothing is published:
+the behavior didn't change, only how much is known.</p>
+<p>An asset's site is the <code>site:</code> of its entry in <code>assets.yaml</code>, else the one its tags name (<code>&lt;site&gt;/&lt;ref&gt;</code>). A Sigint at
+a leaf hears of no quiet sites, and needs none: it sits beside what it watches.</p>
+<h2 id="the-home-historian">The home historian<a class="headerlink" href="#the-home-historian" title="Permanent link">&para;</a></h2>
+<p>Relay's <code>influxdb</code> bridge writes every Home Assistant reading to InfluxDB with the tags <code>site</code> and <code>ref</code>. The source
+<code>influx+http://host:8086?org=home&amp;bucket=readings</code> (token from <code>SIGINT_INFLUX_TOKEN</code>) reads them back, a tag naming a
+series as <code>&lt;site&gt;/&lt;ref&gt;</code>, the way Lattice's <code>ha_entity</code> identifier spells it.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../alerts/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Alerts and hand-off">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Alerts and hand-off
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../project/" class="md-footer__link md-footer__link--next" aria-label="Next: Project">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Project
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.indexes", "navigation.footer", "content.code.copy", "content.tabs.link", "search.highlight"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../javascripts/vendor/svg-pan-zoom.min.js"></script>
+      
+        <script src="../../javascripts/diagrams.js"></script>
+      
+    
+<script>
+  (function () {
+    var title = document.querySelector(".md-header__title");
+    if (!title || document.querySelector(".ar-home")) return;
+    var a = document.createElement("a");
+    a.className = "ar-home";
+    a.href = "https://areed145.github.io/";
+    a.title = "All of areed145's projects";
+    a.innerHTML = '<img src="https://areed145.github.io/assets/avatar.png" alt="" width="20" height="20"><span>All projects</span>';
+    title.after(a);
+  })();
+</script>
+
+  </body>
+</html>

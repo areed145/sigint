@@ -488,9 +488,9 @@ class LatticeAssets:
             log.warning("what is upstream of %s could not be read, keeping what was known: %s", entity_id, e)
         return known
 
-    def within(self, entity_id: str, known: dict[str, str]) -> dict[str, str]:
-        """What an entity is part of, nearest first, by every hierarchy Lattice has: ids and names. ``known`` is kept when Lattice
-        doesn't answer; a Lattice without hierarchies has none."""
+    def within(self, entity_id: str, known: list[dict[str, str]]) -> list[dict[str, str]]:
+        """What an entity is part of, nearest first, by every hierarchy Lattice has: ids and names, those as near as each other
+        together. ``known`` is kept when Lattice doesn't answer; a Lattice without hierarchies has none."""
         try:
             if self._hierarchies is None:
                 self._hierarchies = [str(h["name"]) for h in self._api("/hierarchies")["hierarchies"]]
@@ -498,14 +498,16 @@ class LatticeAssets:
             for h in self._hierarchies:
                 for path in self._api(f"/hierarchies/{urllib.parse.quote(h, safe='')}/path", ref=entity_id)["paths"]:
                     found += [(i, str(n["id"]), str(n.get("name") or n["id"])) for i, n in enumerate(reversed(path)) if i]
-            out: dict[str, str] = {}
-            for _, eid, name in sorted(found, key=lambda x: x[0]):
-                if eid != entity_id:
-                    out.setdefault(eid, name)
-            return out
+            out: dict[int, dict[str, str]] = {}
+            seen = {entity_id}
+            for far, eid, name in sorted(found):
+                if eid not in seen:
+                    out.setdefault(far, {})[eid] = name
+                    seen.add(eid)
+            return list(out.values())
         except urllib.error.HTTPError as e:
             if e.code == 404:  # the entity was just read, so it is the route that isn't there
-                return {}
+                return []
             log.warning("what %s is part of could not be read, keeping what was known: %s", entity_id, e)
         except Exception as e:
             log.warning("what %s is part of could not be read, keeping what was known: %s", entity_id, e)
@@ -626,7 +628,7 @@ class LatticeAssets:
         notes: list[str],
         joined: dict[str, Any] | None = None,
         upstream: list[str] | None = None,
-        within: dict[str, str] | None = None,
+        within: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
         """Register an asset as its entry has it, with what a person changed about its alarms. ``upstream`` and
         ``within`` are what is upstream of it and what it is part of, when that is known already; else Lattice is asked."""
@@ -667,10 +669,11 @@ class LatticeAssets:
         old = self.registry.get(asset_id)
         if old is not None and (had := self.holder(old)):
             raise Claimed(f"asset id {asset_id!r} is already in {had}")
+        was = old if old is not None and old.entity == eid else None  # what was known of another thing says nothing
         if upstream is None:
-            upstream = self.upstream_of(eid, old.upstream if old is not None else [])
+            upstream = self.upstream_of(eid, was.upstream if was is not None else [])
         if within is None:
-            within = self.within(eid, old.within if old is not None else {})
+            within = self.within(eid, was.within if was is not None else [])
         units = {t: self._units[t] for t in tags.values() if t in self._units}
         same = old is not None and old.tags == tags and old.source == want and old.entity == eid and old.name == name
         same = same and old is not None and old.conditions == joined

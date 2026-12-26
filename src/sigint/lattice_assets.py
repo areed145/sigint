@@ -63,6 +63,7 @@ Assets Lattice no longer knows are paused, never deleted, so their history stays
 
 from __future__ import annotations
 
+import http.client
 import itertools
 import json
 import logging
@@ -216,13 +217,42 @@ def names(specs: list[dict[str, Any]], a: Asset) -> bool:
     return any(ref_of(s) == a.source.get("ref") or (not s.get("select") and s.get("id") == a.id) for s in specs)
 
 
+AWAY = 20.0  # seconds a Lattice that doesn't answer is taken to be away, so a sync waits for it once and not for each asset
+_away: dict[str, tuple[float, str]] = {}  # address -> when it didn't answer, and why
+
+
+def _answers(base: str) -> bool:
+    """Whether anything answers there at all: one slow question is no reason to leave the others unasked."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{base}/healthz"), timeout=3.0):  # noqa: S310 - as below
+            return True
+    except (urllib.error.HTTPError, http.client.HTTPException):
+        return True
+    except OSError:
+        return False
+
+
 def http_fetch(token: str | None = None, timeout: float = 15.0) -> Fetch:
-    """GET a Lattice URL as JSON."""
+    """GET a Lattice URL as JSON. Each asset waiting out the timeout of a Lattice that is cut off would keep every alarm
+    from being looked at for minutes, at start and at each sync (relay#355)."""
 
     def get(url: str) -> Any:
+        base = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url))
+        at, why = _away.get(base, (float("-inf"), ""))
+        began = time.monotonic()
+        if began - at < AWAY:
+            raise ConnectionError(f"Lattice couldn't be reached a moment ago: {why}")
         req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - the configured Lattice URL
-            return json.loads(r.read())
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - the configured Lattice URL
+                got = json.loads(r.read())
+        except urllib.error.HTTPError:  # it is there, and says no
+            raise
+        except OSError as e:
+            if time.monotonic() - began > 1 and not _answers(base):  # a refusal at once costs no wait
+                _away[base] = time.monotonic(), str(e)
+            raise
+        return got
 
     return get
 

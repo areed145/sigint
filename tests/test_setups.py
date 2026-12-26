@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import threading
 import time
@@ -13,8 +14,9 @@ from test_ops_os import FakeLattice, _house
 
 from sigint.alarm_records import AlarmBook
 from sigint.assets import Asset, AssetRegistry
-from sigint.lattice_assets import LatticeAssetConfig, LatticeAssets
-from sigint.runner import Runner
+from sigint.headless import build
+from sigint.lattice_assets import LatticeAssetConfig, LatticeAssets, http_fetch
+from sigint.runner import FrameSource, Runner
 from sigint.setups import Setups, alarm_book
 from sigint.state import make_store
 
@@ -200,6 +202,62 @@ def test_nothing_is_paused_while_lattice_cant_be_read(state):
     s._readers.clear()
     s.sync()
     assert {a.status for a in s.registry.all()} == {"paused"}
+
+
+def test_a_restart_while_cut_off_from_lattice_goes_on_watching(state, monkeypatch, tmp_path):
+    """relay#355: what was read is kept, and one wait for Lattice is enough for all of it."""
+    before = _setups(state)
+    before.put("lake", {"assets": [ROOM], "records": [COLD]})
+    before.put("cabin", {"assets": [GUEST]})
+    entity = before.registry.get("bedroom").entity
+    waited = _cut_off(monkeypatch)
+    h = build(state)  # as a new process would, with nothing but the store
+    h.sync_assets()
+    assert sum(waited) == 18  # one question, and one more to see whether it is only that one
+    assert {a.id: a.status for a in h.ops.setups.registry.all()} == {"bedroom": "active", "guest": "active"}
+
+    idx = pd.date_range("2026-12-20", periods=60, freq="1min", tz="UTC")
+    tags = [t for a in h.ops.setups.registry.all() for t in a.tags.values()]
+    source = FrameSource(pd.DataFrame(dict.fromkeys(tags, 40.0), index=idx))
+    runner = Runner.from_url(state, source, sinks=[])
+    runner.run_once(now=idx[-1])
+    [cold] = [e for e in runner.events.all() if e.asset == "bedroom"]
+    assert cold.open and cold.entity == entity
+
+
+def test_only_a_lattice_that_answers_nothing_is_taken_to_be_away(monkeypatch):
+    waited = _cut_off(monkeypatch, only="/slow")
+    get = http_fetch()
+    for _ in range(2):  # one entity that takes too long doesn't keep the others from being read
+        with pytest.raises(TimeoutError):
+            get("http://lattice/slow")
+        assert get("http://lattice/y") == {}
+    assert waited == [15, 15]
+
+    waited = _cut_off(monkeypatch)
+    with pytest.raises(TimeoutError):
+        get("http://lattice/x")
+    with pytest.raises(ConnectionError, match="a moment ago: timed out"):
+        get("http://lattice/y")
+    _cut_off(monkeypatch, only="/slow", away_s=21)
+    assert get("http://lattice/y") == {}
+
+
+def _cut_off(monkeypatch: pytest.MonkeyPatch, only: str = "", away_s: float = 0) -> list[float]:
+    """Lattice at an address that nothing answers, or only not ``only``, by a clock of its own. Returns each wait."""
+    waited: list[float] = []
+    if not away_s:
+        monkeypatch.setattr("sigint.lattice_assets._away", {})
+    monkeypatch.setattr(time, "monotonic", lambda: 100.0 + 18 * bool(away_s) + away_s + sum(waited))
+
+    def urlopen(req: Any, timeout: float) -> Any:
+        if only not in req.full_url:
+            return io.BytesIO(b"{}")
+        waited.append(timeout)
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    return waited
 
 
 def test_a_failed_read_is_tried_again_soon_and_then_less_and_less(state, monkeypatch):

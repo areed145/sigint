@@ -810,3 +810,26 @@ def test_home_changes_with_an_approval(site, tmp_path):
             assert "1 asset waits for approval" not in [says.plain for _, says in app.needs]
 
     _run(drive())
+
+
+def test_a_row_or_tab_heard_after_the_terminal_closed_is_left_alone(site):
+    """Textual takes the screens away before it has handled every message, so a late one finds none."""
+    pytest.importorskip("textual")
+    from textual.widgets import DataTable, TabbedContent
+    from textual.widgets.data_table import RowKey
+
+    from sigint.tui import SigintTUI
+
+    async def drive():
+        app = SigintTUI(site["url"], refresh=0, splash=False, tab="assets")
+        async with app.run_test(size=(140, 46)) as pilot:
+            assert await _wait(pilot, lambda: app.loaded)
+            rows = {name: app.query_one(f"#{name}", DataTable) for name in ("alerts-table", "assets-table")}
+            tabs = app.query_one("#tabs", TabbedContent)
+            tab = TabbedContent.TabActivated(tabs, tabs.get_tab("alerts"))
+        assert not app.screen_stack
+        for name, heard in (("alerts-table", app._alert_highlighted), ("assets-table", app._asset_highlighted)):
+            heard(DataTable.RowHighlighted(rows[name], 0, RowKey("ESP-01")))
+        app._tab_activated(tab)
+
+    asyncio.run(drive())

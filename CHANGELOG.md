@@ -71,6 +71,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Closing the terminal no longer ends in a traceback now and then: a row or tab highlighted just before it closed is left alone (#131).
 - A Sigint that restarts or syncs while it is cut off from Lattice goes on with the assets it has after one wait for Lattice. It waited
   15 seconds for each asset, so a site with many could go unwatched for minutes (areed145/relay#355).
 - Pressing `o`, `s` or `p`, or labeling an alert, while the server or the state can't be read no longer ends the console. The list and its filter stay

@@ -51,7 +51,7 @@ def test_a_day_of_two_tags_is_one_read_and_a_spike_shows(state):
     assert src.reads == [[TAG, DOOR]] and got["note"] is None
     room, door = got["tags"]
     assert room["now"] == pytest.approx(_week().iloc[-1]) and room["at"] == END.isoformat()
-    assert 280 <= len(room["drawn"]) <= 302 and max(hi for _, _, hi in room["drawn"]) == 99
+    assert 280 <= len(room["drawn"]) <= 302 and max(hi for _, _, hi, _ in room["drawn"]) == 99
     assert room["drawn"][0][0] >= "2026-12-19T23" and room["before"]["value"] == 70.5
     # it says something only when it moves: nothing to draw, and still what it last was
     assert door["drawn"] == [] and door["now"] == door["before"]["value"] == 1
@@ -165,3 +165,12 @@ def test_a_tag_is_only_text_to_influx():
     from sigint.connectors.influx import flux
 
     assert r'"\${r.site}"' in flux("b", ["${r.site}"], END, END)
+
+
+def test_a_stretch_says_what_it_ended_at(state):
+    """A door that opened and shut within one stretch is shut after it, which the lowest and highest can't say."""
+    src = _Two()
+    at = END - pd.Timedelta("3h")
+    src.data = pd.DataFrame({DOOR: [1.0, 0.0]}, index=[at, at + pd.Timedelta("20s")])
+    [[_, lo, hi, last]] = _setups(state).history([DOOR], src, until=END)["tags"][0]["drawn"]
+    assert (lo, hi, last) == (0, 1, 0)

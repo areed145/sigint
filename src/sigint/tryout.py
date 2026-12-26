@@ -144,13 +144,15 @@ def utc(t: Any) -> pd.Timestamp:
     return ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
 
 
-def drawn(values: pd.Series, since: pd.Timestamp, until: pd.Timestamp, points: int = POINTS) -> list[list[Any]]:
-    """The readings as ``[time, lowest, highest]`` per bucket, so a short spike still shows."""
+def drawn(values: pd.Series, since: pd.Timestamp, until: pd.Timestamp, points: int = POINTS, last: bool = False
+          ) -> list[list[Any]]:  # fmt: skip
+    """The readings as ``[time, lowest, highest]`` per bucket, so a short spike still shows. ``last`` adds the bucket's last one,
+    which is what a door that opened and shut in it was left at."""
     values = values[(values.index >= since) & (values.index <= until)].replace([np.inf, -np.inf], np.nan).dropna()
     if values.empty:
         return []
-    got = values.groupby(values.index.floor((until - since) / points)).agg(["min", "max"])
-    return [[t.isoformat(), float(lo), float(hi)] for t, lo, hi in got.itertuples()]
+    got = values.groupby(values.index.floor((until - since) / points)).agg(["min", "max", *(["last"] if last else [])])
+    return [[t.isoformat(), *map(float, row)] for t, *row in got.itertuples()]
 
 
 def span_of(since: Any) -> pd.Timedelta:

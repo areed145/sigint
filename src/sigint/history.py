@@ -79,7 +79,7 @@ def _read(rows: dict[str, dict[str, Any]], source: Any, start: pd.Timestamp, end
         seen = _numbers(frame, tag)
         seen = seen[(seen.index >= start) & (seen.index <= end)]
         row["before"] = _reading(_numbers(older, tag))
-        row["drawn"] = drawn(seen, start, end, points)
+        row["drawn"] = drawn(seen, start, end, points, last=True)
         if newest := _reading(seen) or row["before"]:
             row |= {"now": newest["value"], "at": newest["at"]}
     return None

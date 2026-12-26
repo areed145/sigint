@@ -270,11 +270,11 @@ day, and it is null when nothing was read. When the historian can't be read, `no
 {"since": "2026-12-25T14:00:00+00:00", "until": "2026-12-26T14:00:00+00:00", "note": null, "tags": [
   {"tag": "lake/sensor.chest_freezer_temperature", "unit": "°F", "now": -4.5, "at": "2026-12-26T13:58:00+00:00",
    "before": {"value": -4.2, "at": "2026-12-25T13:59:00+00:00"},
-   "drawn": [["2026-12-25T14:00:00+00:00", -4.4, -4.1]],
+   "drawn": [["2026-12-25T14:00:00+00:00", -4.4, -4.1, -4.2]],
    "limits": [{"alarm": "freezer-warm", "kind": "limits", "low": null, "high": 15.0, "summary": "The freezer is warm", "held": null}]}]}
 ```
 
-- `drawn` has the lowest and highest reading of each stretch of time, `points` stretches in all (300). A stretch with no reading
+- `drawn` has the lowest, highest and last reading of each stretch of time, `points` stretches in all (300). A stretch with no reading
   isn't in it.
 - `before` is the last reading from before that, however old, when the historian can say. A door that has been shut for a week is
   still shut, and `now` says so.

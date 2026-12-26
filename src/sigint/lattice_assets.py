@@ -216,8 +216,19 @@ def names(specs: list[dict[str, Any]], a: Asset) -> bool:
     return any(ref_of(s) == a.source.get("ref") or (not s.get("select") and s.get("id") == a.id) for s in specs)
 
 
-AWAY = 20.0  # seconds a Lattice that couldn't be reached is taken to be away, so a sync asks it once and not for each asset
-_away: dict[str, tuple[float, str]] = {}  # host -> when it couldn't be reached, and why
+AWAY = 20.0  # seconds a Lattice that doesn't answer is taken to be away, so a sync waits for it once and not for each asset
+_away: dict[str, tuple[float, str]] = {}  # address -> when it didn't answer, and why
+
+
+def _answers(base: str) -> bool:
+    """Whether anything answers there at all: one slow question is no reason to leave the others unasked."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{base}/healthz"), timeout=3.0):  # noqa: S310 - as below
+            return True
+    except urllib.error.HTTPError:
+        return True
+    except OSError:
+        return False
 
 
 def http_fetch(token: str | None = None, timeout: float = 15.0) -> Fetch:
@@ -225,9 +236,10 @@ def http_fetch(token: str | None = None, timeout: float = 15.0) -> Fetch:
     from being looked at for minutes, at start and at each sync (relay#355)."""
 
     def get(url: str) -> Any:
-        host = urllib.parse.urlsplit(url).netloc
-        at, why = _away.get(host, (float("-inf"), ""))
-        if time.monotonic() - at < AWAY:
+        base = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url))
+        at, why = _away.get(base, (float("-inf"), ""))
+        began = time.monotonic()
+        if began - at < AWAY:
             raise ConnectionError(f"Lattice couldn't be reached a moment ago: {why}")
         req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
         try:
@@ -236,9 +248,9 @@ def http_fetch(token: str | None = None, timeout: float = 15.0) -> Fetch:
         except urllib.error.HTTPError:  # it is there, and says no
             raise
         except OSError as e:
-            _away[host] = time.monotonic(), str(e)
+            if time.monotonic() - began > 1 and not _answers(base):  # a refusal at once costs no wait
+                _away[base] = time.monotonic(), str(e)
             raise
-        _away.pop(host, None)
         return got
 
     return get

@@ -8,7 +8,7 @@ What Sigint doesn't cover yet, and the questions still open. Gaps that span piec
 Alerts travel on Relay with Lattice ids, and assets come from Lattice ([Sigint in Ops OS](../explanation/ops-os.md)). What is
 left:
 
-- **Not yet a standard piece:** no `/metrics` and no shared service layer ([relay#83](https://github.com/areed145/relay/issues/83)).
+- **Not yet a standard piece:** no `/metrics` and no single service class behind its API, MCP server and command line ([relay#83](https://github.com/areed145/relay/issues/83)).
 - **The MCP server over HTTP lets anyone change a monitor** ([#89](https://github.com/areed145/sigint/issues/89)).
 
 ## Open issues
@@ -39,8 +39,8 @@ What Sigint still needs before it can run unattended for a site, roughly in prio
    ([Scripts and CI](../reference/cli.md#scripts-and-ci)); the console uses the same calls with
    `sigint --connect`. Still to do: the same as MCP tools, so agents can use them.
 3. **Monitor the monitors.** *Partly done:* every run is logged and stale assets are reported (the console's Runs and Assets tabs, and the diagnostics UI).
-   In Ops OS, Relay pages when
-   Sigint stops, and an alarm can say that a sensor went silent. Still to do: send an alert through the sinks when a run
+   In Ops OS, Relay notices when
+   Sigint stops and Dispatch pages a person, and an alarm can say that a sensor went silent. Still to do: send an alert through the sinks when a run
    is missed or a monitor keeps failing.
 
 **Forwarding results to other services**

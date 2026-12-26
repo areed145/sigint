@@ -828,6 +828,8 @@ class SigintTUI(Switching):
 
     @on(DataTable.RowHighlighted, "#alerts-table")
     def _alert_highlighted(self, ev: DataTable.RowHighlighted) -> None:
+        if not self.screen_stack:  # the terminal is closing
+            return
         rec = self._current()
         self.refresh_bindings()
         if rec is not None:
@@ -875,6 +877,8 @@ class SigintTUI(Switching):
     # ------------------------------------------------------------------ assets
     @on(DataTable.RowHighlighted, "#assets-table")
     def _asset_highlighted(self, ev: DataTable.RowHighlighted) -> None:
+        if not self.screen_stack:  # the terminal is closing
+            return
         self.refresh_bindings()
         if ev.row_key is not None and ev.row_key.value:
             self._show_asset(ev.row_key.value)
@@ -912,6 +916,8 @@ class SigintTUI(Switching):
 
     @on(TabbedContent.TabActivated)
     def _tab_activated(self, ev: TabbedContent.TabActivated) -> None:
+        if not self.screen_stack:  # the terminal is closing
+            return
         pane = ev.pane.id if ev.pane is not None else None
         target = FOCUS.get(pane)
         self.refresh_bindings()

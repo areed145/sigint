@@ -66,6 +66,7 @@ MAX_BYTES = 1_000_000  # NATS takes 1 MiB with the headers, and drops the connec
 TRIAGED = "work.*.case.triaged"
 SITES = "relay.*.site.*"
 MODES = "relay.*.mode.changed"
+THING_MODES = "relay.*.entity_mode.changed"
 
 
 def kinds_path() -> str:
@@ -488,13 +489,19 @@ class RelaySink:
 
     def watch_modes(self, changed: Callable[[dict[str, Any]], Any]) -> None:
         """Call ``changed(data)`` with each ``relay.mode.changed``. Only a hub has them, as with :meth:`watch_sites`."""
+        self._watch_modes(MODES, "modes", changed)
 
+    def watch_thing_modes(self, changed: Callable[[dict[str, Any]], Any]) -> None:
+        """The same with each ``relay.entity_mode.changed``. Apart, since a hub from before relay#344 has none."""
+        self._watch_modes(THING_MODES, "thing-modes", changed)
+
+    def _watch_modes(self, subject: str, name: str, changed: Callable[[dict[str, Any]], Any]) -> None:
         async def on(env: Any) -> None:
             if isinstance(env.data, dict) and env.data.get("site"):
                 # telling the sinks waits for this connection, so it can't be done on its thread
                 await asyncio.get_running_loop().run_in_executor(None, changed, env.data)
 
-        self.link.run(self.link.consume(MODES, f"sigint-modes-{self.link.site}", on))
+        self.link.run(self.link.consume(subject, f"sigint-{name}-{self.link.site}", on))
 
     def close(self) -> None:
         self._stop.set()

@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A mode for one thing, such as a well in workover (areed145/relay#344). An alarm's `modes` are judged by its own thing's mode, else that
+  of what the thing is part of in Lattice, else its site's. `suppressed` says whose it was (`entity`, `of`), and `GET /ops/modes/things`
+  lists them. The mode comes from Relay's hub (`relay.<hub>.entity_mode.changed`). Where no thing has one, nothing changes.
 - `GET /ops/history?tag=&since=1D` gives the past of a reading to chart: the lowest and highest per stretch of time, the last
   reading, and the limits that alarms have on it. Up to 24 tags at a time, for Conn's Trends (#122).
 - `GET /readyz` says whether Sigint can do its job. It answers 503 when `/healthz` does, and after two runs in a row in which no

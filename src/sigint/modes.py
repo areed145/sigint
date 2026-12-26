@@ -17,6 +17,11 @@ What an alarm finds is judged by the modes its site was in while that went on, n
 home before the next run doesn't silence what happened while they were away. The word of a change can come after the run it
 mattered to, so what was held back is judged again whenever more is known, also when it is over by then.
 
+One thing can have a mode of its own, such as a well in workover (areed145/relay#344); Relay says it as
+``relay.<hub>.entity_mode.changed``. An alarm goes by the nearest mode there is: its own thing's, else that of what the thing is
+part of in Lattice (``Asset.within``), else its site's. Each has its own names, so one that hasn't all the modes a record lists is
+passed over, unless it is in one of them: a well's mode doesn't answer whether anyone is home.
+
 When in doubt an alarm goes off. Nothing is held back by a mode that isn't known: none was heard, the source took it away, or
 Relay, which says it again each day, hasn't for two. Nor is anything by a record that lists a mode the site doesn't have, since a
 misspelled name would otherwise silence it for good.
@@ -27,7 +32,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import pandas as pd
@@ -38,6 +43,7 @@ log = logging.getLogger("sigint.modes")
 
 
 GOOD_FOR = pd.Timedelta("2D")  # a mode Relay has not said for this long isn't known any more
+UNKNOWN = "the mode of {} isn't known, so it applies in every mode"
 KEEP = 200  # changes of mode, per site
 
 
@@ -46,29 +52,52 @@ def _t(v: Any) -> pd.Timestamp:
     return t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
 
 
-class Modes:
-    """Each site's operating modes as Relay said them, in a state store namespace: the one now, and those before it."""
+Things = list[dict[str, str]]  # Lattice ids and names, nearest first: those in one dict are equally near
 
-    def __init__(self, store: StateStore, now: Callable[[], pd.Timestamp] | None = None) -> None:
+
+def things_of(asset: Any) -> Things:
+    """Whose modes an asset's alarms go by before its site's: its own thing's, then those of what that is part of."""
+    if asset is None or not asset.entity:
+        return []
+    return [{asset.entity: asset.name or asset.id}, *asset.within]
+
+
+class Modes:
+    """The operating modes of each site, and of each thing with its own, as Relay said them: the one now, and those before it.
+    ``store`` keeps the sites' and ``things`` the things', each in a state store namespace."""
+
+    def __init__(
+        self, store: StateStore, now: Callable[[], pd.Timestamp] | None = None, things: StateStore | None = None
+    ) -> None:
         self.store = store
+        self.things = things if things is not None else make_store(None)
         self.now = now or (lambda: pd.Timestamp.now(tz="UTC"))
         self._lock = threading.Lock()
 
     @classmethod
     def from_url(cls, url: str | None) -> Modes:
-        return cls(make_store(url, namespace="modes"))
+        return cls(make_store(url, namespace="modes"), things=make_store(url, namespace="thing_modes"))
 
     def put(self, data: dict[str, Any]) -> bool:
-        """Keep what a ``relay.mode.changed`` says. True when the site's mode, or the names it has, changed. One that was
-        said before what is kept changes nothing: Relay delivers a message again when it couldn't be handled."""
-        site, mode = str(data["site"]), data.get("mode")
+        """Keep what a ``relay.mode.changed`` or ``relay.entity_mode.changed`` says. True when the mode, or
+        the names there are, changed. One that was said before what is kept changes nothing:
+        Relay delivers a message again when it couldn't be handled."""
+        site, mode, entity = str(data["site"]), data.get("mode"), data.get("entity")
+        store, key = (self.things, str(entity)) if entity else (self.store, site)
         now = self.now()  # Relay's clock may be ahead, and what it says later must not be taken for older
         since, said = min(_t(data["since"]), now).isoformat(), min(_t(data["said"]), now).isoformat()
         names = [str(m) for m in data.get("modes") or []]
         with self._lock:
-            old = self.get(site)
+            old = self._read(store, key)
             if old is not None and _t(said) < _t(old["said"]):
                 return False
+            had = old is not None and not old.get("gone")
+            if data.get("gone") and had and old is not None and old["site"] != site:
+                return False  # another site has said its mode since
+            if data.get("gone"):  # it has no mode of its own any more; kept, so that an older message can't bring it back
+                store.put(key, json.dumps({"site": site, "said": said, "gone": True}).encode())
+                return had
+            old = old if had else None
             if old is not None and old["mode"] == mode and _t(data["since"]) > now:
                 since = old["since"]
             past = old["past"] if old is not None else []
@@ -81,43 +110,93 @@ class Modes:
                     past = [*past, {"mode": None, "since": old["said"]}]
                 past = [p for p in past if _t(p["since"]) < _t(since)][-KEEP:] + [{"mode": mode, "since": since}]
             new = {"site": site, "mode": mode, "since": since, "modes": names, "said": said, "past": past}
-            self.store.put(site, json.dumps(new).encode())
+            new |= {"entity": entity} if entity else {}
+            store.put(key, json.dumps(new).encode())
         return changed or (old is not None and old["modes"] != names)
 
-    def get(self, site: str) -> dict[str, Any] | None:
-        raw = self.store.get(site)
+    @staticmethod
+    def _read(store: StateStore, key: str) -> dict[str, Any] | None:
+        raw = store.get(key)
         return json.loads(raw) if raw is not None else None
+
+    def get(self, site: str) -> dict[str, Any] | None:
+        return self._read(self.store, site)
+
+    def thing(self, entity: str) -> dict[str, Any] | None:
+        """The modes of one thing, or None when it has none of its own."""
+        m = self._read(self.things, entity)
+        return m if m is not None and not m.get("gone") else None
 
     def all(self) -> list[dict[str, Any]]:
         """Each site's mode now. One that Relay hasn't said for too long is null."""
-        out = []
-        for k in sorted(self.store.keys()):
-            if (m := self.get(k)) is not None:
-                fresh = self.now() <= _t(m["said"]) + GOOD_FOR
-                out.append({**{x: m[x] for x in ("site", "since", "modes", "said")}, "mode": m["mode"] if fresh else None})
-        return out
+        return [self._now(m) for k in sorted(self.store.keys()) if (m := self.get(k)) is not None]
+
+    def all_things(self) -> list[dict[str, Any]]:
+        """The same of each thing with a mode of its own; ``entity`` is its Lattice id."""
+        return [{"entity": k} | self._now(m) for k in sorted(self.things.keys()) if (m := self.thing(k)) is not None]
+
+    def _now(self, m: dict[str, Any]) -> dict[str, Any]:
+        fresh = self.now() <= _t(m["said"]) + GOOD_FOR
+        return {**{x: m[x] for x in ("site", "since", "modes", "said")}, "mode": m["mode"] if fresh else None}
+
+    def _nearest(
+        self, wanted: Iterable[str], things: Things | None, first: pd.Timestamp, last: pd.Timestamp
+    ) -> list[tuple[str, str, dict[str, Any]]]:
+        """The nearest things whose own mode answers for ``wanted`` from ``first`` to ``last``, each with its id, its name and its
+        modes."""
+        for near in things or []:
+            found = [(e, name, m) for e, name in near.items() if (m := self.thing(e)) is not None]
+            if said := [x for x in found if self._answers(set(wanted), x[2], first, last)]:
+                return said
+        return []
+
+    def _answers(self, wanted: set[str], m: dict[str, Any], first: pd.Timestamp, last: pd.Timestamp) -> bool:
+        """Whether a thing's modes can tell if an alarm for ``wanted`` applied: they have all those names, or it was in one of
+        them. One whose mode wasn't known then may have been, if it has any of them. A source that doesn't say its names can't
+        hold back, since who knows if one is new, but it may let go."""
+        names, during = set(m["modes"]), self._during(m, first, last)
+        unknown = last > _t(m["said"]) + GOOD_FOR or any(not p["mode"] for p in during)
+        return wanted <= names or any(p["mode"] in wanted for p in during) or (unknown and (not names or bool(wanted & names)))
 
     def judged(
-        self, wanted: tuple[str, ...], site: str | None, start: Any = None, end: Any = None
+        self,
+        wanted: tuple[str, ...],
+        site: str | None,
+        start: Any = None,
+        end: Any = None,
+        things: Things | None = None,
     ) -> tuple[dict[str, Any] | None, str]:
         """``(what holds an alarm back, why nothing can)``: the mode and since when, for an alarm that applied in none of the
-        modes its site was in from ``start`` to ``end`` (both now, when left out); or a note, when that can't be told."""
+        modes its site was in from ``start`` to ``end`` (both now, when left out); or a note, when that can't be told. The mode of
+        one of ``things`` (:func:`things_of`) that answers goes before the site's, and what is held back says whose it is. Of two
+        as near as each other, such as both routes a well is on, neither may hold back what the other doesn't."""
         if not wanted:
             return None, ""
-        kept = self.get(site) if site else None
-        unknown = f"the mode of {site or 'its site'} isn't known, so it applies in every mode"
-        if kept is None:
-            return None, unknown
         first, last = self.span(start, end)
-        if last > _t(kept["said"]) + GOOD_FOR:
-            return None, unknown
-        if kept["modes"] and (wrong := [m for m in wanted if m not in kept["modes"]]):
+        if near := self._nearest(wanted, things, first, last):
+            found = [(self._held(wanted, m, first, last, name), {"entity": e, "of": name}) for e, name, m in near]
+            goes = next((f for f, _ in found if f[0] is None), None)
+            return goes if goes is not None else ((found[0][0][0] or {}) | found[0][1], "")
+        kept = self.get(site) if site else None
+        own = [name for level in things or [] for e, name in level.items() if self.thing(e) is not None]
+        if own and (kept is None or any(m not in kept["modes"] for m in wanted)):
+            places = " nor ".join([*own, site or "its site"])
+            return None, f"neither {places} has every mode it lists, so it applies in every mode"
+        if kept is None:
+            return None, UNKNOWN.format(site or "its site")
+        if kept["modes"] and (wrong := [m for m in wanted if m not in kept["modes"]]) and last <= _t(kept["said"]) + GOOD_FOR:
             return None, f"{site} has no mode {' or '.join(wrong)}, so it applies in every mode"
-        if first < _t(kept["past"][0]["since"]):
-            return None, unknown
+        return self._held(wanted, kept, first, last, str(site))
+
+    def _held(
+        self, wanted: tuple[str, ...], kept: dict[str, Any], first: pd.Timestamp, last: pd.Timestamp, name: str
+    ) -> tuple[dict[str, Any] | None, str]:
+        """:meth:`judged` by the modes of one site or thing."""
+        if last > _t(kept["said"]) + GOOD_FOR or first < _t(kept["past"][0]["since"]):
+            return None, UNKNOWN.format(name)
         during = self._during(kept, first, last)
         if any(not p["mode"] for p in during):
-            return None, unknown
+            return None, UNKNOWN.format(name)
         return (None if any(p["mode"] in wanted for p in during) else dict(during[-1])), ""
 
     def span(self, start: Any = None, end: Any = None) -> tuple[pd.Timestamp, pd.Timestamp]:
@@ -132,18 +211,25 @@ class Modes:
         ends = [_t(p["since"]) for p in past[1:]] + [None]
         return [p for p, until in zip(past, ends, strict=True) if _t(p["since"]) <= last and (until is None or first < until)]
 
-    def applied(self, site: str | None, spans: list[tuple[str, str, list[str]]]) -> bool:
+    def applied(self, site: str | None, spans: list[tuple[str, str, list[str]]], things: Things | None = None) -> bool:
         """Whether, by what is known now, an alarm applied during one of ``spans``, or may have: each has its start, its end and
         the modes the alarm was for. What was before the oldest mode kept says nothing new."""
-        kept = self.get(site) if site else None
-        return kept is not None and any(
-            not p["mode"] or p["mode"] in wanted for s, e, wanted in spans for p in self._during(kept, _t(s), _t(e))
-        )
+        for s, e, wanted in spans:
+            # one whose mode wasn't heard until after says nothing of it, so the next is asked
+            known = [
+                {x: n for x, n in level.items() if (m := self.thing(x)) and _t(m["past"][0]["since"]) <= _t(e)}
+                for level in things or []
+            ]
+            near = [m for _, _, m in self._nearest(wanted, known, _t(s), _t(e))]
+            for kept in near or ([own] if site and (own := self.get(site)) is not None else []):
+                if any(not p["mode"] or p["mode"] in wanted for p in self._during(kept, _t(s), _t(e))):
+                    return True
+        return False
 
 
 class Holding:
-    """What holds back what an event did: its alarm record's modes (``only``), against its site's in the ``span`` it was judged
-    for. Given to :class:`~sigint.events.EventLog`."""
+    """What holds back what an event did: its alarm record's modes (``only``), against those it goes by in the ``span`` it was
+    judged for. Given to :class:`~sigint.events.EventLog`."""
 
     def __init__(self, modes: Modes, registry: Any, record_of: Any) -> None:
         self.modes, self.registry, self.record_of = modes, registry, record_of
@@ -153,7 +239,7 @@ class Holding:
             rec = self.record_of(event)
             if rec is None or not rec.modes:
                 return None
-            why = self.modes.judged(rec.modes, self._site(event), start, end)[0]
+            why = self.modes.judged(rec.modes, self._site(event), start, end, self._things(event))[0]
             return why and why | {"only": list(rec.modes), "span": [t.isoformat() for t in self.modes.span(start, end)]}
         except Exception as e:  # nothing here may keep an alarm from going off
             log.warning("could not tell whether %s applies in this mode, so it does: %s", event.id, e)
@@ -164,8 +250,11 @@ class Holding:
 
         return site_of(event, self.registry.get(event.asset))
 
+    def _things(self, event: Any) -> Things:
+        return things_of(self.registry.get(event.asset))
+
     def wrongly(self, event: Any) -> bool:
-        """Whether ``event`` was held back by a mode its site turns out not to have been in all along."""
+        """Whether ``event`` was held back by a mode that turns out not to have been on all along."""
         why = event.suppressed or {}
         spans = [(s[0], s[1], (s[2] if len(s) > 2 else why.get("only")) or []) for s in why.get("spans") or []]
-        return self.modes.applied(self._site(event), spans)
+        return self.modes.applied(self._site(event), spans, self._things(event))

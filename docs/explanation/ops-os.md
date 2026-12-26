@@ -479,9 +479,21 @@ The mode is the site's own, such as a helper in Home Assistant, and Relay's hub 
   last run pages nobody, and a paused alarm stays quiet.
 - **What somebody was already told isn't taken back.** It closes when what is wrong ends.
 
-When in doubt an alarm goes off. Nothing is held back while the site's mode isn't known: none was heard yet, or Relay, which says it
-again each day, hasn't for two. Nor is it when the record lists a mode the site
-doesn't have; `GET /ops/alarms` says so in the alarm's `note`. An alarm that must always go off, such as a leak, lists none.
+One thing can have a mode of its own, such as a well in workover or a nursery at nap time, when Relay's hub is told which reading says
+it (`relay.<hub>.entity_mode.changed`). An alarm goes by the nearest mode: its own thing's, else that of what the thing is part of in
+Lattice's hierarchies, else its site's. A mode that hasn't all the names a record lists is passed over unless it is
+one of them now, so a list of `[away]` still
+goes by the house, whatever mode a room in it has. `suppressed` then says whose mode it was, as `entity` and `of`, and
+`GET /ops/modes/things` lists them. Sigint reads what things are part of at each sync, and keeps it while Lattice is away.
+
+- **Of two things as near, neither silences what the other doesn't.** A well on two routes is held back only when both routes' modes do,
+  if both have the names. The well's own mode, or one nearer, goes first.
+- **A source that doesn't say its names holds nothing back.** Give them in Relay's config.
+- **An alarm of several conditions goes by its own thing.** One on the nursery that also watches the kitchen is quiet at nap time.
+
+When in doubt an alarm goes off. Nothing is held back while the mode it goes by isn't known: none was heard yet, or Relay, which says it
+again each day, hasn't for two. Nor is it when the record lists a mode that neither
+the thing nor the site has; `GET /ops/alarms` says so in the alarm's `note`. An alarm that must always go off, such as a leak, lists none.
 [Trying an alarm](#try-it-on-the-past) doesn't look at modes yet.
 
 ## Alerts on Relay

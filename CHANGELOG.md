@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/events/<id>/story` picks the readings that explain an alert: the one in alarm, then what else moved on the same thing, on
+  what it is part of or depends on, in the same place, and on what depends on it. Each says why it is there, and one sentence says
+  what moved first, for Conn's terminal (#129).
 - A mode for one thing, such as a well in workover (areed145/relay#344). An alarm's `modes` are judged by its own thing's mode, else that
   of what the thing is part of in Lattice, else its site's. `suppressed` says whose it was (`entity`, `of`), and `GET /ops/modes/things`
   lists them. The mode comes from Relay's hub (`relay.<hub>.entity_mode.changed`). Where no thing has one, nothing changes.

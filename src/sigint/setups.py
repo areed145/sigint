@@ -35,10 +35,12 @@ from typing import Any
 
 import pandas as pd
 
-from . import conditions
+from . import conditions, story
 from .alarm_records import ALARM, AlarmBook, AlarmRecord
 from .alarm_records import check_duration as _duration
+from .around import Around, Surroundings
 from .assets import Asset, AssetRegistry
+from .events import EventRecord
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, forecasts_of, names, ref_of
 from .modes import Modes, things_of
 from .single_alarms import STAGE, check_stage, key_of, known, lasting, same_news, setup_of, stage_of, tidy, until_of, whose
@@ -249,6 +251,7 @@ class Setups:
         self.books: Callable[[], list[AlarmBook]] = lambda: []
         self.lattice: LatticeAssetConfig | None = None  # the assets file's, for where Lattice is
         self._readers: dict[str, tuple[dict[str, Any], LatticeAssets]] = {}
+        self._around = Around()
         self._lock = threading.RLock()
 
     def all(self) -> list[Setup]:
@@ -563,6 +566,21 @@ class Setups:
         from . import history
 
         return history.of(tags, source, self.registry.all(), self._book(), self.modes, since, until, points)
+
+    def story(self, rec: EventRecord, events: list[EventRecord], source: Any = None, add: list[str] | None = None,
+              now: Any = None, points: int = 200) -> dict[str, Any]:  # fmt: skip
+        """The readings that belong beside an alert, and in what order they moved (:mod:`sigint.story`)."""
+        assets = self.registry.all()
+
+        def around(asset: Asset | None, watched: set[str]) -> Surroundings:
+            if asset is None or not rec.entity or not (space := (asset.source or {}).get("lattice")):
+                raise LookupError("it isn't tied to a thing in Lattice")
+            site = asset.source.get("setup")
+            kept = next((s.setup for s in self._kept() if s.site == site), None) if site else None
+            looks = self._where() if kept is None else {k: kept[k] for k in ("tag_scheme", "role_attribute") if kept.get(k)}
+            return self._around.of(self._reader(key_of("readings"), {**looks, "namespace": space}), rec.entity, assets, watched)
+
+        return story.of(rec, source, assets, events, self._book(), self.modes, around, add, now, points)
 
     def _where(self) -> dict[str, str]:
         """Where in Lattice an alarm looks when it doesn't say: where the assets file does."""

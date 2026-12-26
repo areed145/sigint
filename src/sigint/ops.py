@@ -180,6 +180,13 @@ class Ops:
         """The past of some tags, to chart, with the limits that alarms have on them."""
         return self.setups.history(tags, self._historian(), since=since, until=self.now, points=points)
 
+    def story(self, event_id: str, add: list[str] | None = None, points: int = 200) -> dict[str, Any]:
+        """The readings that belong beside an alert, to draw on one time axis, and in what order they moved."""
+        rec = self.event_log.get(event_id)
+        if rec is None:
+            raise KeyError(f"no event {event_id!r}")
+        return jsonable(self.setups.story(rec, self.event_log.all(), self._historian(), add, self.now, points))
+
     def _historian(self) -> Any:
         from .runner import source_from_url
 

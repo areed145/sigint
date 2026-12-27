@@ -83,6 +83,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Sigint doesn't start when a caller's token has text around its variable, as in `seer-${TOKEN}` (#154). With the variable unset, the text
+  alone was the token, and anyone could guess it. The error names the setting and doesn't repeat its value.
 - An alarm for one mode no longer goes off in every mode when its thing has a mode with other names and its site's source doesn't say its
   names (#146). The site's mode holds it back, as it does without the thing's.
 - The sink test (`POST /ops/sinks/test`, `T` in the console, `sigint ops sinks test`) says a Relay sink delivered when Relay took the

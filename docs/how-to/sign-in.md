@@ -19,8 +19,9 @@ sign_in:
 ```
 
 Make a token with `openssl rand -hex 32`, put it in the environment of both sides, and restart Sigint. A token goes in
-`Authorization: Bearer <token>` or `X-API-Key`, and `${NAME}` is read from the environment, so no secret is in the file. A
-caller whose variable is empty can't get in, and the log says so.
+`Authorization: Bearer <token>` or `X-API-Key`, and `${NAME}` is read from the environment, so no secret is in the file. The
+variable has to be the whole value: with text around it, Sigint doesn't start. A caller whose variable is empty can't get in,
+and the log says so.
 
 ## What each may do
 

@@ -17,3 +17,4 @@ site/
 .mypy_cache/
 .nats/
 .claude/settings.local.json
+*.whl

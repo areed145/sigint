@@ -79,6 +79,7 @@ sigint serve --source "pi+https://pi.example.com/piwebapi?auth=kerberos" --every
 | `--no-console-sign-in` | Open the console without asking for `SIGINT_API_KEY`: anyone who can reach the port can use it, while the API still asks (or `SIGINT_CONSOLE_SIGN_IN=false`) |
 | `--consoles 8` | How many consoles can be open at once, each a process of about 120 MB (or `SIGINT_CONSOLES`) |
 | `--source URL`, `--every 15min` | Run the scheduler against this historian on this cadence |
+| `--historians FILE` | The [other historians](../how-to/connect-data-sources.md#a-historian-of-its-own-for-a-site) that a site's setup can say its readings are in, each read on its own (else `SIGINT_HISTORIANS`) |
 | `--sink URL` | Forward events (repeatable; else `SIGINT_SINKS`) |
 | `--overlap 1h` | Re-read this much before each cursor, for data that arrives late |
 | `--first-lookback 1D`, `--max-lookback 7D`, `--max-window 1D` | How far back a new asset's first read goes, the furthest any read goes, and the largest single request |

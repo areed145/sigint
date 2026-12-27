@@ -103,6 +103,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="how many can be open at once, each a process of its own (default 8, env SIGINT_CONSOLES)")
     sc = s.add_argument_group("scheduler (with --source)")
     sc.add_argument("--source", help=SRC_HELP + "; each asset is read since its own cursor")
+    sc.add_argument("--historians", default=os.environ.get("SIGINT_HISTORIANS"), metavar="FILE",
+                    help="YAML file of the other historians a site's setup can say its readings are in, each read on its own "
+                         "(default env SIGINT_HISTORIANS)")
     sc.add_argument("--every", default="15min", help="cadence, aligned to the clock (default 15min)")
     sc.add_argument("--sink", action="append", help=SINK_HELP)
     sc.add_argument("--overlap", default="1h", help="re-read this much before each cursor for late data")
@@ -157,9 +160,9 @@ def main(argv: list[str] | None = None) -> int:
         if a.once:
             if not a.source:
                 ap.error("serve --once needs --source")
-            return once(url=a.state, source=a.source, sinks=a.sink, **kw)
+            return once(url=a.state, source=a.source, sinks=a.sink, historians=a.historians, **kw)
         return serve(host=a.host, port=a.port, url=a.state, source=a.source, every=a.every, ui=a.ui, sinks=a.sink,
-                     lattice_assets=a.lattice_assets,
+                     lattice_assets=a.lattice_assets, historians=a.historians,
                      console=_env_flag("SIGINT_CONSOLE") if a.console is None else a.console,
                      console_sign_in=_env_flag("SIGINT_CONSOLE_SIGN_IN") if a.console_sign_in is None else a.console_sign_in,
                      consoles=a.consoles, **kw)

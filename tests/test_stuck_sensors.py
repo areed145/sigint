@@ -329,3 +329,31 @@ def test_a_slow_coarse_reading_that_holds_for_hours_now_and_then_is_not_stuck() 
     runs = (past["a"] != past["a"].shift()).cumsum().value_counts() / 60
     assert runs.max() > 2 and learned(past, {"min_duration": "2h"})["a"]["seconds"] >= 3 * 3600 * 2
     assert flagged(stuck({**LEARN, "min_duration": "2h"}).fit(past), new) == {}
+
+
+@pytest.mark.parametrize(("times", "minutes"), [(0, 0), (1, 50), (3, 20), (10, 15)])
+def test_short_stops_in_the_past_say_nothing_against_a_longer_one(times: int, minutes: int) -> None:
+    past = held(month(), "a", [50 + 60 * k for k in range(times)], minutes / 60, 0.0)
+    pipe = stuck(LEARN).fit(past)
+    new = month(2)[: T0 + pd.Timedelta("4D")]
+    for start, long in ((10, 1), (30, 2), (50, 3)):
+        new = held(new, "a", [start], long, 0.0)
+    assert flagged(pipe, new) == {}
+    assert flagged(pipe, held(new, "a", [70], 1)) == {"a": 1.0}  # and none of it is held against it while it runs
+
+
+def test_equipment_that_does_not_read_the_same_each_time_it_is_off() -> None:
+    past = month()
+    for k in range(12):
+        past = held(past, "a", [30 + 55 * k], 8, 0.1 * (k % 2))
+    pipe = stuck({**LEARN, "min_duration": "2h"}).fit(past)
+    new = month(2)[: T0 + pd.Timedelta("4D")]
+    assert flagged(pipe, held(new, "a", [10], 8, 0.05)) == {}
+    assert flagged(pipe, held(new, "a", [40], 1)) == {"a": 1.0}
+
+
+def test_a_coarse_reading_that_moves_all_the_time_is_no_switch() -> None:
+    rng = np.random.default_rng(5)
+    coarse = month().assign(a=rng.integers(20, 23, 24 * 30 * 60 + 1).astype(float))
+    pipe = stuck({**LEARN, "min_duration": "2h"}).fit(coarse)
+    assert flagged(pipe, held(coarse[: T0 + pd.Timedelta("2D")], "a", [10], 3)) == {"a": 3.0}

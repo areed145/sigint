@@ -235,19 +235,61 @@ def test_a_setpoint_or_a_switch_does_not_hide_a_stuck_sensor() -> None:
     assert 1 + 10 / 60 <= when[0] <= 1.25 and when[-1] <= 3.1
 
 
-def test_one_long_stop_in_the_past_is_not_what_is_normal() -> None:
-    past, _ = day()
-    past.iloc[1000:1800, 0] = past.iloc[1000, 0]  # 6.7 h of 48 is often, and so gets longer
-    assert learned(past)["a"]["seconds"] == pytest.approx(3 * 799 * 30)
-    past, _ = day()
-    past.iloc[1000:1250, 0] = past.iloc[1000, 0]  # 2 h of 48
-    assert learned(past, {"min_duration": "2h"})["a"]["seconds"] == 600
+def month(seed: int = 1) -> pd.DataFrame:
+    """Thirty days, a reading a minute."""
+    return readings(24 * 30, freq="1min", seed=seed)
+
+
+def held(data: pd.DataFrame, tag: str, at: list[float], long: float, value: float | None = None) -> pd.DataFrame:
+    """``tag`` held for ``long`` hours from each of ``at``, at what it read then or at ``value``."""
+    data = data.copy()
+    for start in at:
+        i = int(start * 60)
+        data.iloc[i : i + int(long * 60), data.columns.get_loc(tag)] = data[tag].iloc[i] if value is None else value
+    return data
+
+
+def flagged(pipe: Pipeline, new: pd.DataFrame) -> dict[str, float]:
+    """Hours that each tag of ``new`` was called stuck."""
+    flags = pd.DataFrame(pipe.detect(new).flags)
+    return {str(c): round(float(flags[c].sum()) / 60, 1) for c in flags if flags[c].any()}
+
+
+@pytest.mark.parametrize("fixed", ["2h", "6h"])
+def test_a_long_stop_in_the_past_says_nothing_against_a_short_one(fixed: str) -> None:
+    pipe = stuck({**LEARN, "min_duration": fixed}).fit(held(month(), "a", [300], 8, 0.0))
+    new = month(2)[: T0 + pd.Timedelta("4D")]
+    assert flagged(pipe, held(new, "a", [10, 30, 50], 0.5, 0.0)) == {}
+    assert flagged(pipe, held(new, "a", [10], 1.0)) == {"a": 1.0}  # and while it runs it is found as before
+
+
+def test_equipment_that_is_often_off_is_watched_while_it_runs() -> None:
+    past = held(month(), "a", [50, 150, 250, 350, 450, 550], 8, 0.0)
+    past["slow"] = past["b"].iloc[::45].reindex(past.index).ffill().where(past["a"] != 0, 0.0)
+    pipe = stuck({**LEARN, "min_duration": "2h"}).fit(past)
+    new = month(2)[: T0 + pd.Timedelta("4D")]
+    new["slow"] = new["b"].iloc[::45].reindex(new.index).ffill()
+    assert flagged(pipe, held(held(new, "a", [10], 8, 0.0), "slow", [10], 8, 0.0)) == {}
+    assert set(flagged(pipe, held(new, "slow", [40], 12))) == {"slow"}
+
+
+@pytest.mark.parametrize(("times", "long"), [(3, 3), (6, 3), (8, 2.5), (12, 2.2)])
+def test_a_tag_that_froze_before_does_not_hide_the_others(times: int, long: float) -> None:
+    past = held(month(), "a", [40 + 50 * k for k in range(times)], long)
+    pipe = stuck({**LEARN, "min_duration": "2h"}).fit(past)
+    assert pipe.current_threshold == 1.0
+    assert flagged(pipe, held(month(2)[: T0 + pd.Timedelta("4D")], "b", [20], 1)) == {"b": 1.0}
+
+
+def test_a_tag_that_was_quiet_before_may_be_again() -> None:
+    pipe = stuck({**LEARN, "min_duration": "2h"}).fit(held(month(), "a", [100, 400], 3))
+    assert flagged(pipe, held(month(2)[: T0 + pd.Timedelta("4D")], "a", [20, 50], 0.5)) == {}
 
 
 @pytest.mark.parametrize("past", [readings(20), readings(48, freq="30min")])
 def test_too_little_history_says_nothing(past: pd.DataFrame) -> None:
     """Under a day of it, or too few changes."""
-    assert learned(past) == {}
+    assert learned(past)["a"]["seconds"] == 6 * 3600
 
 
 def test_seldom_read_tags_need_several_equal_readings() -> None:
@@ -265,3 +307,25 @@ def test_what_was_learned_is_saved(tmp_path: Any) -> None:
     old = stuck().detector
     del old.learn, old.shortest  # as one saved before is
     assert len(old.score(past)) == len(past)
+
+
+def test_it_learns_without_a_pipeline_too() -> None:
+    past, new = day(a=(49, 50))
+    det = stuck(LEARN).detector.clone()
+    text = past.astype(object)
+    text.iloc[5, 0] = "Bad"
+    assert det.clone().fit(text).learned_["a"]["seconds"] == 600
+    alone = det.clone().fit(past["a"].rename(None))
+    assert alone.score(new["a"].rename(None)).max() > 1
+    assert det.clone().fit(past.to_numpy()).learned_ == {}
+
+
+def test_a_slow_coarse_reading_that_holds_for_hours_now_and_then_is_not_stuck() -> None:
+    """Its holds are of every length, and a few are longer than the fixed duration."""
+    walk = np.random.default_rng(3).normal(0, 0.02, 44 * 1440).cumsum()
+    idx = pd.date_range(T0, periods=len(walk), freq="1min")
+    data = pd.DataFrame({"a": np.round(20 + 3 * np.sin(np.arange(len(walk)) / 230) + 0.1 * np.sin(walk))}, index=idx)
+    past, new = data[: 30 * 1440], data[30 * 1440 :]
+    runs = (past["a"] != past["a"].shift()).cumsum().value_counts() / 60
+    assert runs.max() > 2 and learned(past, {"min_duration": "2h"})["a"]["seconds"] >= 3 * 3600 * 2
+    assert flagged(stuck({**LEARN, "min_duration": "2h"}).fit(past), new) == {}

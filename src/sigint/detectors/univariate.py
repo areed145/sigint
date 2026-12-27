@@ -15,6 +15,7 @@ import pandas as pd
 from ..base import BaseDetector
 from ..utils import (
     IQR_TO_SIGMA,
+    as_series,
     check_window,
     estimate_period,
     is_time_window,
@@ -270,9 +271,9 @@ class RateOfChange(BaseDetector):
 
 _LEARN_DAY = 86400.0  # seconds of history that say how long a tag holds still: a night and a day
 _LEARN_RUNS = 200  # and how often it must have changed in that time
-_LEARN_STUCK = 0.05  # a tag that was stuck for more of its history than this holds still by nature
-_LEARN_CONSTANT = 0.5  # and one that held still for this share of it, at a stretch, can hold still for ever
 _LEARN_STATES = 3  # a tag with no more values than this is a switch or a mode, which stays where it is put
+_LEARN_OFTEN = 0.05  # one that is still for a long time at more than one value, for this share of its history, is so by nature
+_LEARN_ALWAYS = 0.5  # and one hold this share of the history long says that it can last for ever
 _LEARN_MARGIN = 3.0  # times the longest it has held still
 _LEARN_READINGS = 6  # and at least this many readings, so that a few equal ones in a row are not enough
 _LEARN_EDGE = 0.001  # the share of its readings at either end that a tag seldom gives
@@ -287,10 +288,12 @@ class Flatline(BaseDetector):
     ``min_duration`` is a duration on a DatetimeIndex, otherwise a sample count.
 
     With ``learn``, ``fit`` works out per tag how long is too long, from how long it has held still before: a noisy
-    one that stops is suspicious within minutes, though never before ``shortest``. ``min_duration`` still goes for one
-    with less than a day of history or that changed too seldom to say, and for a value outside what the tag usually
-    reads, such as the 0 of equipment that is off. A tag that holds still for longer than that by nature, such as a
-    setpoint, gets longer, and one that held still for half of its history, or is a switch, is never called stuck.
+    one that stops is suspicious within minutes, though never before ``shortest``. ``min_duration`` still goes for a tag
+    with less than a day of history or too few changes, for one that has held still for nearly that long or, at several
+    values, for longer, and for a reading outside what the tag usually gives, such as the 0 of equipment that is off.
+    A value at which it once held for longer than ``min_duration`` gets longer. So does every value of a tag that often
+    does so, such as a setpoint or a slow coarse reading, and a switch is never called stuck. A tag that always moved in
+    its history and then rests for the first time, such as a control valve, is found too.
     """
 
     name = "flatline"
@@ -306,33 +309,54 @@ class Flatline(BaseDetector):
 
     def fit(self, X: pd.Series | pd.DataFrame) -> Flatline:
         self.learned_ = {}
-        if self.learn and is_time_window(self.min_duration) and isinstance(X.index, pd.DatetimeIndex):
-            df = X.to_frame() if isinstance(X, pd.Series) else X
-            self.learned_ = {str(c): got for c in df.columns if (got := self._learn(df[c].dropna())) is not None}
+        if self.learn and is_time_window(self.min_duration) and isinstance(getattr(X, "index", None), pd.DatetimeIndex):
+            tags = [X] if isinstance(X, pd.Series) else [X[c] for c in X.columns]
+            self.learned_ = {str(s.name): self._learn(as_series(s).dropna().sort_index()) for s in tags}
         self._fitted = True
         return self
 
-    def _learn(self, v: pd.Series) -> dict[str, float] | None:
-        """How many seconds this tag may hold still, and the readings that goes for (``low`` to ``high``). None when its
-        history doesn't say."""
+    def _learn(self, v: pd.Series) -> dict[str, Any]:
+        """How many ``seconds`` this tag may hold still at a reading from ``low`` to ``high``, and at each value of ``rests``.
+        For any other reading, and when its history doesn't say, that is ``min_duration``."""
         longest = pd.Timedelta(self.min_duration).total_seconds()
         t, x = v.index.as_unit("ns").asi8 / 1e9, v.to_numpy(dtype=float)
-        if len(x) < 2 or t[-1] - t[0] < _LEARN_DAY:
-            return None
-        began = np.flatnonzero(self._changed(x))
-        held = t[np.append(began[1:], len(x)) - 1] - t[began]
-        stuck = held >= longest
-        switch = len(np.unique(x)) <= _LEARN_STATES
-        if switch or held[stuck].sum() > _LEARN_STUCK * (t[-1] - t[0]):  # or its score would hide what the other tags do
-            often = not switch and held.max() < _LEARN_CONSTANT * (t[-1] - t[0])
-            return {"seconds": _LEARN_MARGIN * float(held.max()) if often else np.inf, "low": -np.inf, "high": np.inf}
-        if len(began) < _LEARN_RUNS:
-            return None
-        # a few that long were stuck: the fixed duration would have found them, and they don't say what is normal
-        usual = max(_LEARN_MARGIN * held[~stuck].max(), _LEARN_READINGS * float(np.median(np.diff(t))),
+        out: dict[str, Any] = {"seconds": longest, "low": -np.inf, "high": np.inf, "rests": []}
+        span = t[-1] - t[0] if len(x) > 1 else 0.0
+        if span < _LEARN_DAY:
+            return out
+        if len(np.unique(x)) <= _LEARN_STATES:
+            return out | {"seconds": np.inf}
+        changed = self._changed(x)
+        began = np.flatnonzero(changed)
+        held, value = t[np.append(began[1:], len(x)) - 1] - t[began], x[began]
+        margin = np.where(held < _LEARN_ALWAYS * span, _LEARN_MARGIN * held, np.inf)
+        long = held >= longest
+        rests = pd.DataFrame({"held": held, "margin": margin})[long].groupby(value[long]).agg({"held": "sum", "margin": "max"})
+        # the value it is at most says that equipment was off, or is one freeze: neither says how it is at other values
+        elsewhere = rests.drop(index=rests["held"].idxmax()) if len(rests) else rests
+        nearly = _LEARN_MARGIN * held[~long].max(initial=0.0) >= longest  # its holds are of every length, not a few long ones
+        if elsewhere["held"].sum() > _LEARN_OFTEN * span or (len(elsewhere) and nearly):
+            return out | {"seconds": float(rests["margin"].max())}
+        out["rests"] = [[float(at), float(m)] for at, m in rests["margin"].items()]
+        moving = ~long[np.cumsum(changed) - 1]
+        if len(elsewhere) or (~long).sum() < _LEARN_RUNS:
+            return out
+        usual = max(_LEARN_MARGIN * held[~long].max(initial=0.0), _LEARN_READINGS * float(np.median(np.diff(t))),
                     pd.Timedelta(self.shortest).total_seconds())
-        low, high = np.quantile(x, [_LEARN_EDGE, 1 - _LEARN_EDGE])
-        return {"seconds": usual, "low": float(low), "high": float(high)} if usual < longest else None
+        low, high = np.quantile(x[moving], [_LEARN_EDGE, 1 - _LEARN_EDGE])
+        return out | {"seconds": min(usual, longest), "low": float(low), "high": float(high)}
+
+    def _limit(self, name: Any, x: np.ndarray, run: np.ndarray) -> np.ndarray | float:
+        """How long each reading's value may be held, in seconds."""
+        longest = pd.Timedelta(self.min_duration).total_seconds()
+        got = getattr(self, "learned_", {}).get(str(name))
+        if got is None:
+            return longest
+        at = pd.Series(x).groupby(run).transform("first").to_numpy()
+        limit = np.where((at >= got["low"]) & (at <= got["high"]), got["seconds"], longest)
+        for value, seconds in got["rests"]:
+            limit[np.abs(at - value) <= self.tolerance * (abs(value) if self.relative else 1.0)] = seconds
+        return limit
 
     def _changed(self, x: np.ndarray) -> np.ndarray:
         """Where a value differs from the one before it. The first always does."""
@@ -359,11 +383,7 @@ class Flatline(BaseDetector):
             t = v.index.as_unit("ns").asi8 / 1e9
             start = pd.Series(t).groupby(run).transform("first").to_numpy()
             elapsed = t - start
-            limit = np.full(len(x), pd.Timedelta(self.min_duration).total_seconds())
-            if (got := getattr(self, "learned_", {}).get(str(s.name))) is not None:
-                first = pd.Series(x).groupby(run).transform("first").to_numpy()
-                limit[(first >= got["low"]) & (first <= got["high"])] = got["seconds"]
-            score = elapsed / limit
+            score = elapsed / self._limit(s.name, x, run)
         else:
             pos = np.arange(len(x))
             start = pd.Series(pos).groupby(run).transform("first").to_numpy()

@@ -340,27 +340,31 @@ class LatticeAssets:
     def gone(self, entity_id: str) -> bool:
         """Whether Lattice says that it retired an id. One it never had isn't gone: that is another Lattice, or one restored
         from before, and pausing for it would end every alarm at once. Nor is one it can't be asked about."""
+        return self._whether(entity_id) == "retired"
+
+    def _whether(self, entity_id: str) -> str | None:
+        """``there``, ``retired``, or ``unknown`` for an id that Lattice never had. None when it can't be asked."""
         try:
             self._api(f"/entities/{urllib.parse.quote(entity_id)}")  # one that was merged is what it was merged into
+            return "there"
         except urllib.error.HTTPError as e:
             if e.code == 404:
-                return f"{entity_id} was retired" in e.read().decode(errors="replace")
+                why = e.read().decode(errors="replace")
+                if f"{entity_id} was retired" in why:
+                    return "retired"
+                return "unknown" if f"no entity {entity_id}" in why else None
             log.warning("Lattice didn't say whether %s is still there: %s", entity_id, e)
         except Exception as e:
             log.warning("Lattice didn't say whether %s is still there: %s", entity_id, e)
-        return False
+        return None
 
     def _lost(self, old: Asset | None, roles: list[str]) -> list[str]:
         """Of the roles that have no sensor now, those whose sensor Lattice no longer has, not only elsewhere."""
         if old is None:
             return []
 
-        def gone(tag: str) -> bool:
-            try:
-                return not self._api("/lookup", ref=f"{self.cfg.tag_scheme}={tag}")["entities"]
-            except Exception as e:
-                log.warning("Lattice didn't say whether %s is still there: %s", tag, e)
-                return False
+        def gone(tag: str) -> bool:  # when Lattice can't say, the asset stays as it was until the next sync
+            return not self._api("/lookup", ref=f"{self.cfg.tag_scheme}={tag}")["entities"]
 
         return [r for r in roles if r in old.lost or (r in old.tags and gone(old.tags[r]))]
 
@@ -593,9 +597,16 @@ class LatticeAssets:
                     elif sel:  # it may have moved here from another site's select, which hasn't let go of it
                         retry = True
         whole = not failed and not self.again  # every entry was read and applied, so what is missing is gone
+        asked = {ref_of(s) for s in self.cfg.assets}
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
             if self._mine(a) and a.id not in seen and not a.dropped and whole:
-                retired = bool(a.entity) and self.gone(str(a.entity))
+                state = self._whether(str(a.entity)) if a.entity else None
+                if state == "unknown" and a.source.get("ref") in asked:  # Lattice was rebuilt, and may not have it yet
+                    note = "Lattice never had it, so it is still watched: was Lattice rebuilt, or restored from before?"
+                    rows.append({"asset": a.id, "entity": a.entity, "result": "error", "note": note})
+                    failed = True
+                    continue
+                retired = state == "retired"
                 self.registry.set_status(a.id, "paused", dropped=True, retired=retired)
                 note = "retired in Lattice" if retired else "no longer in Lattice or the config"
                 rows.append({"asset": a.id, "entity": a.entity, "result": "paused", "note": note})

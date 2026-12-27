@@ -107,6 +107,19 @@ def test_a_lattice_that_cannot_say_retires_nothing(tmp_path, what):
     assert a.status == "active" and not a.dropped
 
 
+def test_a_lattice_that_was_rebuilt_pauses_nothing_it_is_still_asked_for(tmp_path, monkeypatch):
+    fake = lattice()
+    fake.things["lt-d1"] = ("device", "lake/Bedroom Sensor", {}, {"ha_device": "lake/d1"})
+    by_ref = BY_ID | {"entity": "ha_device=lake/d1"}
+    la, _, _ = watched(tmp_path, fake, by_ref)
+    _remove(fake, "lt-d1", "lt-t1")
+    monkeypatch.setattr(Lattice, "HAD", set())
+    assert [r["result"] for r in la.sync()] == ["not found", "error"] and la.tries == 1
+    assert la.registry.get("by-id").status == "active"
+    la.cfg.assets.clear()  # taken out of the config, it isn't asked for any more
+    assert la.sync()[0]["result"] == "paused"
+
+
 def test_a_lattice_that_never_had_it_retires_nothing(tmp_path, monkeypatch):
     """One that was rebuilt, or restored from before, has other ids for the same things: every alarm would end at once."""
     fake = lattice()

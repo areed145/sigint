@@ -48,7 +48,8 @@ class Headless:
     lattice: Any = None  # a LatticeAssets, when assets come from Lattice (Ops OS)
     settle: float = 2.0  # seconds from the first word of a change in Lattice to reading it: a thing goes with its parts
     _changed: threading.Event = field(default_factory=threading.Event)
-    _sure: bool = False
+    _maybe: threading.Event = field(default_factory=threading.Event)
+    pause: float = 60.0  # seconds between reads for what is only new in Lattice: an asset can stay gone for good
     _syncing: threading.Lock = field(default_factory=threading.Lock)
 
     def sync_assets(self, due_only: bool = False) -> list[dict] | None:
@@ -86,8 +87,7 @@ class Headless:
     def reread(self, sure: bool = True) -> None:
         """Something was retired in Lattice, or is back: read the assets again soon. Unless ``sure``, something else changed
         there, and they are read only if one of them misses what it watches. Returns at once."""
-        self._sure = self._sure or sure
-        self._changed.set()
+        (self._changed if sure else self._maybe).set()
 
     def _misses(self) -> bool:
         return any(a.dropped or a.lost for a in self.runner.registry.all())
@@ -95,15 +95,18 @@ class Headless:
     def _reread(self) -> None:
         """Read the assets again each time :meth:`reread` asks, and close the alerts of what is gone: whoever retired a thing
         shouldn't hear of it for as long as ``refresh`` is."""
+        last = float("-inf")
         while not self.stop.is_set():
-            if not self._changed.wait(1.0):
+            sure = self._changed.wait(1.0)
+            if not sure and not (self._maybe.is_set() and time.monotonic() - last >= self.pause):
                 continue
             self.stop.wait(self.settle)
             self._changed.clear()  # before reading: what changes from here on is read again
-            sure, self._sure = self._sure, False
+            self._maybe.clear()
             try:
                 if not sure and not self._misses():
                     continue
+                last = last if sure else time.monotonic()
                 self.sync_assets()
                 self.runner.close_unwatched()
             except Exception as e:  # the state store is busy: the next scheduled run does it

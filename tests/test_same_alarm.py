@@ -80,6 +80,17 @@ def test_only_the_same_alarm_on_the_same_thing_at_the_same_time():
     assert x.see("spare", "speed", 20, 30).same_as is None  # another unit's
 
 
+def test_one_that_opens_again_while_the_other_stands_names_it():
+    x = Log()
+    low = x.see("well", "casing_p", 0, 2, through=5)
+    alarm = x.see("well", "low_alarm", 20, 22)
+    assert not low.open and alarm.same_as is None  # the first was over
+    again = x.see("well", "casing_p", 25, 30)
+    assert again.id == low.id and again.open
+    assert (again.same_as, again.consequence_of) == (alarm.id, alarm.id)
+    assert x.got[-1].transition == "open" and x.got[-1].details["same_as"] == alarm.id
+
+
 def test_a_pattern_that_covers_two_sensors_does_not_make_them_one_alarm():
     x = Log([OTHER])
     x.see("unit", "fridge", 0, 10)

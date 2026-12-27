@@ -533,7 +533,8 @@ a person has written down what to do about it.
 ```
 
 Of two that alert on one asset at the same time, the second carries `same_as`, the `alert_id` of the first, and names whatever that
-one is a knock-on of. Dispatch puts it in the first one's case, and `sigint ops alarms` counts the two as one. Only names listed side by
+one is a knock-on of. Dispatch puts it in the first one's case, and `sigint ops alarms` counts the two as one (its `suppressed` counts each that a mode
+held back). Only names listed side by
 side are the same alarm: a pattern such as `limits:*` that covers two sensors isn't. If a person called the first
 one false, the second stands on its own.
 

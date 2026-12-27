@@ -298,7 +298,8 @@ class AlarmBook:
         ``events`` are :class:`~sigint.events.EventRecord` (or dicts with ``asset``, ``monitor``, ``entity`` and
         ``label``). An unlabelled alarm that Sigint marked as a knock-on (``consequence_of``) counts as consequential;
         a person's label wins. Declined (``false``) alarms count against their record as false alarms. One that is the
-        ``same_as`` another isn't counted again, unless a person labelled it."""
+        ``same_as`` another isn't counted again, unless a person labelled it. ``suppressed`` counts what a mode held back
+        by monitor, so an alarm that is seen two ways counts twice there: neither was told, so neither is marked."""
         by_priority: Counter[str] = Counter()
         by_record: dict[str, Counter[str]] = {}
         held: Counter[str] = Counter()

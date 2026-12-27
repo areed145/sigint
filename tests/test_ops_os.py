@@ -1974,3 +1974,28 @@ def test_sink_keeps_what_the_state_store_could_not_take(book, tmp_path, monkeypa
     assert [m["kind"] for m in sent] == ["sigint.alert.opened", "sigint.alert.closed"]  # by itself, in order
     assert sent[0]["correlation"] is None and sent[1]["correlation"] == sent[0]["id"]
     sink.close()
+
+
+def test_the_sink_test_says_what_relay_did(book, tmp_path):
+    pytest.importorskip("relay")
+    from sigint.alerts import check_sinks
+
+    link = FakeLink()
+    sink = RelaySink(link, Outbox(make_store(f"sqlite:///{tmp_path}/s.db", namespace="relay_outbox")), book,  # type: ignore[arg-type]
+                     retry_every=3600)
+    [took] = check_sinks([("relay+nats://nats:4222", sink)])
+    assert (took["delivered"], took["error"]) == (True, "") and len(link.sent) == 1
+    link.down = True
+    [lost] = check_sinks([("relay+nats://nats:4222", sink)])
+    assert not lost["delivered"] and "queued" in lost["error"]
+    taken = [True, False, False]  # Relay takes the older one, and is gone before the next
+
+    async def flaky(msg):
+        if not taken.pop(0):
+            raise ConnectionError("down")
+        link.sent.append(msg)
+
+    link.publish = flaky  # type: ignore[method-assign]
+    [behind] = check_sinks([("relay+nats://nats:4222", sink)])
+    sink.stopped.set()
+    assert len(link.sent) == 2 and not behind["delivered"] and "queued" in behind["error"]

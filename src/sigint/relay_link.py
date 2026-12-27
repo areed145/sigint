@@ -352,7 +352,8 @@ class RelaySink:
         env_id = new_id()
         self._unqueued.append((env_id, a))  # first: whatever fails from here on, it is not lost
         try:
-            sent, left = self.flush(), self.outbox.pending()
+            self.flush()
+            left = self.outbox.pending()
             why = self.outbox.why(env_id)
         except Exception:  # the state store failed: keep it here, and try again until the store is back
             self._start_retry()
@@ -361,7 +362,7 @@ class RelaySink:
             self._start_retry()
         if why is not None:
             raise Refused(f"the alert was not sent, and is set aside: {why}")
-        if left and not sent:
+        if any(msg["id"] == env_id for _, msg in left):  # though older ones may have gone out
             raise ConnectionError("Relay unreachable; the alert is queued and will be sent when it is back")
 
     @staticmethod

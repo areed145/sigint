@@ -81,6 +81,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The sink test (`POST /ops/sinks/test`, `T` in the console, `sigint ops sinks test`) says a Relay sink delivered when Relay took the
+  test alert. It said it failed, with a `TypeError`. While older alerts
+  are still going out and the new one waits behind them, the sink says so too (#96).
 - The MCP server over HTTP (`sigint mcp --transport streamable-http` or `sse`) asks who is calling, by the same `SIGINT_API_KEY` and
   `SIGINT_ACCESS` as `sigint serve`: a request without a good token is a 401, and an agent with a token of its own reads and analyzes but
   can't create, feed, label, pause or delete a monitor. Before, whoever reached the port could change any monitor. Clients that called it without a token

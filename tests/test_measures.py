@@ -52,6 +52,16 @@ def test_an_alarm_that_is_seen_two_ways_counts_once():
     assert (m["alarms"], m["knock_ons"], m["on_now"], m["most_in_10min"]) == (1, 0, 1, 1)
 
 
+@pytest.mark.parametrize(("first", "alarms"), [("2D", 1), ("9D", 0)])
+def test_an_alarm_stands_for_as_long_as_one_of_two_ways_sees_it(first, alarms):
+    cleared = event(first, lasted="3h")
+    m = of(cleared, event("47h", role="humidity", open=True, same_as=cleared.id, consequence_of=cleared.id))
+    assert (m["alarms"], m["on_now"], m["standing"]) == (alarms, 1, 1)
+    assert m["longest_standing"][0]["since"] == cleared.start  # since the first one began
+    m = of(event("1h", open=True, same_as="long gone"))
+    assert (m["alarms"], m["on_now"]) == (1, 1)  # what it names isn't kept any more
+
+
 def test_a_held_alarm_counts_from_when_it_was_told():
     began = event("8D", open=True, suppressed={"mode": "guests", "until": (NOW - pd.Timedelta("2h")).isoformat()})
     m = of(began)

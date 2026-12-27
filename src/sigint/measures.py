@@ -44,6 +44,8 @@ def measure(events: Iterable[EventRecord], classify: Callable[..., dict[str, Any
         t = told_at(e)
         if not (e.sent or e.held) or t > until or (t < since and not e.open):
             continue
+        if e.same_as and not e.label:  # an alarm that counts already, seen another way
+            continue
         if site is not None and site_of(e) != site:
             continue
         says = classify(asset=e.asset, monitor=e.monitor, entity=e.entity, detection=_family(e.monitor), name=e.name or e.asset)

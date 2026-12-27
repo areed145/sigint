@@ -9,7 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - One alarm that is seen two ways, by a limit here and by the site's control system, is one alarm (areed145/relay#347). List both under
   `match.monitor` of its alarm record; the second to alert carries `same_as`, the first one's id, on `sigint.alert.opened` and
-  `.updated`, and the alarm KPIs count the two as one. A record with one name or pattern works as before.
+  `.updated`, and the alarm KPIs and measures count the two as one. A record with one name or pattern works as before.
 - `GET /ops/measures` and `sigint ops measures` say how many alarms the last days had, how many came at once, and which never clear or
   keep coming back (#145).
 - `GET /ops/modes/things?entity=` gives the modes that an alarm on one thing goes by, its own or those of the nearest thing it is part

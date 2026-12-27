@@ -293,12 +293,12 @@ class Flatline(BaseDetector):
     def held_since(self, X: pd.DataFrame) -> pd.DataFrame:
         """Per column, the first reading of the run it is in now, and nothing else: with these a monitor can tell how long
         a value has held without keeping every reading since."""
-        out = X.iloc[:0]
+        began = {}
         for c in X.columns:
             v = X[c].dropna()
             if len(v):
-                out = out.combine_first(v.iloc[[np.flatnonzero(self._changed(v.to_numpy(dtype=float)))[-1]]].to_frame())
-        return out
+                began[c] = v.iloc[[np.flatnonzero(self._changed(v.to_numpy(dtype=float)))[-1]]]
+        return pd.DataFrame(began) if began else X.iloc[:0]
 
     def _score_series(self, s: pd.Series) -> pd.Series:
         v = s.dropna()

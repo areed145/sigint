@@ -717,7 +717,7 @@ class Monitor:
         if p.resample:  # only emit complete grid cells
             last_raw = raw.dropna(how="all").index.max()
             df = df[df.index + pd.Timedelta(p.resample["freq"]) <= last_raw]
-        whole = p.join_held(df, st.get("held"), wm)
+        whole = p.join_held(df, st.get("held"))
         emit = df.index > wm if wm is not None else pd.Series(True, index=df.index).to_numpy()
         settle = st.get("settle")
         if settle is not None and len(df):
@@ -778,7 +778,7 @@ class Monitor:
         res.details["late_points"] = n_late
         res.details["waiting_on"] = waiting
         if st.get("shadow") is not None and len(emit_idx):
-            res.details["shadow"] = self._shadow_step(raw, emit_idx, res, wm)
+            res.details["shadow"] = self._shadow_step(raw, emit_idx, res)
         st["tail"] = self._trim(raw, st["watermark"])
         self._keep_held(whole)
         if owe is not None and (o := owe(res)) is not None:
@@ -838,13 +838,13 @@ class Monitor:
             self.save()
             return self.shadow_report()
 
-    def _shadow_step(self, raw: pd.DataFrame, emit_idx: pd.Index, live: DetectionResult, wm: Any) -> dict[str, Any]:
+    def _shadow_step(self, raw: pd.DataFrame, emit_idx: pd.Index, live: DetectionResult) -> dict[str, Any]:
         from .utils import to_events
 
         sh = self.state["shadow"]
         cand: Pipeline = sh["pipeline"]
         try:
-            cdf = cand.join_held(cand.preprocess(raw), self.state.get("held"), wm)
+            cdf = cand.join_held(cand.preprocess(raw), self.state.get("held"))
             lo, hi = emit_idx[0], emit_idx[-1]
             if isinstance(cand.detector, StreamingDetector):
                 r = cand.detect_preprocessed(cdf.loc[lo:hi])

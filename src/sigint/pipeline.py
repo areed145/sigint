@@ -313,17 +313,17 @@ class Pipeline:
         find = getattr(self.detector, "held_since", None)
         if find is None or self.detrend or not is_time_window(getattr(self.detector, "min_duration", None)):
             return None
-        held = find(df[self.columns] if self.columns else df)
+        df = df[self.columns] if self.columns else df
+        held = find(df)
         held = held[held.index < before].dropna(axis=1, how="all")
+        for c in held.columns:  # one that creeps within the tolerance has to join up with what is kept after it
+            run = df[c].dropna()
+            kept = run[run.index >= before]
+            held[c] = held[c].where(held[c].isna(), float(kept.iloc[0] if len(kept) else run.iloc[-1]))
         return held if len(held) else None
 
-    def join_held(self, df: pd.DataFrame, held: pd.DataFrame | None, through: Any) -> pd.DataFrame:
-        """``df`` with what :meth:`held_since` returned put back before it. ``through`` is the last time that covers."""
+    def join_held(self, df: pd.DataFrame, held: pd.DataFrame | None) -> pd.DataFrame:
+        """``df`` with what :meth:`held_since` returned put back in its place. A reading that came late can be from before it."""
         if held is None or not len(df) or not hasattr(self.detector, "held_since"):
             return df
-        held = held.loc[held.index < df.index[0], [c for c in held.columns if c in df.columns]].copy()
-        for c in held.columns:  # one that crept within the tolerance has to join up with what was kept after it
-            kept = df.loc[df.index <= through, c].dropna()
-            if len(kept):
-                held[c] = held[c].where(held[c].isna(), float(kept.iloc[0]))
-        return pd.concat([held, df])[df.columns] if len(held) else df
+        return df.combine_first(held[[c for c in held.columns if c in df.columns]])[df.columns]

@@ -143,3 +143,38 @@ def test_a_shadow_sees_as_far_back() -> None:
     assert found(mon, data[T0 + pd.Timedelta("1h") :])
     shadow = mon.state["shadow"]
     assert shadow["flagged"] == shadow["live_flagged"] > 0 and "error" not in shadow
+
+
+def test_a_slow_tag_whose_new_value_comes_late_is_not_stuck() -> None:
+    """``b`` has a new value every day, and each arrives 15 minutes after what ``a`` read at the same time."""
+    data = readings(80)
+    data["b"] = np.where(np.arange(len(data)) % 2880 == 0, 1.0 + np.arange(len(data)) // 2880, np.nan)
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    late = pd.Timedelta("15min")
+    for t in pd.date_range(T0 + pd.Timedelta("10min"), data.index[-1], freq="10min"):
+        a = data.loc[t - pd.Timedelta("10min") : t, ["a"]]
+        b = data.loc[t - pd.Timedelta("10min") - late : t - late, ["b"]].dropna()
+        assert not len(mon.process(a.join(b, how="outer")).details["events"]), t
+
+
+def test_a_late_reading_of_one_tag_does_not_restart_another() -> None:
+    data = readings(14, a=(2, 12))
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    before = data.loc[T0 + pd.Timedelta("90min") : T0 + pd.Timedelta("90min"), ["b"]]
+    assert found(mon, data[: T0 + pd.Timedelta("7h")]) == []
+    mon.process(pd.concat([before, data[T0 + pd.Timedelta("7h") : T0 + pd.Timedelta("7.1h")]]))
+    assert hours(found(mon, data[T0 + pd.Timedelta("7.1h") :])[0]) <= 8.5
+
+
+def test_many_tags_take_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Joining them one at a time took half a minute for 500."""
+    data = pd.concat([readings(3, seed=s, a=(1, 3)).add_suffix(str(s)) for s in range(40)], axis=1)
+    calls: list[int] = []
+    once = pd.DataFrame.combine_first
+    monkeypatch.setattr(pd.DataFrame, "combine_first", lambda self, other: calls.append(1) or once(self, other))
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    mon.state["lookback"] = 50
+    mon.process(data[: T0 + pd.Timedelta("2h")])
+    assert len(mon.state["held"].columns) == 40
+    mon.process(data[T0 + pd.Timedelta("2h") :])
+    assert len(calls) == 1

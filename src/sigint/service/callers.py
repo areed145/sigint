@@ -70,7 +70,7 @@ class NoKeys(ConnectionError):
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)  # a value in an error can be a secret
 
 
 class Caller(_Model):
@@ -91,8 +91,15 @@ class Caller(_Model):
     @field_validator("token")
     @classmethod
     def _token(cls, v: str | None) -> str | None:
-        """``${NAME}`` in a token is read from the environment, so no secret is in the file."""
-        return re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m[1], ""), v).strip() or None if v else None
+        """``${NAME}`` is read from the environment, so no secret is in the file.
+
+        It has to be the whole value. With anything around it, that text alone would be the token while the variable is unset.
+        """
+        if v and (ref := re.fullmatch(r"\$\{(\w+)\}", v.strip())):
+            v = os.environ.get(ref[1])
+        elif v and "${" in v:
+            raise ValueError('a variable has to be the whole value, as in "${NAME}", with nothing around it and no default')
+        return v.strip() or None if v else None
 
     @model_validator(mode="after")
     def _agents_dont_set_up(self) -> Caller:

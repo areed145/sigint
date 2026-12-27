@@ -203,6 +203,16 @@ def test_a_file_that_cant_be_right_is_refused(callers):
         Access.model_validate({"callers": callers})
 
 
+@pytest.mark.parametrize("token", ["hunter2-${SEER}", "${SEER}-hunter2", "${SEER:-hunter2}"])
+def test_a_token_with_text_around_its_variable_is_refused(tmp_path, monkeypatch, token):
+    monkeypatch.delenv("SEER", raising=False)
+    path = tmp_path / "access.yaml"
+    path.write_text(f'callers: [{{name: "agent:seer", token: "{token}"}}]')
+    with pytest.raises(ValueError, match="has to be the whole value") as e:
+        Access.load(str(path))
+    assert "hunter2" not in str(e.value) and "token" in str(e.value)
+
+
 def test_the_file_and_what_has_no_token(tmp_path, monkeypatch):
     monkeypatch.delenv("SIGINT_API_KEY", raising=False)
     monkeypatch.delenv("SEER", raising=False)

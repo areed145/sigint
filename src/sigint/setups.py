@@ -252,7 +252,7 @@ class Setups:
         self.lattice: LatticeAssetConfig | None = None  # the assets file's, for where Lattice is
         self._readers: dict[str, tuple[dict[str, Any], LatticeAssets]] = {}
         self._around = Around()
-        self._things = things.Things()
+        self._things = things.EntityReader()
         self._lock = threading.RLock()
 
     def all(self) -> list[Setup]:

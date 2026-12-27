@@ -142,3 +142,32 @@ def _numbers(frame: pd.DataFrame | None, tag: str) -> pd.Series:
 
 def _reading(s: pd.Series) -> dict[str, Any] | None:
     return {"value": float(s.iloc[-1]), "at": utc(s.index[-1]).isoformat()} if len(s) else None
+
+
+def watched_by(
+    a: Asset, book: AlarmBook, modes: Modes, limits: list[tuple[str, dict[str, Any]]] | None = None
+) -> list[tuple[str, dict[str, Any]]]:
+    """What watches each of an asset's tags: ``limits``, ``silent``, ``forecast``, ``conditions`` or ``detector``, with the
+    operating mode that holds it back now. None for one that is off, paused, a draft or on trial, nor for a detector that
+    is still learning and tells nobody. ``limits`` are the asset's, when they are known."""
+    if a.dropped or a.trial or not (a.status == "active" or a.partly_watched):
+        return []
+    out = [(tag, {"by": x["kind"], "held": x["held"]}) for tag, x in (limits_of(a, book, modes) if limits is None else limits)]
+    for role, lim in a.setpoints.items():
+        if isinstance(lim, dict) and lim.get("silent_after") and (tag := a.tags.get(role)):
+            out.append((tag, {"by": "silent", "held": held(a, f"silent:{role}", tag, book, modes)}))
+    if a.conditions:
+        have = {tag for tag, _ in out}
+        tags = [str(x["tag"]) for x in conditions.leaves(a.conditions) if x.get("tag")]
+        return out + [(t, {"by": "conditions", "held": held(a, conditions.NAME, t, book, modes)}) for t in tags if t not in have]
+    ran = (a.last_run or {}).get("monitors") or {}
+    for m in a.monitors:
+        if (
+            m.status == "error"
+            or m.name.partition(":")[0] in ("limits", "forecast")
+            or (ran.get(m.name) or {}).get("provisional")
+        ):
+            continue
+        tags = [a.tags.get(c, c) for c in m.columns] if m.columns else list(a.tags.values())
+        out += [(t, {"by": "detector", "held": held(a, m.name, t, book, modes)}) for t in tags]
+    return out

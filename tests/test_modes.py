@@ -647,6 +647,14 @@ def test_the_nearest_mode_that_has_the_names_answers():
     assert m.judged(RUNNING, None, things=[{"lt-x": "x"}, *WELL])[0]["mode"] == "workover"  # also where the site has none
 
 
+def test_a_site_that_names_no_modes_still_holds_back_though_a_thing_has_its_own():
+    m = _modes(_in("home") | {"modes": []}, _well("awake", names=["nap", "awake"]))
+    assert m.judged(("away",), "lake", things=WELL) == ({"mode": "home", "since": SINCE}, "")
+    assert m.judged(("home",), "lake", things=WELL) == (None, "")
+    m.put(_well("workover", T - pd.Timedelta("1h"), []))  # nor does the thing's source now: the names may be either's
+    assert m.judged(RUNNING, "lake", things=WELL)[0] is None
+
+
 def test_a_things_mode_that_is_not_known_holds_nothing_back():
     old = str(T - pd.Timedelta("3D"))
     for m in (_modes(_well("workover", old)), _modes(_well("workover"), _well(None, T))):

@@ -86,6 +86,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An alarm for one mode no longer goes off in every mode when its thing has a mode with other names and its site's source doesn't say its
+  names (#146). The site's mode holds it back, as it does without the thing's.
 - The sink test (`POST /ops/sinks/test`, `T` in the console, `sigint ops sinks test`) says a Relay sink delivered when Relay took the
   test alert. It said it failed, with a `TypeError`. While older alerts
   are still going out and the new one waits behind them, the sink says so too (#96).

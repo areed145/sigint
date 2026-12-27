@@ -599,12 +599,12 @@ goes by the house, whatever mode a room in it has. `suppressed` then says whose 
 
 - **Of two things as near, neither silences what the other doesn't.** A well on two routes is held back only when both routes' modes do,
   if both have the names. The well's own mode, or one nearer, goes first.
-- **A source that doesn't say its names holds nothing back.** Give them in Relay's config.
+- **A thing whose source doesn't say its names holds nothing back.** Give them in Relay's config.
 - **An alarm of several conditions goes by its own thing.** One on the nursery that also watches the kitchen is quiet at nap time.
 
 When in doubt an alarm goes off. Nothing is held back while the mode it goes by isn't known: none was heard yet, or Relay, which says it
 again each day, hasn't for two. Nor is it when the record lists a mode that neither
-the thing nor the site has; `GET /ops/alarms` says so in the alarm's `note`. An alarm that must always go off, such as a leak, lists none.
+the thing nor the site has, where the site's source says its names; `GET /ops/alarms` says so in the alarm's `note`. An alarm that must always go off, such as a leak, lists none.
 [Trying an alarm](#try-it-on-the-past) doesn't look at modes yet.
 
 ## Alerts on Relay

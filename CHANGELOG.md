@@ -94,6 +94,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The health routes, which ask for no key, name only the kind of error when runs fail or an asset can't be read from Lattice (#111). They
+  gave its whole text, which can hold a host, a path or a password. That is in the log, and in `GET /ops/scheduler` behind the key.
 - Asking which alerts are open doesn't read every event Sigint has kept (#165). The ids of the open ones are kept beside the events (`events_open`),
   and put right from the events whenever those are all read, so a state store from before needs nothing done to it.
   Upgrade every process that shares a state store together: what an older one opens is listed once a newer one has read all the events.

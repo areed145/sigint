@@ -65,6 +65,9 @@ whenever these two do, and also while no asset can be read: two runs in a row in
 failed, such as when the historian is away. These two stay 200 then, because a restart wouldn't help, but say
 `"status": "degraded"` and `"ok": false` with the same `detail`. One asset that is read makes them all well again.
 Have what pages a person ask `/readyz`. It needs no API key either.
+
+Since anyone may ask these, a reason names only the kind of error, such as `OperationalError`. The whole text is in
+Sigint's log and, with the key, in `GET /ops/scheduler`.
 """),
     "GET /detectors": _d("Service", "List detectors", "sigint.registry.describe_detectors", """
 Every detector that can be named in a pipeline config, with its kind, whether it is multivariate, a one-line

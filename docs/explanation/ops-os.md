@@ -111,6 +111,8 @@ missing, such as a limit with no tag. `?dry_run=true` checks the setup and chang
 - **A setup's records judge only that site's own assets**, after the records file has had its say. The KPI targets stay
   in the records file.
 - **Where Lattice is stays with the node**: the assets file's `lattice`, else `LATTICE_URL` and `LATTICE_TOKEN`.
+- **Which historian its readings are in** is `historian`, one of those in the node's file
+  ([a historian of its own](../how-to/connect-data-sources.md#a-historian-of-its-own-for-a-site)). Without it, that is `--source`.
 - `DELETE /ops/setups/<site>` takes a setup away: its records go and its assets are paused with their history.
 
 [Onboard a site](https://areed145.github.io/relay/how-to/onboard-a-site/) sends this along with what the other pieces

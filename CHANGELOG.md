@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A site can have a historian of its own (areed145/relay#471). `--historians FILE` (`SIGINT_HISTORIANS`) names the others beside
+  `--source`, each with a token of its own, and a setup's `historian` says which one the site's readings are in. Each is read in a thread
+  of its own, so one that is slow or away leaves the other sites' alarms on time, and `GET /readyz?historian=<name>` asks about it. With
+  no file nothing changes.
 - An alert on Relay says which site it is about (areed145/relay#453): `data.site`, the asset's own `site`, else the one whose setup it came
   with, else the one its tags name when that site has a setup. The subject still names the site where Sigint runs.
 - The stuck-sensor check learns from each tag's history how long it normally holds still (#21), so a noisy gauge that freezes is found in about

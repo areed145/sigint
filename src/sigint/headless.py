@@ -24,6 +24,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 
@@ -38,9 +39,12 @@ class Headless:
     app: Any
     url: str
     runner: Any = None
+    beside: dict[str, Any] = field(default_factory=dict)  # a runner for each other historian, by its name
+    ran: dict[str, dict] = field(default_factory=dict)  # what each of those last did
     every: str = "15min"
     stop: threading.Event = field(default_factory=threading.Event)
     thread: threading.Thread | None = None
+    threads: dict[str, threading.Thread] = field(default_factory=dict)  # those of ``beside``
     runs: int = 0
     last: dict | None = None
     ops: Any = None
@@ -51,6 +55,7 @@ class Headless:
     _maybe: threading.Event = field(default_factory=threading.Event)
     pause: float = 60.0  # seconds between reads for what is only new in Lattice: an asset can stay gone for good
     _syncing: threading.Lock = field(default_factory=threading.Lock)
+    _due: threading.Event = field(default_factory=threading.Event)
 
     def sync_assets(self, due_only: bool = False) -> list[dict] | None:
         """Bring the Lattice assets in, the file's, each setup's and each alarm's (no-op without them). Never
@@ -89,6 +94,18 @@ class Headless:
         there, and they are read only if one of them misses what it watches. Returns at once."""
         (self._changed if sure else self._maybe).set()
 
+    @property
+    def runners(self) -> list[Any]:
+        return [r for r in (self.runner, *self.beside.values()) if r is not None]
+
+    def _sync_due(self) -> None:
+        """Read what is due from Lattice in a thread of its own: reading one site's hundreds of assets takes longer than the
+        other sites' alarms can wait."""
+        while not self.stop.is_set():
+            if self._due.wait(1.0):
+                self._due.clear()
+                self.sync_assets(due_only=True)
+
     def _misses(self) -> bool:
         return any(a.dropped or a.lost for a in self.runner.registry.all())
 
@@ -109,7 +126,8 @@ class Headless:
                     continue
                 last = last if sure else time.monotonic()
                 self.sync_assets()
-                self.runner.close_unwatched()
+                for r in self.runners:
+                    r.close_unwatched()
             except Exception as e:  # the state store is busy: the next scheduled run does it
                 logging.getLogger("sigint.lattice").warning("the assets couldn't be read again: %s", e)
 
@@ -122,7 +140,7 @@ class Headless:
                 s.resume()
 
         def report(rep):
-            self.sync_assets(due_only=True)
+            self._due.set() if self.beside else self.sync_assets(due_only=True)
             self.runs += 1
             self.last = rep.summary()
             if on_run is not None:
@@ -130,20 +148,44 @@ class Headless:
 
         def body():
             try:
-                self.sync_assets()
+                try:
+                    self.sync_assets()
+                finally:
+                    ready.set()
                 self.runner.loop(every=self.every, max_runs=max_runs, stop=self.stop, on_run=report)
             except BaseException as e:  # keep serving the API; the health check fails, and it and the UI show the error
                 logging.getLogger("sigint.runner").exception("the scheduler has ended: nothing is watched until a restart")
                 self.error = f"{type(e).__name__}: {e}"
 
+        def body_of(name, runner):
+            def done(rep):
+                self.ran[name] = {"runs": self.ran.get(name, {}).get("runs", 0) + 1, "last": rep.summary()}
+                if on_run is not None:
+                    on_run(rep)
+
+            try:
+                ready.wait()
+                runner.loop(every=self.every, max_runs=max_runs, stop=self.stop, on_run=done)
+            except BaseException as e:
+                logging.getLogger("sigint.runner").exception("the scheduler of the historian %s has ended", name)
+                self.error = f"{type(e).__name__}: {e}"
+
+        ready = threading.Event()  # the assets were read from Lattice once, by the first scheduler
         self.thread = threading.Thread(target=body, name="sigint-scheduler", daemon=True)
         self.thread.start()
+        for name, runner in self.beside.items():
+            t = threading.Thread(target=body_of, args=(name, runner), name=f"sigint-scheduler-{name}", daemon=True)
+            self.threads[name] = t
+            t.start()
+        if self.beside:
+            threading.Thread(target=self._sync_due, name="sigint-sync", daemon=True).start()
         threading.Thread(target=self._reread, name="sigint-reread", daemon=True).start()
 
     def close(self) -> None:
         self.stop.set()
-        if self.thread is not None:
-            self.thread.join(timeout=10)
+        for t in (self.thread, *self.threads.values()):
+            if t is not None:
+                t.join(timeout=10)
 
     def failure(self) -> str | None:
         """Why nothing is being watched, though the process answers: the scheduler has ended without being told to, or
@@ -152,28 +194,34 @@ class Headless:
         s = self.told()
         if s["scheduler"] == "failed":
             return f"the scheduler has ended ({s['error']}): restart Sigint"
-        if s["scheduler"] == "failing" and self.runner.failures >= 2:
-            return f"the last {self.runner.failures} runs failed ({s['error']}); trying again every {self.every}"
+        if s["scheduler"] == "failing" and (worst := max(r.failures for r in self.runners)) >= 2:
+            return f"the last {worst} runs failed ({s['error']}); trying again every {self.every}"
         return None
 
-    def blind(self) -> str | None:
+    def blind(self, historian: str | None = None) -> str | None:
         """Why no asset can be read, though the scheduler runs: each one's read or run failed, two runs in a row. The
-        cause is mostly outside this process, such as a historian that is away, so a restart wouldn't help."""
-        if self.runner is None or self.runner.unread < 2:
+        cause is mostly outside this process, such as a historian that is away, so a restart wouldn't help. It is asked of
+        one historian, ``--source`` when none is named: a second site's that is away is no reason to say nothing is
+        watched."""
+        runner = self.runner if historian is None else self.beside[historian]
+        if runner is None or runner.unread < 2:
             return None
-        return (f"no asset could be read in the last {self.runner.unread} runs ({self.runner.unread_error}), so nothing "
-                f"is being watched; trying again every {self.every}")
+        return (f"no asset could be read in the last {runner.unread} runs ({runner.unread_error}), so nothing "
+                f"{'is being watched' if historian is None else f'in the historian {historian} is being watched'}"
+                f"; trying again every {self.every}")
 
     def status(self) -> dict[str, Any]:
         running = self.thread is not None and self.thread.is_alive() and not self.stop.is_set()
         from .console import no_password
 
-        error = self.error or (self.runner.error if running else None)
+        error = self.error or (next((r.error for r in self.runners if r.error), None) if running else None)
         return {"scheduler": ("failing" if error else "running") if running else ("failed" if error else "off"),
                 "source": no_password(name) if (name := getattr(getattr(self.runner, "source", None), "name", None)) else None,
                 "every": self.every,
                 "runs": self.runs, "last": self.last, "error": error,
                 "unread_runs": self.runner.unread if self.runner is not None else 0,
+                **({"historians": {n: {"source": no_password(r.reads), "runs": 0, "last": None, **self.ran.get(n, {}),
+                                       "unread_runs": r.unread} for n, r in self.beside.items()}} if self.beside else {}),
                 **({"lattice": {"last_sync": self.lattice.last_sync, "assets": self.lattice.last}}
                    if self.lattice is not None else {}),
                 **({"setups": s} if self.ops is not None and (s := self.ops.setups.status()) else {})}
@@ -206,36 +254,45 @@ def read_records(runner: Any) -> None:
 
 def build(url: str | None = None, source: str | None = None, every: str = "15min", ui: bool = False,
           sinks: list[str] | None = None, file: str | None = None, lattice_assets: str | None = None,
-          **runner_kw) -> Headless:
+          historians: str | None = None, **runner_kw) -> Headless:
     """Build the app (API, ``/ops`` API, optional UI) and the scheduler for ``source``; nothing runs until
     :meth:`Headless.start`."""
     url = state_url(url)
     os.environ["SIGINT_STATE_URL"] = url  # the API's MonitorService reads it
+    from .historians import load as load_historians
     from .ops import Ops
     from .service.app import create_app
     from .service.ops_api import ops_router
 
     app = create_app()
     h = Headless(app=app, url=url, every=every)
+    named = load_historians(historians)
+    if named and not source:
+        raise ValueError("--historians needs --source, the historian of every site whose setup names none")
+    h.ops = Ops(url, file=file, source=source, sinks=sinks, scheduler=h.status, historians=named)
     if source:
         from .alerts import load_sinks
         from .runner import Runner
 
         snk = [s for _, s in load_sinks(sinks)] or None
-        h.runner = Runner.from_url(url, source, sinks=snk, every=every, **runner_kw)
+        if named:
+            reads = h.ops.historian()
+            h.runner = Runner.from_url(url, reads, sinks=snk, every=every, mine=lambda a: reads.of(a) not in named, **runner_kw)
+            h.beside = {n: h.runner.beside(n, partial(lambda name, a: reads.of(a) == name, n)) for n in named}
+        else:
+            h.runner = Runner.from_url(url, source, sinks=snk, every=every, **runner_kw)
         read_records(h.runner)
     if lattice_assets:
         from .lattice_assets import LatticeAssets
 
         h.lattice = LatticeAssets.from_file(lattice_assets, url)
-    h.ops = Ops(url, file=file, source=source, sinks=sinks, scheduler=h.status)
     h.ops.setups.lattice = h.lattice.cfg if h.lattice is not None else None
     if h.runner is not None:
         h.ops.setups.books = h.runner.events.books
         h.ops.setups.refresh()
         listen_for_labels(h.runner.events.sinks, h.ops)
         watch_sites(h.runner.events, h.runner.registry)
-        watch_modes(h.runner)
+        watch_modes(h.runner, beside=list(h.beside.values()))
         watch_things(h.runner.events.sinks, h.reread)
     app.state.headless = h
     app.state.ops = h.ops
@@ -328,7 +385,7 @@ def watch_sites(events: Any, registry: Any) -> int:
     return n
 
 
-def watch_modes(runner: Any, again: float = 30.0) -> int:
+def watch_modes(runner: Any, again: float = 30.0, beside: list[Any] | None = None) -> int:
     """Keep the operating mode of each site, and of each thing with its own, as Relay's hub says it, and tell of what
     the old one held back (relay#48). Where that can't be heard yet, because Relay is down when Sigint starts, it is
     tried ``again`` until it can: a mode that is out of date silences alarms. Returns how many sinks it is heard from
@@ -341,7 +398,8 @@ def watch_modes(runner: Any, again: float = 30.0) -> int:
         if runner.modes.put(data):
             log.info("%s is in mode %s", data.get("entity") or data["site"], data.get("mode"))
             if (runner.modes.now() - datetime.fromisoformat(data["said"])).total_seconds() < 300:
-                runner.release(read=True)
+                for r in (runner, *(beside or [])):
+                    r.release(read=True)
             # one said before may not be the last: Sigint was down and hears them all now, and its next run tells
 
     def keep_trying(sink: Any, watch: Any, what: str, wait: float) -> None:
@@ -411,16 +469,21 @@ def site_of(rec: Any, asset: Any = None) -> str | None:
     return sites.pop() if len(sites) == 1 else None
 
 
-def once(url: str | None = None, source: str = "", sinks: list[str] | None = None, **runner_kw) -> int:
+def once(url: str | None = None, source: str = "", sinks: list[str] | None = None, historians: str | None = None,
+         **runner_kw) -> int:  # fmt: skip
     """One scheduled pass over every active asset, for cron or CI: prints the run report as JSON and returns 0, or
     2 when an asset failed."""
     import json
 
     from .alerts import load_sinks
+    from .historians import load as load_historians
+    from .ops import Ops
     from .runner import Runner
 
     snk = [s for _, s in load_sinks(sinks)] or None
-    runner = Runner.from_url(state_url(url), source, sinks=snk, **runner_kw)
+    named = load_historians(historians)
+    reads = Ops(state_url(url), source=source, historians=named).historian() if named else source
+    runner = Runner.from_url(state_url(url), reads, sinks=snk, **runner_kw)
     read_records(runner)
     for s in runner.events.sinks:
         if hasattr(s, "resume"):  # what an earlier pass couldn't send; here, because this process ends with the pass
@@ -450,7 +513,7 @@ def serve(host: str = "0.0.0.0", port: int = 8000, console: bool = True, console
     if kw.get("ui"):
         parts.append(f"diagnostics UI on http://{host}:{port}/ui")
     if h.runner is not None:
-        parts.append(f"scheduling every {h.every} from {h.runner.source.name}")
+        parts.append(f"scheduling every {h.every} from {', '.join(r.reads for r in h.runners)}")
     con.print("[sig.title]sigint serve[/]  " + "  ·  ".join(parts))
     h.start()
     try:

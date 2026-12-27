@@ -28,6 +28,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,6 +67,10 @@ class DataSource(Protocol):
     name: str
 
     def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame: ...
+
+
+class NoHistorian(LookupError):
+    """Where an asset is read from isn't known to this Sigint, so asking again wouldn't help."""
 
 
 # The old name, kept for code written against it. "Source" alone is who published a message on Relay (see the Ops OS
@@ -162,8 +167,9 @@ class KustoTimeSeries:
         return self.source.hierarchy(root)
 
 
-def source_from_url(url: str) -> DataSource:
-    """Build a source from a URL.
+def source_from_url(url: str, token: str | None = None, shared_token: bool = True) -> DataSource:
+    """Build a source from a URL. ``token`` is InfluxDB's; without it, and unless ``shared_token`` is off, that is
+    ``SIGINT_INFLUX_TOKEN``.
 
     * ``pi+https://server/piwebapi?auth=kerberos`` (``auth`` = kerberos, ntlm or basic; ``verify=false``;
       user and password from ``SIGINT_PI_USER`` / ``SIGINT_PI_PASSWORD``; ``af=\\\\server\\database`` for the AF
@@ -189,9 +195,13 @@ def source_from_url(url: str) -> DataSource:
     if u.scheme.startswith("influx+"):
         from .connectors.influx import InfluxSource
 
+        if token is None and shared_token:
+            token = os.environ.get("SIGINT_INFLUX_TOKEN")
         return InfluxSource(f"{u.scheme[7:]}://{u.netloc}{u.path}", org=q.get("org", "home"),
-                            bucket=q.get("bucket", "readings"), token=os.environ.get("SIGINT_INFLUX_TOKEN"),
+                            bucket=q.get("bucket", "readings"), token=token,
                             field=q.get("field", "value"))
+    if token is not None:
+        raise ValueError("only an influx+http:// address takes a token")
     if u.scheme in ("adx", "kusto"):
         from .connectors.kusto import KustoSchema
 
@@ -217,6 +227,7 @@ class RunReport:
     source: str
     rows: list[dict[str, Any]] = field(default_factory=list)
     every: str | None = None
+    historian: str | None = None  # its name in the node's file, or None for ``--source``
 
     @property
     def failed(self) -> list[str]:
@@ -242,7 +253,7 @@ class RunReport:
         return {"started": self.started, "seconds": round(self.seconds, 2), "source": self.source, "every": self.every,
                 "assets": len(self.rows), "ran": sum(r.get("ran", 0) > 0 for r in self.rows),
                 "events": sum(r.get("events", 0) for r in self.rows), "failed": self.failed, "stale": self.stale,
-                "busy": self.busy}
+                "busy": self.busy, **({"historian": self.historian} if self.historian else {})}
 
     def to_dict(self) -> dict[str, Any]:
         return {**self.summary(), "rows": self.rows}
@@ -269,6 +280,8 @@ class Runner:
                    ``sigint serve``, or two hosts on one Redis) never run the same asset at once and overwrite
                    each other's monitor state. An asset claimed elsewhere is skipped with ``busy`` set on its
                    row, which is not a failure. A crashed runner's claim lapses after ``lease_ttl``.
+    lane, mine:    run only the assets that ``mine`` says are this runner's, those read from the historian called ``lane``
+                   (:mod:`sigint.historians`). None: the default historian's, or without ``mine`` every asset.
     auto_shadow:   when a monitor's drift report says ``drift``, refit a candidate on the last
                    ``shadow_history`` of data and run it in shadow beside the live model (see
                    :meth:`~sigint.state.Monitor.start_shadow`). Nothing is promoted automatically: the row's
@@ -280,7 +293,8 @@ class Runner:
                  stale_after: str = "6h", retries: int = 2, backoff: float = 2.0, workers: int = 4,
                  include_review: bool = False, keep_runs: int = 500, run_log: StateStore | None = None,
                  sleep: Any = time.sleep, events: Any = None, every: str | None = None, lease_ttl: float = 900.0,
-                 auto_shadow: bool = False, shadow_history: str = "7D"):
+                 auto_shadow: bool = False, shadow_history: str = "7D", lane: str | None = None,
+                 mine: Callable[[Asset], bool] | None = None):
         self.registry, self.store, self.source = registry, monitor_store, source
         self.overlap, self.first_lookback = pd.Timedelta(overlap), pd.Timedelta(first_lookback)
         self.max_window, self.max_lookback = pd.Timedelta(max_window), pd.Timedelta(max_lookback)
@@ -292,6 +306,7 @@ class Runner:
         self.events, self.every = events, every
         self.lease_ttl = float(lease_ttl)
         self.auto_shadow, self.shadow_history = auto_shadow, pd.Timedelta(shadow_history)
+        self.lane, self.mine = lane, mine or (lambda a: True)
         self.modes: Modes | None = None
         self.failures = 0  # runs in a row that failed as a whole in ``loop``, and the last one's error
         self.error: str | None = None
@@ -311,6 +326,27 @@ class Runner:
             r.events.hold = Holding(r.modes, r.registry, r.events.record_of)
         return r
 
+    def beside(self, lane: str, mine: Callable[[Asset], bool]) -> Runner:
+        """Another runner like this one, with the same events, for the assets of the historian called ``lane``."""
+        r = Runner(self.registry, self.store, self.source, run_log=self.runs, sleep=self._sleep, events=self.events,
+                   every=self.every, retries=self.retries, backoff=self.backoff, workers=self.workers,
+                   include_review=self.include_review, keep_runs=self.keep_runs, lease_ttl=self.lease_ttl,
+                   auto_shadow=self.auto_shadow, lane=lane, mine=mine)  # fmt: skip
+        for k in ("overlap", "first_lookback", "max_window", "max_lookback", "stale_after", "shadow_history", "modes"):
+            setattr(r, k, getattr(self, k))
+        return r
+
+    @property
+    def reads(self) -> str:
+        """The name of the historian it reads."""
+        source = getattr(self.source, "named", {}).get(self.lane, self.source)
+        return str(getattr(source, "name", type(source).__name__))
+
+    def _mine(self, asset_id: str) -> bool:
+        """Whether an asset is this runner's; one that is gone is the default's."""
+        a = self.registry.get(asset_id)
+        return self.lane is None if a is None else self.mine(a)
+
     def release(self, read: bool = False) -> None:
         """Tell of the alerts that were held back by a mode and aren't any more: after a run, and with ``read`` when a mode
         changes. That reads the asset first, so nobody hears of what ended since the last run. An asset that is running
@@ -322,7 +358,7 @@ class Runner:
         except Exception as e:  # never fail a run for it: the next one tries again
             log.warning("could not tell what was held back: %s", e)
             return
-        for asset_id in waiting:
+        for asset_id in filter(self._mine, waiting):
             try:
                 self._release(asset_id, read)
             except Exception as e:  # nor keep the others waiting
@@ -356,11 +392,18 @@ class Runner:
             start = end
         return out
 
-    def _read(self, tags: list[str], start, end) -> pd.DataFrame:
+    def _source(self, a: Asset) -> DataSource:
+        serving = getattr(self.source, "serving", None)
+        return serving(a) if serving is not None else self.source
+
+    def _read(self, a: Asset, tags: list[str], start, end) -> pd.DataFrame:
+        source = self._source(a)
         last: Exception | None = None
         for attempt in range(self.retries + 1):
             try:
-                return self.source.read(tags, start, end)
+                return source.read(tags, start, end)
+            except NoHistorian:
+                raise
             except Exception as e:  # any source error: retry, then give up on this asset for this run
                 last = e
                 if attempt < self.retries:
@@ -399,7 +442,7 @@ class Runner:
         heard: list[pd.DataFrame] = []  # what the tags that hold said, judged once when all of it is read
         for start, end in windows:
             try:
-                data = self._read(tags, start, end)
+                data = self._read(a, tags, start, end)
             except Exception as e:
                 row["read_error"] = f"{type(e).__name__}: {e}"[:300]
                 row["note"] = "read failed; will retry next run"
@@ -460,7 +503,8 @@ class Runner:
         asked for that when nothing is known of the tag, when a gap was too long to read whole, and when another tag of
         the asset may have moved the cursor past a reading that came late."""
         failed: dict[str, str] = {}
-        first, last = windows[0][0], getattr(self.source, "last", None)
+        first = windows[0][0]
+        last = None if row.get("read_error") else getattr(self._source(a), "last", None)
         skipped = cursor is not None and _aware(cursor) < first
         if last is not None and not row.get("read_error"):
             for t in held:
@@ -516,7 +560,7 @@ class Runner:
                 todo.append((m, mon))
         if not todo:
             return []
-        hist = self._read(list(a.tags.values()), now - self.shadow_history, now)
+        hist = self._read(a, list(a.tags.values()), now - self.shadow_history, now)
         if hist is None or hist.empty:
             return []
         raw = align_tz(_utc(hist).dropna(how="all"), a.tz)
@@ -539,7 +583,8 @@ class Runner:
         now = _aware(now) if now is not None else pd.Timestamp.now(tz="UTC")
         self.close_unwatched(ids)
         todo = [[a.id for a in level] for level in upstream_first(
-            [a for a in self.registry.all() if (ids is None or a.id in ids) and runnable(a, self.include_review)])]
+            [a for a in self.registry.all()
+             if (ids is None or a.id in ids) and runnable(a, self.include_review) and self.mine(a)])]
         rows: list[dict[str, Any]] = []
         n = sum(map(len, todo))
         if self.workers > 1 and n > 1:
@@ -550,15 +595,15 @@ class Runner:
             rows = [self.run_asset(i, now) for level in todo for i in level]
         if self.events is not None and ids is None:  # an asset waiting in review isn't read, but its limits can be silent
             for a in self.registry.all():
-                if a.status == "review" and not runnable(a, self.include_review):
+                if a.status == "review" and not runnable(a, self.include_review) and self.mine(a):
                     try:
                         check_silence(a, now, self.events)
                     except Exception as e:
                         log.warning("silence check failed for %s: %s", a.id, e)
         self.release()
         rep = RunReport(started=now.isoformat(timespec="seconds"), seconds=time.perf_counter() - t0,
-                        source=getattr(self.source, "name", type(self.source).__name__), rows=rows,
-                        every=self.every)
+                        source=self.reads, rows=rows,
+                        every=self.every, historian=self.lane)
         self._log(rep)
         return rep
 
@@ -571,6 +616,8 @@ class Runner:
             return
         try:
             for asset_id in sorted({r.asset for r in self.events.open_now() if (ids is None or r.asset in ids)}):
+                if not self._mine(asset_id):
+                    continue
                 with self.store.lease(f"asset/{asset_id}", ttl=self.lease_ttl) as ok:
                     if not ok:  # it is running elsewhere, maybe with the monitor still there: next run
                         continue
@@ -583,9 +630,9 @@ class Runner:
             log.warning("could not close the events of removed monitors: %s", e)
 
     def _log(self, rep: RunReport) -> None:
-        key = f"{rep.started}|{time.time_ns()}"
+        key = f"{rep.started}|{time.time_ns()}" + (f"|{self.lane}" if self.lane else "")
         self.runs.put(key, json.dumps(rep.to_dict(), default=str).encode())
-        keys = sorted(self.runs.keys())
+        keys = sorted(k for k in self.runs.keys() if k.split("|")[2:] == ([self.lane] if self.lane else []))
         for k in keys[: max(0, len(keys) - self.keep_runs)]:
             self.runs.delete(k)
 

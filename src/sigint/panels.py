@@ -400,6 +400,12 @@ def health_view(h: dict, width: int = 120, assets: bool = True) -> Group:
     else:
         g.add_row("scheduler", Text("no runs logged yet: press p in the console, or run "
                                     "`sigint serve --source URL`", "sig.warn"))
+    for name, b in (s.get("historians") or {}).items():
+        g.add_row(name, Text.assemble(("last run ", "sig.dim"), (_ago(pd.Timedelta(b["age"])), "sig.key"),
+                                      ("  ·  took ", "sig.dim"),
+                                      (f"{b['last_seconds'] or 0:.1f}s", "sig.key"), ("  ·  from ", "sig.dim"),
+                                      (str(b["source"] or "–"), "sig.key"),
+                                      (f"  ·  {b['failed']} of {b['assets']} failed" if b["failed"] else "", "sig.bad")))
     parts.append(g)
     if not assets:
         return Group(*parts)

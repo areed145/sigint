@@ -293,10 +293,12 @@ def create_app(service: core.MonitorService | None = None, access: Access | None
         h = getattr(app.state, "headless", None)
         return h.failure() if h is not None else None
 
-    def not_reading() -> str | None:
+    def not_reading(historian: str | None = None) -> str | None:
         """Why no asset can be read though the scheduler runs, or None."""
         h = getattr(app.state, "headless", None)
-        return h.blind() if h is not None else None
+        if historian is not None and (h is None or historian not in h.beside):
+            raise HTTPException(404, f"this Sigint has no historian called {historian!r}")
+        return h.blind(historian) if h is not None else None
 
     @app.get("/health", **route("GET /health"))
     def health():
@@ -318,11 +320,13 @@ def create_app(service: core.MonitorService | None = None, access: Access | None
         return {"ok": True}
 
     @app.get("/readyz", include_in_schema=False)
-    def readyz():
-        """Whether Sigint can do its job: 503 when ``/healthz`` is, and while no asset can be read."""
+    def readyz(historian: str | None = None):
+        """Whether Sigint can do its job: 503 when ``/healthz`` is, and while no asset can be read. Another historian than
+        ``--source``'s that is away doesn't count, because only its own sites go unwatched: ask about it by its name."""
+        blind = not_reading(historian)
         if why := not_watching():
             checks = {"scheduler": why, "readings": "not known: nothing is reading them"}
-        elif why := not_reading():
+        elif why := blind:
             checks = {"scheduler": "ok", "readings": why}
         else:
             return {"ok": True, "checks": {"scheduler": "ok", "readings": "ok"}}

@@ -62,12 +62,15 @@ is watched at the next sync, and one that no longer fits is paused. An entity wi
 
 The sync is idempotent. A change in the asset's tags or in the limits refits its monitors; an entity that is gone is
 paused, never deleted. `sigint ops lattice-sync` runs it once and prints what changed; `sigint serve` runs it at start
-and every `refresh`, and `/health/scheduler` shows the last result.
+and every `refresh`, and `/health/scheduler` shows the last result. With Relay on, it also runs within seconds of a thing being retired
+in Lattice, or coming back (`lattice.*.entity.*`), and within a minute or so of anything new there while an asset misses what it watched. An asset
+whose id Lattice never had is an error and stays watched: that is a Lattice that was rebuilt, or restored from before.
 
 When a limit or forecast is removed, or its role loses its tag, while its alert is open, the next run closes the alert.
 The `sigint.<site>.alert.closed` message says `reason: monitor_removed` instead of `cleared`: nothing watches for the
 problem any more, which doesn't mean it went away. The same happens to the alerts of an asset that leaves Lattice or the
-config, which is paused. If it comes back with the problem still there, the alert opens again. An asset that a person
+config, which is paused. When Lattice retired the asset itself, the reason is `retired`. A place that stays while its sensor is retired goes to
+review: its limits close with `retired` too, or with `monitor_removed` if the sensor is still in Lattice but not there, and a `silent_after` still says that nothing is read there. If it comes back with the problem still there, the alert opens again. An asset that a person
 paused keeps its alerts open, and stays paused until a person resumes it: a sync takes in its new tags and limits, but
 doesn't start it again.
 
@@ -565,6 +568,27 @@ A record with a response is an `alarm`; one without is a `notice` (worth seeing,
 no record is a `log` entry. Priority comes from the matrix of consequence level against time to respond, not from how far past a
 limit the value went. Only alarms open cases in Dispatch. `sigint ops alarms` reports the KPIs: the share of alarms by
 priority against the targets, and how triage labelled each record, with its false-alarm rate.
+
+### What is lost while it stands
+
+On a bad morning thirty wells are down with one priority, and the one to go to first is the one that costs the most. A record can say
+what is lost for as long as its alarm stands, as a number and a unit that the site chooses:
+
+```yaml
+  - id: well-lift-low
+    match: {monitor: "limits:casing_p", asset: "gl-*"}
+    summary: "{name} casing pressure is low"
+    response: Check the injection rate against its setpoint
+    loss: {value: 90, unit: bbl/d, each: {gl-07: 410, gl-12: 260}}
+```
+
+`each` is for the assets that aren't like the rest, by asset id. Without a `value`, only those in `each` have a loss. The alert carries
+it as `loss: {value, unit}`; Dispatch adds up what a case's open alerts lose, and Conn puts the largest first among cases of one priority.
+
+- It never changes the priority, so production doesn't outrank safety.
+- Put it on what is lost, not on what causes it: on the wells, not on the compressor that feeds them, or it counts twice.
+- All of a site's records use one unit. Sigint refuses a second one, because two units can't be compared.
+- Sigint doesn't work the numbers out. A site whose rates change sends its [setup](#a-sites-setup-over-the-api) again.
 
 ## Alarms for some operating modes
 

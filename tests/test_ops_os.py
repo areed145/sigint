@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import shutil
@@ -725,6 +726,9 @@ class GraphLattice:
             rows = [self._row(i) for i, t in self.things.items() if t[0] == q["kind"]]
             return {"total": len(rows), "entities": rows[int(q["offset"]):][:2]}  # pages of two
         eid, _, what = path.removeprefix("/entities/").partition("/")
+        if path.startswith("/entities/") and eid not in self.things:  # as Lattice says it of one that it had
+            said = io.BytesIO(f"entity {eid} was retired: its records are gone".encode())
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, said)  # type: ignore[arg-type]
         if what == "impact":
             return {"entities": []}
         if what == "neighbors":

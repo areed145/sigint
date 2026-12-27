@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/alarms` and `GET /ops/site-alarms` name the `tag` an alarm watches, and a site's joined conditions have `readings` with
+  the tag of each, so that a screen can say locked or unlocked for a lock (#137).
 - `GET /ops/things?entity=` gives a screen a thing in Lattice with the readings of what is in it, up to 24 things at a time: each
   reading's value now, what watches it (a limit, silence, a trend, joined conditions or a detector), the alert open about it, and
   whether it stands out. For Conn's panels about a thing (#127).

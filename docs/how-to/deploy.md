@@ -23,7 +23,8 @@ unhealthy: nothing is being watched, so have something tell you. Docker alone do
 (`restart:` acts only when the process exits). While the scheduler runs but no asset can be read, such as when the
 historian is away, `/readyz` answers 503 after two runs in a row and `/healthz` stays 200 with `"ok": false`, since a
 restart wouldn't help. Point whatever pages you at `/readyz`: it is 503 in both cases. Leave `--source` off for an
-API-only instance. For cron instead of a long-running process, `sigint serve --source … --once` makes one pass, prints a
+API-only instance. These routes ask for no key, so they name only the kind of error, such as `OperationalError`: the whole
+text is in the log and, with the key, in `GET /ops/scheduler`. For cron instead of a long-running process, `sigint serve --source … --once` makes one pass, prints a
 JSON report and exits non-zero if an asset failed.
 
 From Python, use `sigint.runner.Runner` (`run_once()` from cron, `loop()` as a process), or `Monitor.process` /

@@ -110,7 +110,7 @@ def test_health_fails_when_the_scheduler_has_ended(tmp_path, site, monkeypatch):
 
     def loop(**kw):
         go.wait(30)
-        raise RuntimeError("the store went away")
+        raise RuntimeError("the store went away: redis://me:secret@store")
 
     monkeypatch.setattr(h.runner, "loop", loop)
     h.start()
@@ -119,13 +119,27 @@ def test_health_fails_when_the_scheduler_has_ended(tmp_path, site, monkeypatch):
     h.thread.join(30)
     r = c.get("/healthz")
     assert r.status_code == 503 and r.json()["ok"] is False
-    assert "scheduler" in r.json()["detail"] and "the store went away" in r.json()["detail"]
+    assert "scheduler" in r.json()["detail"] and "RuntimeError" in r.json()["detail"]
     r = c.get("/health")
-    assert r.status_code == 503 and r.json()["status"] == "failed" and "the store went away" in r.json()["detail"]
+    assert r.status_code == 503 and r.json()["status"] == "failed" and "RuntimeError" in r.json()["detail"]
     r = c.get("/readyz")
-    assert r.status_code == 503 and "the store went away" in r.json()["checks"]["scheduler"]
+    assert r.status_code == 503 and "RuntimeError" in r.json()["checks"]["scheduler"]
     assert r.json()["checks"]["readings"] != "ok"  # nobody knows
-    assert c.get("/health/scheduler").json()["scheduler"] == "failed"  # still answers, to say why
+    st = c.get("/health/scheduler").json()  # still answers, to say why
+    assert st["scheduler"] == "failed" and st["error"] == "RuntimeError"
+    for path in ("/health", "/healthz", "/readyz", "/health/scheduler"):  # anyone may ask, so not what the error says (#111)
+        assert "store went away" not in c.get(path).text and "secret" not in c.get(path).text
+    assert "the store went away" in c.get("/ops/scheduler", headers={"X-API-Key": "k"}).json()["error"]
+
+    class Assets:
+        last_sync = 1.0
+        last = [{"entity": "a", "result": "error", "note": "HTTPError: http://me:secret@lattice"},
+                {"entity": "b", "result": "not found", "note": "Lattice has no single entity for it"}]
+
+    h.lattice = Assets()
+    rows = c.get("/health/scheduler").json()["lattice"]["assets"]
+    assert [r["note"] for r in rows] == ["HTTPError", "Lattice has no single entity for it"]
+    h.lattice = None
     h.close()
 
 

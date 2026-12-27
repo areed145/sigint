@@ -110,6 +110,17 @@ def test_one_that_opens_again_alone_loses_its_mark():
     assert again.open and (again.same_as, again.consequence_of, again.root_entity) == (None, None, None)
 
 
+def test_one_that_opens_again_alone_keeps_what_set_it_off():
+    x = Log()
+    trip = x.see("unit", "trip", 0, 60)
+    x.see("well", "casing_p", 5, 10)
+    assert x.see("well", "low_alarm", 5, 10).same_as
+    x.see("well", "casing_p", 5, 10, through=30)
+    x.see("well", "low_alarm", 5, 10, through=30)
+    again = x.see("well", "low_alarm", 40, 45)
+    assert (again.same_as, again.consequence_of, again.root_entity) == (None, trip.id, "lt-unit")
+
+
 @pytest.mark.parametrize("told_by", ["a run", "a release"])
 def test_one_that_opens_again_while_held_does_not_name_what_came_and_went(told_by):
     x = Log()

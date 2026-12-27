@@ -598,7 +598,9 @@ class EventLog:
         """Mark an event that is about to be told as the same alarm as one that was. What set that one off set this one
         off, whatever has failed upstream since. One that opens again (``since``) is judged afresh."""
         if rec.same_as is not None:
-            rec.same_as = rec.consequence_of = rec.root_entity = None
+            if rec.consequence_of == rec.same_as:  # else both were set off by something further upstream, and still are
+                rec.consequence_of = rec.root_entity = None
+            rec.same_as = None
         if rec.held:
             since = since or (rec.suppressed or {}).get("again")
 

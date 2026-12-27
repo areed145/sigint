@@ -91,7 +91,7 @@ sigint serve --source "pi+https://pi.example.com/piwebapi?auth=kerberos" --every
 `OPS_OS_LINKS` says where a person opens each piece of Ops OS, such as `conn=:8110,relay=:8096`, for the console's
 [`0` key](https://areed145.github.io/relay/reference/console/#going-to-another-piece). Every piece takes the same value.
 
-`SIGINT_API_KEY`, when set, protects the API (send `X-API-Key`) the UI (open `/ui?key=…` once) and the
+`SIGINT_API_KEY`, when set, protects the API (send `X-API-Key`) the UI (a page asks for it once) and the
 console at `/` (a browser is asked for it once). The Docker image
 runs `sigint serve`; see [Deployment](../how-to/deploy.md).
 

@@ -316,8 +316,8 @@ run log.
 ![Diagnostics UI: assets](../assets/screens/ui-assets.png)
 
 Nothing in the UI writes. Labelling, onboarding and tuning happen in the console; acting on alerts happens
-downstream, where the sinks forward them. With `SIGINT_API_KEY` set, open `/ui?key=…` once and the key is kept in a
-cookie.
+downstream, where the sinks forward them. With `SIGINT_API_KEY` set, a page asks for the key once and keeps it in a cookie.
+The key is not taken in an address, because addresses end up in logs.
 
 The console reads data and writes only Sigint's own state: labels, asset status, thresholds, and the assets and
 monitors it onboards. The console, the UI and the [`/ops` API](cli.md#scripts-and-ci) all go through one operations

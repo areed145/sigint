@@ -7,8 +7,8 @@ Environment:
                      ``file:///dir``, ``redis://host:6379/0``, ``memory://``)
   SIGINT_API_KEY    if set, every request must send it, as ``X-API-Key: <key>`` or
                      ``Authorization: Bearer <key>``. WebSocket clients send the same headers, or the
-                     subprotocol ``sigint-key.<key>`` from a browser; ``?api_key=`` in the URL still works
-                     but is deprecated, because URLs end up in proxy and server logs.
+                     subprotocol ``sigint-key.<key>`` from a browser. A key in the URL is not taken, because URLs end up
+                     in proxy and server logs.
   SIGINT_ACCESS     a file with the agents and services that have a token of their own, and the provider people
                      sign in with (see :mod:`sigint.service.callers`)
 
@@ -80,10 +80,6 @@ def ws_key_ok(ws: WebSocket) -> tuple[bool, str | None]:
         proto = proto.strip()
         if proto.startswith("sigint-key.") and good(proto[len("sigint-key."):]):
             return True, proto
-    if good(ws.query_params.get("api_key")):
-        log.warning("WebSocket key sent in the URL (?api_key=); URLs end up in logs. Send the X-API-Key header "
-                    "or the sigint-key.<key> subprotocol instead.")
-        return True, None
     return False, None
 
 

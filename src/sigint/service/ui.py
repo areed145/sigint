@@ -8,20 +8,19 @@ step and nothing to install beyond the service extra. Pages refresh themselves e
 Pages: Home, Alerts (and one event, explained), Health, Assets (and one asset), Runs.
 
 Nothing here writes. Labelling, onboarding and tuning happen in the console; acting on alerts happens downstream,
-where the sinks forward them. When ``SIGINT_API_KEY`` is set, open ``/ui?key=...`` once: the key is kept in a
-cookie for the session.
+where the sinks forward them. When ``SIGINT_API_KEY`` is set, a page asks for the key once, in a form, and keeps it in
+a cookie for the session. The key never goes in an address, because addresses end up in logs and in the browser's history.
 """
 
 from __future__ import annotations
 
-import hmac
 import html
 import io
-import os
 from typing import Any
+from urllib.parse import parse_qs
 
-from fastapi import APIRouter, Cookie, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 PAGES = (("", "Home"), ("alerts", "Alerts"), ("health", "Health"), ("assets", "Assets"), ("runs", "Runs"))
 
@@ -47,6 +46,10 @@ main { padding:16px 20px 40px; }
 .list td, .list th { padding:5px 14px 5px 0; text-align:left; border-bottom:1px solid var(--border); }
 .list th { color:var(--dim); font-weight:500; }
 .list a { color:var(--accent); text-decoration:none; font-family:"JetBrains Mono",ui-monospace,monospace; }
+.ask { display:flex; gap:8px; margin:0 0 12px; }
+.ask input, .ask button { font:inherit; padding:8px 12px; border-radius:6px; border:1px solid var(--border); }
+.ask input { background:var(--panel); color:var(--text); }
+.ask button { background:var(--accent); color:var(--bg); font-weight:600; cursor:pointer; }
 .sched { color:var(--dim); }
 .sched.running { color:var(--accent); }
 .sched.failed, .sched.failing { color:#f87171; }
@@ -105,6 +108,24 @@ v{__version__} · <a href="/docs">API</a></div></header>
     return HTMLResponse(doc)
 
 
+class _NoKey(Exception):
+    """A page was asked for without a good key."""
+
+
+def _ask(back: str, why: str = "") -> HTMLResponse:
+    """The page that asks for the key. ``back`` is the page to open next."""
+    doc = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Sigint</title><link rel="icon" href="/static/favicon.svg">
+<style>{CSS}</style></head>
+<body><header><img src="/static/logo.svg" alt=""><span class="name">Sigint</span><span class="pill">diagnostics</span></header>
+<main><form class="ask" method="post" action="{html.escape(back)}">
+<input type="password" name="key" aria-label="API key" placeholder="API key" autocomplete="current-password" required autofocus>
+<button>Open</button></form>
+<p class="note">{html.escape(why or "This Sigint asks for its API key, SIGINT_API_KEY, once.")}</p></main></body></html>"""
+    return HTMLResponse(doc, status_code=401)
+
+
 def mount_ui(app: FastAPI, ops: Any = None, prefix: str = "/ui") -> None:
     """Add the diagnostics pages to ``app`` under ``prefix``, drawn by ``ops`` (a :class:`sigint.ops.Ops`; default
     one over ``SIGINT_STATE_URL``), the same layer the console and the ``/ops`` API use."""
@@ -116,23 +137,26 @@ def mount_ui(app: FastAPI, ops: Any = None, prefix: str = "/ui") -> None:
     def stat() -> dict:
         return ops.scheduler() or {}
 
-    def guard(request: Request, key: str | None, cookie: str | None) -> bool:
-        """True if the page may be served; with ``?key=`` the caller gets a cookie."""
-        from .callers import NoKeys, SignInError, bearer
+    def let_in(request: Request, *given: str | None) -> bool:
+        from .callers import NoKeys, SignInError
 
-        given = (key, cookie, request.headers.get("x-api-key"), bearer(request.headers.get("authorization")))
         try:
-            if request.app.state.door.who(*given) is not None:
-                return True
+            return request.app.state.door.who(*given) is not None
         except (SignInError, NoKeys):
-            pass
-        raise HTTPException(401, "open /ui?key=YOUR_SIGINT_API_KEY once to sign in")
+            return False
 
-    def with_cookie(resp: HTMLResponse, key: str | None) -> HTMLResponse:
-        want = os.environ.get("SIGINT_API_KEY")
-        if key and want and hmac.compare_digest(key.encode(), want.encode()):
-            resp.set_cookie("sigint_ui_key", key, httponly=True, samesite="strict")
-        return resp
+    def guard(request: Request, sigint_ui_key: str | None = Cookie(default=None)) -> None:
+        from .callers import bearer
+
+        headers = request.headers
+        if not let_in(request, sigint_ui_key, headers.get("x-api-key"), bearer(headers.get("authorization"))):
+            raise _NoKey
+
+    @app.exception_handler(_NoKey)
+    async def ask(request: Request, _: Exception) -> Response:
+        return _ask(request.scope["path"])
+
+    pages = APIRouter(prefix=prefix, include_in_schema=False, dependencies=[Depends(guard)])
 
     def view(name: str, w: int, **p) -> str:
         try:
@@ -140,18 +164,14 @@ def mount_ui(app: FastAPI, ops: Any = None, prefix: str = "/ui") -> None:
         except KeyError as e:
             raise HTTPException(404, str(e.args[0] if e.args else e)) from e
 
-    @router.get("", response_class=HTMLResponse)
-    @router.get("/", response_class=HTMLResponse)
-    def home(request: Request, key: str | None = None, sigint_ui_key: str | None = Cookie(default=None),
-             w: int = Query(140, ge=60, le=300)):
-        guard(request, key, sigint_ui_key)
-        return with_cookie(_page("Home", "", view("home", w, keys=False), stat()), key)
+    @pages.get("", response_class=HTMLResponse)
+    @pages.get("/", response_class=HTMLResponse)
+    def home(w: int = Query(140, ge=60, le=300)):
+        return _page("Home", "", view("home", w, keys=False), stat())
 
-    @router.get("/alerts", response_class=HTMLResponse)
-    def alerts(request: Request, key: str | None = None, sigint_ui_key: str | None = Cookie(default=None),
-               w: int = Query(140, ge=60, le=300), open: bool = False, severity: str | None = None,
+    @pages.get("/alerts", response_class=HTMLResponse)
+    def alerts(w: int = Query(140, ge=60, le=300), open: bool = False, severity: str | None = None,
                asset: str | None = None, limit: int = Query(60, ge=1, le=1000)):
-        guard(request, key, sigint_ui_key)
         from ..panels import alerts_view
 
         recs = ops.events(asset=[asset] if asset else None, severity=severity, open_only=open)
@@ -166,27 +186,21 @@ def mount_ui(app: FastAPI, ops: Any = None, prefix: str = "/ui") -> None:
                 '<code>?asset=ID</code>. Open an event for its chart and why it fired.</p>')
         total = len(ops.events())
         body = filt + render_html(alerts_view(recs, width=w, max_rows=limit, total=total), w) + links
-        return with_cookie(_page("Alerts", "alerts", body, stat()), key)
+        return _page("Alerts", "alerts", body, stat())
 
-    @router.get("/alerts/{event_id}", response_class=HTMLResponse)
-    def event(event_id: str, request: Request, key: str | None = None,
-              sigint_ui_key: str | None = Cookie(default=None), w: int = Query(140, ge=60, le=300)):
-        guard(request, key, sigint_ui_key)
+    @pages.get("/alerts/{event_id}", response_class=HTMLResponse)
+    def event(event_id: str, w: int = Query(140, ge=60, le=300)):
         rec = ops.event(event_id)
         if rec is None:
             raise HTTPException(404, f"no event {event_id!r}")
         return _page(f"Event {rec.id[:7]}", "alerts", view("event", w - 2, id=rec.id, height=6), stat(), refresh=300)
 
-    @router.get("/health", response_class=HTMLResponse)
-    def health_page(request: Request, key: str | None = None, sigint_ui_key: str | None = Cookie(default=None),
-                    w: int = Query(140, ge=60, le=300)):
-        guard(request, key, sigint_ui_key)
-        return with_cookie(_page("Health", "health", view("health", w), stat(), refresh=30), key)
+    @pages.get("/health", response_class=HTMLResponse)
+    def health_page(w: int = Query(140, ge=60, le=300)):
+        return _page("Health", "health", view("health", w), stat(), refresh=30)
 
-    @router.get("/assets", response_class=HTMLResponse)
-    def assets(request: Request, key: str | None = None, sigint_ui_key: str | None = Cookie(default=None),
-               w: int = Query(140, ge=60, le=300)):
-        guard(request, key, sigint_ui_key)
+    @pages.get("/assets", response_class=HTMLResponse)
+    def assets(w: int = Query(140, ge=60, le=300)):
         from ..console import assets_table
 
         all_ = ops.assets()
@@ -196,20 +210,37 @@ def mount_ui(app: FastAPI, ops: Any = None, prefix: str = "/ui") -> None:
         else:
             links = " · ".join(f'<a href="{prefix}/assets/{html.escape(a.id)}">{html.escape(a.id)}</a>' for a in all_)
             body = render_html(assets_table(ops.registry.table()), w) + f'<p class="note">Open one: {links}</p>'
-        return with_cookie(_page("Assets", "assets", body, stat()), key)
+        return _page("Assets", "assets", body, stat())
 
-    @router.get("/assets/{asset_id}", response_class=HTMLResponse)
-    def asset(asset_id: str, request: Request, key: str | None = None,
-              sigint_ui_key: str | None = Cookie(default=None), w: int = Query(140, ge=60, le=300)):
-        guard(request, key, sigint_ui_key)
+    @pages.get("/assets/{asset_id}", response_class=HTMLResponse)
+    def asset(asset_id: str, w: int = Query(140, ge=60, le=300)):
         return _page(asset_id, "assets", view("asset", w, id=asset_id, data=False), stat(), refresh=300)
 
-    @router.get("/runs", response_class=HTMLResponse)
-    def runs(request: Request, key: str | None = None, sigint_ui_key: str | None = Cookie(default=None),
-             w: int = Query(140, ge=60, le=300)):
-        guard(request, key, sigint_ui_key)
-        return with_cookie(_page("Runs", "runs", view("runs", w), stat()), key)
+    @pages.get("/runs", response_class=HTMLResponse)
+    def runs(w: int = Query(140, ge=60, le=300)):
+        return _page("Runs", "runs", view("runs", w), stat())
 
+    async def posted(request: Request) -> str:
+        """The key in a posted form, read here so that it needs no package for forms."""
+        body = b""
+        async for part in request.stream():
+            body += part
+            if len(body) > 10_000:
+                raise HTTPException(413, "that is too long for a key")
+        return (parse_qs(body.decode("utf-8", "replace")).get("key") or [""])[0].strip()
+
+    @router.post("", response_class=HTMLResponse)
+    @router.post("/{page:path}", response_class=HTMLResponse)
+    def sign_in(request: Request, key: str = Depends(posted)):  # noqa: B008
+        """Keep a good key in a cookie, and open the page that asked for it."""
+        path = request.scope["path"]
+        if not let_in(request, key):
+            return _ask(path, "That isn't the key.")
+        resp = RedirectResponse(path, status_code=303)
+        resp.set_cookie("sigint_ui_key", key, httponly=True, samesite="strict", secure=request.url.scheme == "https")
+        return resp
+
+    app.include_router(pages)
     app.include_router(router)
 
     @app.get("/", include_in_schema=False)

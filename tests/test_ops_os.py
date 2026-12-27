@@ -112,6 +112,7 @@ def test_alert_payload(book):
 
 def test_payloads_match_the_registered_kinds(book):
     relay = pytest.importorskip("relay")
+    book.site = lambda asset, tags: "hewie"
     from sigint.relay_link import kinds_path
 
     r = relay.Relay("sigint", "lake", registry=relay.Registry.from_paths([kinds_path()]))

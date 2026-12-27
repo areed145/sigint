@@ -294,6 +294,7 @@ class AlarmBook:
     targets: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_TARGETS))
     owner: Callable[[str], str | None] | None = field(default=None, repr=False)  # asset id -> the setup it came with
     words: Callable[[str, str], str | None] | None = field(default=None, repr=False)  # asset, monitor -> a person's summary
+    site: Callable[[str, list[str]], str | None] | None = field(default=None, repr=False)  # asset id, its tags -> its site
 
     @classmethod
     def load(cls, path: str | None = None) -> AlarmBook:

@@ -124,6 +124,8 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
     if a.transition == "close":
         reason = d.get("close_reason") or "cleared"
         data = {"alert_id": a.id, "monitor": monitor, "asset": asset, "reason": reason, "ended": a.end, "class": rec["class"]}
+    if book.site and (site := book.site(str(asset), list(d.get("tags") or []))):
+        data["site"] = site  # one Sigint may watch several, and Relay's subject names only where it runs
     return kind, data, entities
 
 

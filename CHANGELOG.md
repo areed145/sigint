@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- An alert on Relay says which site it is about (areed145/relay#453): `data.site`, the asset's own `site`, else the one whose setup it came
+  with, else the one its tags name when that site has a setup. The subject still names the site where Sigint runs.
 - The stuck-sensor check learns from each tag's history how long it normally holds still (#21), so a noisy gauge that freezes is found in about
   10 minutes rather than 2 to 6 hours. A tag that often holds still gets three times the longest it did, and a reading it doesn't
   give while it moves, such as the 0 of equipment that is off, the fixed duration at least. A tag that froze in its history gets longer too. A setpoint or a switch no longer hides the stuck

@@ -447,6 +447,9 @@ class Runner:
         latest = self.registry.get(a.id)  # keep a status change made while this asset was running
         if latest is not None:
             a.status, a.dropped, a.held = latest.status, latest.dropped, latest.held
+            set_to = {m.monitor_id: m.threshold for m in latest.monitors}
+            for m in a.monitors:  # nor does a run change these
+                m.threshold = set_to.get(m.monitor_id, m.threshold)
             self.registry.put(a)
         return row
 

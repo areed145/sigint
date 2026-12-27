@@ -187,8 +187,11 @@ class Modes:
             goes = next((f for f, _ in found if f[0] is None), None)
             return goes if goes is not None else ((found[0][0][0] or {}) | found[0][1], "")
         kept = self.get(site) if site else None
-        own = [name for level in things or [] for e, name in level.items() if self.thing(e) is not None]
-        if own and (kept is None or any(m not in kept["modes"] for m in wanted)):
+        theirs = [(name, m["modes"]) for level in things or [] for e, name in level.items() if (m := self.thing(e)) is not None]
+        own = [name for name, _ in theirs]
+        # a site that doesn't say its names may have them all, but so may a thing that doesn't
+        silent = kept is not None and not kept["modes"] and all(names for _, names in theirs)
+        if own and not silent and (kept is None or any(m not in kept["modes"] for m in wanted)):
             places = " nor ".join([*own, site or "its site"])
             return None, f"neither {places} has every mode it lists, so it applies in every mode"
         if kept is None:

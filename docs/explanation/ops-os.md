@@ -62,12 +62,14 @@ is watched at the next sync, and one that no longer fits is paused. An entity wi
 
 The sync is idempotent. A change in the asset's tags or in the limits refits its monitors; an entity that is gone is
 paused, never deleted. `sigint ops lattice-sync` runs it once and prints what changed; `sigint serve` runs it at start
-and every `refresh`, and `/health/scheduler` shows the last result.
+and every `refresh`, and `/health/scheduler` shows the last result. With Relay on, it also runs within seconds of a thing being retired
+in Lattice, or coming back (`lattice.*.entity.*`).
 
 When a limit or forecast is removed, or its role loses its tag, while its alert is open, the next run closes the alert.
 The `sigint.<site>.alert.closed` message says `reason: monitor_removed` instead of `cleared`: nothing watches for the
 problem any more, which doesn't mean it went away. The same happens to the alerts of an asset that leaves Lattice or the
-config, which is paused. If it comes back with the problem still there, the alert opens again. An asset that a person
+config, which is paused. When Lattice retired the asset itself, the reason is `retired`. A place that stays while its sensor is retired goes to
+review: its limits close with `monitor_removed`, and a `silent_after` still says that nothing is read there. If it comes back with the problem still there, the alert opens again. An asset that a person
 paused keeps its alerts open, and stays paused until a person resumes it: a sync takes in its new tags and limits, but
 doesn't start it again.
 

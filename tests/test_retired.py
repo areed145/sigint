@@ -1,0 +1,171 @@
+"""What was retired in Lattice is no longer watched, soon after Lattice says so (areed145/relay#381)."""
+
+import threading
+import time
+import urllib.error
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import pandas as pd
+import pytest
+from test_ops_os import ROOM, FakeLink, GraphLattice, _assets, _house, _remove
+
+from sigint.alarm_records import AlarmBook
+from sigint.alerts import Alert
+from sigint.headless import Headless, watch_things
+from sigint.relay_link import Outbox, RelaySink, alert_payload
+from sigint.runner import Runner
+from sigint.state import make_store
+
+
+class Lattice(GraphLattice):
+    """One that answers for ids as Lattice does: a lookup of one that is gone is empty, and reading it is a 404."""
+
+    def __call__(self, url: str) -> Any:
+        u = urlsplit(url)
+        ref = parse_qs(u.query).get("ref", [""])[0]
+        if u.path.endswith("/lookup") and "=" not in ref:
+            return {"entities": [ref] if ref in self.things else []}
+        eid = u.path.partition("/entities/")[2].partition("/")[0]
+        if eid and eid not in self.things:
+            raise urllib.error.HTTPError(url, 404, f"entity {eid} was retired", None, None)  # type: ignore[arg-type]
+        return super().__call__(url)
+
+
+class Hot:
+    name = "hot"
+
+    def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+        idx = pd.date_range(start.ceil("min"), end, freq="1min")
+        return pd.DataFrame({t: 50.0 for t in tags}, index=idx)
+
+
+def lattice() -> Lattice:
+    h = _house()
+    h.things["lt-d1"], h.things["lt-t1"] = h.things.pop("d1"), h.things.pop("t1")
+    ids = {"d1": "lt-d1", "t1": "lt-t1"}
+    return Lattice(h.things, [(t, ids.get(a, a), ids.get(b, b)) for t, a, b in h.rels])
+
+
+BY_ID = {"entity": "lt-d1", "id": "by-id", "limits": {"temperature": {"low": 60}}}
+
+
+def watched(tmp_path: Any, fake: Lattice, *specs: dict[str, Any]) -> tuple[Any, Runner, list[Alert]]:
+    got: list[Alert] = []
+    la = _assets(tmp_path, fake, *specs)
+    la.sync()
+    runner = Runner.from_url(f"sqlite:///{tmp_path}/s.db", Hot(), sinks=[SimpleNamespace(send=got.append)], retries=0)
+    runner.run_once()
+    assert {a.asset for a in got if a.transition == "open"} == {s["id"] for s in specs}
+    got.clear()
+    return la, runner, got
+
+
+def test_an_asset_named_by_its_lattice_id_is_let_go_when_that_is_retired(tmp_path):
+    fake = lattice()
+    la, runner, got = watched(tmp_path, fake, BY_ID, ROOM)
+    _remove(fake, "lt-d1", "lt-t1")
+    rows = {r.get("asset") or r["entity"]: r for r in la.sync()}
+    assert rows["lt-d1"]["result"] == "not found"
+    assert (rows["by-id"]["result"], rows["by-id"]["note"]) == ("paused", "retired in Lattice")
+    a, room = la.registry.get("by-id"), la.registry.get("lake-bedroom")
+    assert a.dropped and a.retired and not room.dropped and not room.retired
+    assert not la.due()  # Lattice answered, so there is nothing to try again
+    runner.run_once()
+    reasons = {x.asset: alert_payload(x, AlarmBook([]))[1]["reason"] for x in got if x.transition == "close"}
+    assert reasons == {"by-id": "retired", "lake-bedroom": "monitor_removed"}  # the room is there, without its sensor
+    assert "was retired" in next(x.message for x in got if x.asset == "by-id")
+
+
+def test_an_asset_that_left_the_config_was_not_retired(tmp_path):
+    fake = lattice()
+    la, runner, got = watched(tmp_path, fake, BY_ID)
+    la.cfg.assets = []
+    assert la.sync()[0]["note"] == "no longer in Lattice or the config"
+    runner.run_once()
+    assert [alert_payload(x, AlarmBook([]))[1]["reason"] for x in got] == ["monitor_removed"]
+
+
+@pytest.mark.parametrize("what", ["lookup", "both"])
+def test_a_lattice_that_cannot_say_retires_nothing(tmp_path, what):
+    fake = lattice()
+    la, _, _ = watched(tmp_path, fake, BY_ID)
+
+    def no_namespace(url: str) -> Any:
+        if what == "both" or "/lookup" in url or "/entities/lt-d1" in url:
+            raise urllib.error.HTTPError(url, 404, "no such namespace", None, None)  # type: ignore[arg-type]
+        return fake(url)
+
+    la.fetch = no_namespace
+    assert la.sync()[0]["result"] == "error"
+    a = la.registry.get("by-id")
+    assert a.status == "active" and not a.dropped
+
+
+def test_one_that_is_back_is_watched_again(tmp_path):
+    fake = lattice()
+    la, runner, got = watched(tmp_path, fake, BY_ID)
+    had, rels = dict(fake.things), list(fake.rels)
+    _remove(fake, "lt-d1", "lt-t1")
+    la.sync()
+    fake.things, fake.rels = had, rels
+    assert la.sync()[0]["result"] == "resumed"
+    a = la.registry.get("by-id")
+    assert a.status == "active" and not a.dropped and not a.retired
+
+
+def _said(kind: str, **data: Any) -> Any:
+    return SimpleNamespace(kind=f"lattice.entity.{kind}", data={"id": "lt-d1", **data})
+
+
+def test_a_retirement_said_on_relay_is_acted_on_at_once(tmp_path):
+    fake = lattice()
+    la, runner, got = watched(tmp_path, fake, BY_ID)
+    link = FakeLink()
+    sink = RelaySink(link, Outbox(make_store(None)), AlarmBook([]))  # type: ignore[arg-type]
+    heard: dict[str, Any] = {}
+
+    async def consume(pattern: str, durable: str, handler: Any) -> None:
+        heard[pattern] = handler
+
+    link.consume = consume  # type: ignore[attr-defined]
+    h = Headless(app=None, url="", runner=runner, every="1h", lattice=la, settle=0.05)
+    assert watch_things([sink], h.reread) == 1
+    on = heard["lattice.*.entity.*"]
+    synced = threading.Event()
+    h.start(on_run=lambda rep: synced.set())
+    try:
+        assert synced.wait(20)
+        _remove(fake, "lt-d1", "lt-t1")
+        link.run(on(_said("minted")))  # a new thing waits for the next refresh
+        time.sleep(1.3)
+        assert not la.registry.get("by-id").dropped
+        link.run(on(_said("retired")))
+        end = time.monotonic() + 20
+        while not [x for x in got if x.transition == "close"] and time.monotonic() < end:
+            time.sleep(0.05)
+        assert [x.details["close_reason"] for x in got if x.transition == "close"] == ["retired"]
+        asked: list[bool] = []
+        h.reread = lambda: asked.append(True)  # type: ignore[method-assign]
+        watch_things([sink], h.reread)
+        for x in (_said("minted"), _said("merged"), _said("split"), _said("minted", returned=True), _said("retired")):
+            link.run(heard["lattice.*.entity.*"](x))
+        assert asked == [True, True]
+    finally:
+        h.close()
+
+
+def test_relay_being_down_at_the_start_is_tried_again(tmp_path):
+    sink = RelaySink(FakeLink(), Outbox(make_store(None)), AlarmBook([]))  # type: ignore[arg-type]
+    tries: list[Any] = []
+    caught_up = threading.Event()
+
+    def watch(changed: Any) -> None:
+        tries.append(changed)
+        if len(tries) < 3:
+            raise ConnectionError("down")
+
+    sink.watch_things = watch  # type: ignore[method-assign]
+    assert watch_things([sink], caught_up.set, again=0.01) == 0
+    assert caught_up.wait(5) and len(tries) == 3  # and reads once, for what was said meanwhile

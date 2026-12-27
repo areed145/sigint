@@ -55,7 +55,9 @@ marks with ``impact``), read at sync and kept, so an alarm can be marked as the 
 Lattice is out of reach (:func:`sigint.events.root_of`).
 
 Sync is idempotent: an asset whose tags and limits are unchanged keeps its monitors' state; a change refits them.
-Assets Lattice no longer knows are paused, never deleted, so their history stays.
+Assets Lattice no longer knows are paused, never deleted, so their history stays, and their open alerts close with the reason
+``retired``. When Lattice says on Relay that something was retired, or is back, ``sigint serve`` reads the assets again within
+seconds and not at the next ``refresh`` (relay#381).
 
     sigint lattice-sync assets.yaml            # once, and print what changed
     sigint serve --source ... --lattice-assets assets.yaml    # at start, then every ``refresh``
@@ -335,6 +337,15 @@ class LatticeAssets:
         hits = self._api("/lookup", ref=ref).get("entities") or []
         return hits[0] if len(hits) == 1 else None
 
+    def gone(self, entity_id: str) -> bool:
+        """Whether Lattice says that an id names nothing any more: it was retired. One that was merged names what it was merged
+        into. When it can't say, it isn't gone."""
+        try:
+            return not self._api("/lookup", ref=entity_id)["entities"]
+        except Exception as e:
+            log.warning("Lattice didn't say whether %s is still there: %s", entity_id, e)
+            return False
+
     def _tag(self, full: dict[str, Any]) -> str | None:
         """The name the historian uses for an entity, if it has one."""
         ids = (x for m in full.get("members") or [] for x in m.get("identifiers") or [])
@@ -544,6 +555,10 @@ class LatticeAssets:
                     seen.add(row["asset"])
                     listed.add(row["entity"])
                 except Exception as e:  # one asset that can't be read must not stop the rest
+                    if isinstance(e, urllib.error.HTTPError) and e.code == 404 and self.gone(str(eid)):
+                        note = "Lattice no longer has it"
+                        rows.append({"entity": str(eid) if sel else ref, "result": "not found", "note": note})
+                        continue
                     busy = isinstance(e, TimeoutError) and str(e).startswith(BUSY)
                     rows.append(
                         {
@@ -562,8 +577,10 @@ class LatticeAssets:
         whole = not failed and not self.again  # every entry was read and applied, so what is missing is gone
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
             if self._mine(a) and a.id not in seen and not a.dropped and whole:
-                self.registry.set_status(a.id, "paused", dropped=True)
-                rows.append({"asset": a.id, "entity": a.entity, "result": "paused", "note": "no longer in Lattice or the config"})
+                retired = bool(a.entity) and self.gone(str(a.entity))
+                self.registry.set_status(a.id, "paused", dropped=True, retired=retired)
+                note = "retired in Lattice" if retired else "no longer in Lattice or the config"
+                rows.append({"asset": a.id, "entity": a.entity, "result": "paused", "note": note})
         self.tries = self.tries + 1 if failed else 0
         self.waits = self.waits + 1 if retry else 0
         self.last_sync, self.last = time.time(), rows

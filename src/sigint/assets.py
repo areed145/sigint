@@ -145,6 +145,7 @@ class Asset:
     judged: dict[str, Any] = field(default_factory=dict)  # what is known of its conditions, as of the last run
     watched_since: float | None = None  # when it began reading the tags it has now
     dropped: bool = False  # paused because it left Lattice or the config
+    retired: bool = False  # and the thing itself is gone from Lattice
     held: bool = False  # a person paused it, so only a person resumes it: a sync doesn't, even if it left and came back
 
     @property
@@ -253,15 +254,15 @@ class AssetRegistry:
     def all(self) -> list[Asset]:
         return [a for i in self.ids() if (a := self.get(i)) is not None]
 
-    def set_status(self, asset_id: str, status: str, dropped: bool = False) -> Asset:
+    def set_status(self, asset_id: str, status: str, dropped: bool = False, retired: bool = False) -> Asset:
         """Set an asset's status. ``dropped`` says that it is paused because it left Lattice or the config, and not by a
-        person, whose own pause is kept beside it (``held``)."""
+        person, whose own pause is kept beside it (``held``), and ``retired`` that Lattice no longer has the thing."""
         if status not in _STATUSES:
             raise ValueError(f"status must be one of {_STATUSES}")
         a = self.get(asset_id)
         if a is None:
             raise KeyError(asset_id)
-        a.status, a.dropped = status, dropped
+        a.status, a.dropped, a.retired = status, dropped, dropped and retired
         if not dropped:
             a.held = status == "paused"
         if status == "active":

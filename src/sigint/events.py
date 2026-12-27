@@ -6,7 +6,8 @@ event and monitor:
 
 * an event that is still flagged at the end of a run stays **open**, and the next run extends it instead of starting
   a new one (so a fault that spans two runs is one event). If its monitor is removed meanwhile, the next run closes it
-  with the reason ``monitor_removed`` (:meth:`EventLog.close_unwatched`);
+  with the reason ``monitor_removed``, or ``retired`` when the thing itself is gone from Lattice
+  (:meth:`EventLog.close_unwatched`);
 * each record carries its peak score, threshold, severity, the asset's tags and the monitor that found it;
 * people can **label** an event ``true`` (a real problem), ``false`` (a false alarm) or ``known`` (expected, e.g.
   planned work). The label is also written to the monitor's own feedback, where
@@ -45,6 +46,7 @@ LABELS = ("true", "false", "known", "consequential")
 _SAME = pd.Timedelta("5min")  # what an open event does this soon after the last run went on in between
 _SPANS = 200  # times an event was held back that are kept, to judge again
 REMOVED = "monitor_removed"  # the close_reason of an event whose monitor was taken away while it was open
+RETIRED = "retired"  # and of one whose thing Lattice no longer has
 # What a monitor's own feedback (threshold tuning) makes of each label: a consequential alarm was real, but caused by
 # another one, so it is not a false alarm.
 _MONITOR_LABEL = {"true": "true", "false": "false", "known": "known", "consequential": "true"}
@@ -89,7 +91,7 @@ class EventRecord:
     # with those modes, to judge it again by; when it opened ``again``, if it had closed; ``until`` once it was told
     suppressed: dict[str, Any] | None = None
     conditions: list[dict[str, Any]] | None = None  # of joined conditions, each as it was when the whole was last seen true
-    close_reason: str | None = None  # why it closed, when that isn't because the readings cleared: REMOVED
+    close_reason: str | None = None  # why it closed, when that isn't because the readings cleared: REMOVED or RETIRED
 
     @property
     def state(self) -> str:
@@ -137,6 +139,8 @@ class EventRecord:
             msg = f"forecast on {what}: " + (f"crosses its threshold in {left:.1f} h" if left else "threshold crossed")
         if transition == "close" and self.close_reason == REMOVED:
             msg = f"no longer watched: {what} was removed while its alert was open"
+        if transition == "close" and self.close_reason == RETIRED:
+            msg = f"no longer watched: {self.name or self.asset} was retired while its alert on {self.monitor} was open"
         return Alert(id=self.id, asset=self.asset, detection=_family(self.monitor), transition=transition, severity=self.severity,
                      start=self.start, end=None if self.open else self.end, peak_score=float(self.peak_score),
                      threshold=self.threshold, message=msg,
@@ -456,15 +460,16 @@ class EventLog:
         except Exception as e:  # housekeeping: the next one does it
             log.warning("could not drop old events: %s", e)
 
-    def close_unwatched(self, asset: str, watching: set[str]) -> list[EventRecord]:
+    def close_unwatched(self, asset: str, watching: set[str], retired: bool = False) -> list[EventRecord]:
         """Close an asset's open events whose monitor is not in ``watching`` (the names it has now), and tell the
-        sinks. Nothing will ever score those again, so no run would close them. ``end`` stays the last time it was
+        sinks. Nothing will ever score those again, so no run would close them. ``retired`` says that its thing is gone.
+        ``end`` stays the last time it was
         flagged: nobody knows what happened after. Returns the events closed."""
         out = []
         with self._lock:
             for r in self.all():
                 if r.open and r.asset == asset and r.monitor not in watching:
-                    r.open, r.stale_since, r.close_reason = False, None, REMOVED
+                    r.open, r.stale_since, r.close_reason = False, None, RETIRED if retired else REMOVED
                     self.put(r)
                     out.append(r)
         self._emit([("close", r) for r in out if r.sent and not r.held])

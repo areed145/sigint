@@ -213,10 +213,12 @@ def root_of(rec: EventRecord, events: list[EventRecord], upstream: list[str],
     return (cause.consequence_of, cause.root_entity) if cause.consequence_of else (cause.id, cause.entity)
 
 
-def twin_of(rec: EventRecord, events: list[EventRecord], same: Callable[[EventRecord], bool]) -> EventRecord | None:
+def twin_of(rec: EventRecord, events: list[EventRecord], same: Callable[[EventRecord], bool],
+            since: Any = None) -> EventRecord | None:
     """The first event that is the same alarm as ``rec``, seen another way: on the same asset, at the same time, and ``same``
-    says that one alarm record lists both monitors. One nobody was told about doesn't count, nor one a person called false."""
-    start, end = _ts(rec.start), _ts(rec.end)
+    says that one alarm record lists both monitors. One nobody was told about doesn't count, nor one a person called false.
+    ``since`` is when an event that had closed began again: what came and went before that isn't at the same time."""
+    start, end = _ts(rec.start if since is None else since), _ts(rec.end)
     twins = [e for e in events if e.id != rec.id and e.asset == rec.asset and e.monitor != rec.monitor and e.sent and not e.held
              and e.label != "false" and (rec.open or _ts(e.start) <= end) and (e.open or _ts(e.end) >= start) and same(e)]
     return min(twins, key=lambda e: (e.first_seen, _ts(e.start), e.id), default=None)
@@ -371,7 +373,7 @@ class EventLog:
                         if still and not was_open:
                             rec.suppressed = self._held_by(rec, start, end, notify)
                             if rec.suppressed is None:
-                                self._mark_twin(rec, every)  # the other may have opened while this one was closed
+                                self._mark_twin(rec, every, start)  # the other may have opened while this one was closed
                                 out.append(("open", rec))  # whoever was told it closed has to hear that it is back
                         elif severity_rank(rec.severity) > severity_rank(before):
                             out.append(("escalate", rec))
@@ -588,14 +590,14 @@ class EventLog:
             self._book = next((b for b in books if b is not None), None) or alarm_book(self.url)
         return self._book
 
-    def _mark_twin(self, rec: EventRecord, events: list[EventRecord]) -> None:
+    def _mark_twin(self, rec: EventRecord, events: list[EventRecord], since: Any = None) -> None:
         """Mark an event that is about to be told as the same alarm as one that was. What set that one off set this one
         off, whatever has failed upstream since."""
         def same(e: EventRecord) -> bool:
             record = self.record_of(rec)  # read only when there is something to compare
             return record is not None and record.same_alarm(rec.monitor, e.monitor) and self.record_of(e) is record
 
-        twin = twin_of(rec, events, same)
+        twin = twin_of(rec, events, same, since)
         if twin is None or twin.same_as == rec.id:
             return
         rec.same_as = twin.id

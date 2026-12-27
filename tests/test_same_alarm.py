@@ -91,6 +91,15 @@ def test_one_that_opens_again_while_the_other_stands_names_it():
     assert x.got[-1].transition == "open" and x.got[-1].details["same_as"] == alarm.id
 
 
+def test_one_that_opens_again_does_not_name_what_came_and_went_meanwhile():
+    x = Log()
+    x.see("well", "casing_p", 0, 2, through=5)
+    x.see("unit", "trip", 18, 21, through=30)
+    assert x.see("well", "low_alarm", 20, 22, through=30).consequence_of  # the trip's
+    again = x.see("well", "casing_p", 40, 45)
+    assert again.open and (again.same_as, again.consequence_of) == (None, None)  # a low well of its own
+
+
 def test_a_pattern_that_covers_two_sensors_does_not_make_them_one_alarm():
     x = Log([OTHER])
     x.see("unit", "fridge", 0, 10)

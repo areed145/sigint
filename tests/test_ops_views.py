@@ -193,6 +193,40 @@ def test_tune_a_detector_and_a_monitor(site, tmp_path):
     assert next(m for m in AssetRegistry.from_url(url).get("ESP-01").monitors if m.name == mon.name).threshold == 2.5
 
 
+def test_setting_a_threshold_keeps_what_a_run_saved_meanwhile():
+    from sigint.assets import Asset
+    from sigint.incidents import apply_threshold
+
+    class Store(MemoryStore):
+        run = None
+
+        def get(self, key):
+            was = super().get(key)
+            if self.run and key == "A:pca":  # it has been read: now a run saves it
+                run, self.run = self.run, None
+                run()
+            return was
+
+    store, reg = Store(), AssetRegistry(MemoryStore())
+    Monitor("A:pca", "robust_z", store=store).save()
+    reg.put(Asset(id="A", tags={}, monitors=[ENTRY]))
+
+    def run():
+        mon = Monitor("A:pca", store=store)
+        mon.state["n_seen"] = 42
+        mon.save()
+        a = reg.get("A")
+        a.cursor = "2026-01-02"
+        reg.put(a)
+
+    store.run = run
+    apply_threshold(reg, store, "A", "pca", 2.5)
+    after = Monitor("A:pca", store=store)
+    assert after.pipeline.threshold == 2.5 and after.state["n_seen"] == 42
+    a = reg.get("A")
+    assert a.monitors[0].threshold == 2.5 and a.cursor == "2026-01-02"
+
+
 def test_sweep_uses_labels():
     from sigint.incidents import sweep
 

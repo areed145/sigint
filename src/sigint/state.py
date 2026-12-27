@@ -590,6 +590,12 @@ class Monitor:
         seg = seg[np.isfinite(seg.to_numpy(dtype=float))]
         return float(seg.max()) if len(seg) else None
 
+    def set_threshold(self, value: float) -> None:
+        with self._hold():
+            self._reload()
+            self.pipeline.threshold = float(value)
+            self.save()
+
     def tune_threshold(self, apply: bool = True, margin: float = 1.05, max_step: float = 2.0) -> dict[str, Any]:
         with self._hold():
             self._reload()

@@ -82,6 +82,25 @@ def test_stale_paused_and_parallel(esp, registered):
     assert set(rep.stale) == {"ESP-01", "ESP-02"}
 
 
+def test_a_run_keeps_a_threshold_set_meanwhile(esp, registered):
+    data, _ = esp
+    reg, store = registered
+    name = reg.get("ESP-01").monitors[0].name
+
+    def set_one(asset, _):
+        if asset.id == "ESP-01":
+            a = reg.get("ESP-01")
+            a.monitors[0].threshold = 7.5
+            reg.put(a)
+
+    r = Runner(reg, store, FrameSource(data), workers=1)
+    r._start_shadows = set_one  # late in the run, which has long read the asset
+    r.auto_shadow = True
+    r.run_once(now="2026-01-27")
+    a = reg.get("ESP-01")
+    assert next(m for m in a.monitors if m.name == name).threshold == 7.5 and a.cursor.startswith("2026-01-27")
+
+
 @pytest.mark.parametrize("workers", [1, 3])
 def test_one_assets_unexpected_error_stops_nothing_else(esp, registered, workers, monkeypatch, caplog):
     data, _ = esp

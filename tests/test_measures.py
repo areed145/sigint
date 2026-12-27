@@ -58,6 +58,8 @@ def test_an_alarm_stands_for_as_long_as_one_of_two_ways_sees_it(first, alarms):
     m = of(cleared, event("47h", role="humidity", open=True, same_as=cleared.id, consequence_of=cleared.id))
     assert (m["alarms"], m["on_now"], m["standing"]) == (alarms, 1, 1)
     assert m["longest_standing"][0]["since"] == cleared.start  # since the first one began
+    held = event("2h", open=True, suppressed={"mode": "guests"})  # it opened again, and nobody was told
+    assert of(held, event("1h", role="humidity", open=True, same_as=held.id))["on_now"] == 1
     m = of(event("1h", open=True, same_as="long gone"))
     assert (m["alarms"], m["on_now"]) == (1, 1)  # what it names isn't kept any more
 

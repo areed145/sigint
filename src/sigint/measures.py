@@ -55,7 +55,7 @@ def measure(events: Iterable[EventRecord], classify: Callable[..., dict[str, Any
         if not (e.sent or e.held) or t > until or (t < since and not e.open):
             continue
         others = [] if e.label else _seen_before(e, by_id)
-        if any(o.open for o in others):  # an alarm that counts already, seen another way
+        if any(o.open and not o.held for o in others):  # an alarm that counts already, seen another way
             continue
         if site is not None and site_of(e) != site:
             continue

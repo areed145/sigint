@@ -56,6 +56,7 @@ def test_every_alarm_is_listed_with_what_the_site_says(state):
     r = rows[LIMIT]
     assert r["settings"] == r["own"] == {"low": 60, "on_delay": "10min", "summary": "Bedroom is below 60"}
     assert (r["on"], r["change"], r["version"], r["class"], r["from"], r["holds"]) == (True, None, 0, "alarm", "lake", True)
+    assert r["tag"] == s.registry.get("bedroom").tags["temperature"]
     assert rows[SILENT]["settings"] == {"silent_after": "6h", "summary": ""} and rows[SILENT]["class"] == "event"
 
 
@@ -142,6 +143,8 @@ def test_joined_conditions_can_be_off_and_on_again(state):
     leaf = {"place": "ha_area=lake/bedroom", "role": "temperature", "low": 40}
     s.put("lake", {"assets": [{"place": "ha_area=lake/bedroom", "id": "cold", "conditions": {"all": [leaf]}}]})
     before = s.registry.get("cold")
+    [one] = s.site_alarm("cold:conditions")["readings"]
+    assert one["tag"] == before.conditions["all"][0]["tag"] and one["role"] == "temperature" and one["name"]
     s.change_alarm("cold:conditions", {"on": False}, 0)
     a = s.registry.get("cold")
     assert a.conditions is None and a.watching() == set() and a.status == "active"

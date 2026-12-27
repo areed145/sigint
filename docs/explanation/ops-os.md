@@ -159,7 +159,9 @@ its alarm record; one with no `response` is an alert rather than an alarm.
 - **It says who saved it last**, in `by`: the caller whose token it was, or the name a request with the shared key gives in
   `?by=`. An agent may only save and remove drafts. See [Know who is calling](../how-to/sign-in.md).
 - `DELETE /ops/alarms/<id>?version=3` takes it away. Its history stays, and an open alert closes at the next run.
-- `GET /ops/alarms` lists them with their versions and whether each is being watched.
+- `GET /ops/alarms` lists them with their versions and whether each is being watched. `tag` is the reading that one watches, null for
+  several conditions, which each have their own. `GET /ops/site-alarms` has it too, and `readings` for several conditions, in order. A screen needs it to word a state: in Home
+  Assistant a `lock.` that reads 1 is locked, and a `binary_sensor.` of the class `lock` that reads 1 is unlocked.
 
 ### Changing an alarm the site came with
 

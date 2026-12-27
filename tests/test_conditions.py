@@ -212,6 +212,7 @@ def test_what_it_is_about_can_be_something_else(state):
     got = s.put_alarm("freezing", FREEZING | {"place": "ha_area=lake/yard", "conditions": {"all": [DOOR, by_place]}})
     assert (got["entity"], got["name"], got["status"]) == ("yard", "Yard", "active")
     assert [c["entity"] for c in got["conditions"]] == ["dr", "yard"]
+    assert got["tag"] is None and [c["tag"] for c in got["conditions"]] == ["lake/sensor.door", "lake/sensor.outside"]
     assert s.registry.get("alarm-freezing").tags == {"door": "lake/sensor.door", "temperature": "lake/sensor.outside"}
     s.sync()
     assert s.registry.get("alarm-freezing").status == "active"

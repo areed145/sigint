@@ -402,16 +402,18 @@ class Setups:
         head = {"id": s.site.removeprefix(ALARM), "version": s.version, "at": s.at, "by": s.by, "alarm": s.alarm,
                 "stage": stage_of(sent)}
         if not s.setup["assets"]:
-            blank = dict.fromkeys(("class", "priority", "asset", "entity", "name", "unit"))
+            blank = dict.fromkeys(("class", "priority", "asset", "entity", "name", "tag", "unit"))
             return head | blank | {"site": sent.get("site"), "status": "draft", "note": self._needs(head["id"], sent)}
         [entry], [record] = s.setup["assets"], records_of(s.site, s.setup)
         a = self.registry.get(entry["id"])
         why = ["what it watches is no longer in Lattice"] if a is not None and a.dropped else []
         if a is None:
-            watched = dict.fromkeys(("entity", "name", "unit", "site")) | {"status": "review", "note": "not read from Lattice"}
+            blank = dict.fromkeys(("entity", "name", "tag", "unit", "site"))
+            watched = blank | {"status": "review", "note": "not read from Lattice"}
         else:
             tag = next(iter(a.tags.values()), "") if a.conditions else a.tags.get(sent.get("role"), "")
-            watched = {"status": a.status, "entity": a.entity, "name": a.name, "unit": None if a.conditions else a.units.get(tag),
+            watched = {"status": a.status, "entity": a.entity, "name": a.name, "tag": None if a.conditions else tag or None,
+                       "unit": None if a.conditions else a.units.get(tag),
                        "site": a.source.get("site") or (tag.split("/", 1)[0] if "/" in tag else None),
                        "note": "; ".join(why + a.reasons)}  # fmt: skip
         if a is not None and a.conditions:
@@ -656,12 +658,14 @@ class Setups:
         broken = next((m.error for m in a.monitors if m.name == monitor and m.error), None)
         return {
             "id": f"{a.id}:{monitor}", "asset": a.id, "monitor": monitor, "role": role or None, "entity": a.entity,
-            "name": a.name, "unit": a.units.get(tag),
+            "name": a.name, "tag": tag or None, "unit": a.units.get(tag),
             "site": a.source.get("site") or (tag.split("/", 1)[0] if "/" in tag else None),
             "from": a.source.get("setup"), "on": change.get("on", True), "own": own.alarms()[monitor] | {"summary": site_says},
             "settings": settings | {"summary": change.get("summary") or site_says},
             "holds": bool((own.limits.get(role) or {}).get("holds")) and monitor.startswith("limits:"),
             "conditions": own.conditions if monitor == conditions.NAME else None,
+            "readings": [{k: c.get(k) for k in ("name", "entity", "role", "tag")} | {"unit": a.units.get(c.get("tag") or "")}
+                         for c in conditions.leaves(a.conditions)] if monitor == conditions.NAME and a.conditions else None,
             "change": change or None, "version": k.version if k else 0, "at": k.at if k and change else None,
             "by": k.by if k and change else None, "record": says["record"], "class": says["class"], "priority": says["priority"],
             "cause": says["cause"], "consequence": says["consequence"], "response": says["response"],

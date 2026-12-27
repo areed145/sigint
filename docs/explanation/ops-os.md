@@ -566,6 +566,27 @@ no record is a `log` entry. Priority comes from the matrix of consequence level 
 limit the value went. Only alarms open cases in Dispatch. `sigint ops alarms` reports the KPIs: the share of alarms by
 priority against the targets, and how triage labelled each record, with its false-alarm rate.
 
+### What is lost while it stands
+
+On a bad morning thirty wells are down with one priority, and the one to go to first is the one that costs the most. A record can say
+what is lost for as long as its alarm stands, as a number and a unit that the site chooses:
+
+```yaml
+  - id: well-lift-low
+    match: {monitor: "limits:casing_p", asset: "gl-*"}
+    summary: "{name} casing pressure is low"
+    response: Check the injection rate against its setpoint
+    loss: {value: 90, unit: bbl/d, each: {gl-07: 410, gl-12: 260}}
+```
+
+`each` is for the assets that aren't like the rest, by asset id. Without a `value`, only those in `each` have a loss. The alert carries
+it as `loss: {value, unit}`; Dispatch adds up what a case's open alerts lose, and Conn puts the largest first among cases of one priority.
+
+- It never changes the priority, so production doesn't outrank safety.
+- Put it on what is lost, not on what causes it: on the wells, not on the compressor that feeds them, or it counts twice.
+- All of a site's records use one unit. Sigint refuses a second one, because two units can't be compared.
+- Sigint doesn't work the numbers out. A site whose rates change sends its [setup](#a-sites-setup-over-the-api) again.
+
 ## Alarms for some operating modes
 
 Motion in an empty house is news, and motion at breakfast isn't. A record can list the operating modes its alarm applies in, as can

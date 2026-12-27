@@ -36,7 +36,7 @@ from typing import Any
 import pandas as pd
 
 from . import conditions, story, things
-from .alarm_records import ALARM, AlarmBook, AlarmRecord, current
+from .alarm_records import ALARM, AlarmBook, AlarmRecord, check_one_unit, current
 from .alarm_records import check_duration as _duration
 from .around import Around, Surroundings
 from .assets import Asset, AssetRegistry
@@ -96,6 +96,7 @@ def records_of(site: str, setup: dict[str, Any]) -> list[AlarmRecord]:
     ids = [r.id for r in out]
     if len(ids) != len(set(ids)):
         raise ValueError("alarm record ids must be unique")
+    check_one_unit(out)
     return out
 
 

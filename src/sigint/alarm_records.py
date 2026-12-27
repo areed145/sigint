@@ -33,6 +33,12 @@ major              high       high       normal     low
 severe             urgent     urgent     high       normal
 =================  =========  =========  =========  =========
 
+``loss`` says what is lost for as long as the alarm stands, as a number and a unit that the site chooses, so that of two cases
+with one priority the one that costs more comes first (areed145/relay#350). It never changes the priority::
+
+    loss: {value: 90, unit: bbl/d}                             # the same for each asset the record covers
+    loss: {value: 90, unit: bbl/d, each: {gl-07: 410}}         # and one that isn't like the rest, by asset id
+
 ``consequence_level`` was called ``severity``, the class ``notice`` was ``alert`` and ``log`` was ``event``. Files, setups and
 alarms with the old words still read (:func:`current`).
 """
@@ -40,6 +46,7 @@ alarms with the old words still read (:func:`current`).
 from __future__ import annotations
 
 import fnmatch
+import math
 import os
 import re
 from collections import Counter
@@ -114,6 +121,32 @@ def check_duration(what: str, given: Any, least: float = 1e-3) -> None:
         raise ValueError(f"{what} must be a duration such as 10min, not {given!r}")
 
 
+def _check_loss(what: str, loss: Any) -> None:
+    """Refuse a loss that can't be added up. Relay refuses an alert that carries anything but a number."""
+    if not isinstance(loss, dict) or (unknown := sorted(map(str, set(loss) - {"value", "unit", "each"}))):
+        gives = f"not {loss!r}" if not isinstance(loss, dict) else f"and has no {', '.join(unknown)}"
+        raise ValueError(f"{what}: loss takes value, unit and each, such as {{value: 90, unit: bbl/d}}, {gives}")
+    if not isinstance(unit := loss.get("unit"), str) or not unit.strip():
+        raise ValueError(f"{what}: loss.unit must be text, such as bbl/d, not {unit!r}")
+    each = loss.get("each")
+    if each is not None and (not isinstance(each, dict) or not all(isinstance(k, str) for k in each)):
+        raise ValueError(f"{what}: loss.each takes a number for each asset id, such as {{gl-07: 410}}, not {each!r}")
+    if loss.get("value") is None and not each:
+        raise ValueError(f"{what}: loss needs a value, or an each")
+    given = {"value": loss["value"]} if loss.get("value") is not None else {}
+    for k, v in (given | {f"each.{a}": v for a, v in (each or {}).items()}).items():
+        if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v) or v < 0:
+            raise ValueError(f"{what}: loss.{k} must be a number from 0, not {v!r}")
+
+
+def check_one_unit(records: list[AlarmRecord]) -> None:
+    """Refuse one site's records that count what is lost in different units: nobody could say which of two is more."""
+    units = {r.loss["unit"]: r.id for r in records if r.loss}
+    if len(units) > 1:
+        (a, x), (b, y) = list(units.items())[:2]
+        raise ValueError(f"a site counts what is lost in one unit, and here alarm record {x!r} has {a!r} and {y!r} has {b!r}")
+
+
 class _Blank(dict):
     def __missing__(self, key: str) -> str:
         return ""
@@ -132,6 +165,7 @@ class AlarmRecord:
     response: str = ""
     respond_within: str | None = None
     modes: tuple[str, ...] = ()  # the operating modes it applies in (sigint.modes); every one when empty
+    loss: dict[str, Any] | None = None  # what is lost while it stands: a ``value``, its ``unit``, and ``each`` for some assets
     klass: str | None = None  # "class" in YAML; derived when not given
     setup: str | None = None  # the site whose setup it came with, which is then the only one it is for
 
@@ -159,6 +193,8 @@ class AlarmRecord:
             raise ValueError(f"alarm record {self.id!r}: an alarm needs a response; without one it is a notice")
         if self.respond_within is not None:
             check_duration(f"alarm record {self.id!r}: respond_within", self.respond_within)
+        if self.loss is not None:
+            _check_loss(f"alarm record {self.id!r}", self.loss)
         try:
             self.describe(dict.fromkeys(("asset", "monitor", "entity", "detection", "kind", "name"), "x"))
         except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
@@ -176,6 +212,13 @@ class AlarmRecord:
     @property
     def priority(self) -> str:
         return priority_of(self.consequence_level, self.respond_within_s)
+
+    def loss_of(self, asset: Any) -> dict[str, Any] | None:
+        """What is lost while this alarm stands at an asset, or None when nobody has said."""
+        if self.loss is None:
+            return None
+        value = (self.loss.get("each") or {}).get(asset, self.loss.get("value"))
+        return None if value is None else {"value": float(value), "unit": self.loss["unit"]}
 
     def matches(self, fields: dict[str, Any]) -> bool:
         if not self.match:
@@ -216,14 +259,16 @@ class AlarmRecord:
             "consequence": self.consequence,
             "response": self.response,
             "respond_within_s": self.respond_within_s,
+            "loss": self.loss_of((fields or {}).get("asset")),
         }
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["class"] = d.pop("klass")
         d["modes"] = list(self.modes)
-        if d["setup"] is None:
-            del d["setup"]
+        for k in ("setup", "loss"):
+            if d[k] is None:
+                del d[k]
         return d | {"priority": self.priority, "class_effective": self.cls}
 
     @classmethod
@@ -234,7 +279,7 @@ class AlarmRecord:
         if d.get("respond_within") == "":
             d["respond_within"] = None
         known = {"id", "match", "summary", "cause", "consequence", "consequence_level", "response", "respond_within",
-                 "klass", "modes"}
+                 "klass", "modes", "loss"}
         return cls(**{k: v for k, v in d.items() if k in known and not (k in ("match", "modes") and v is None)})
 
 
@@ -264,6 +309,7 @@ class AlarmBook:
         ids = [r.id for r in book.records]
         if len(ids) != len(set(ids)):
             raise ValueError("alarm record ids must be unique")
+        check_one_unit(book.records)
         return book
 
     def find(self, **fields: Any) -> AlarmRecord | None:
@@ -289,6 +335,7 @@ class AlarmBook:
                 "consequence": "",
                 "response": "",
                 "respond_within_s": None,
+                "loss": None,
             }
         return r.describe(fields) | ({"summary": said} if said else {})
 

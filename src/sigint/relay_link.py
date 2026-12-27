@@ -102,7 +102,7 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
     }
     if a.threshold is not None:
         data["threshold"] = float(a.threshold)
-    for k in ("record", "cause", "consequence", "response", "respond_within_s"):
+    for k in ("record", "cause", "consequence", "response", "respond_within_s", "loss"):
         if rec.get(k) not in (None, ""):
             data[k] = rec[k]
     if d.get("time_to_threshold_s") is not None:

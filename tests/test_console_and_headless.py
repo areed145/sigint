@@ -306,8 +306,18 @@ def test_diagnostics_ui_honours_the_api_key(site, monkeypatch):
 
     monkeypatch.setenv("SIGINT_API_KEY", "k3y")
     c = TestClient(build(site["url"], ui=True).app)
-    assert c.get("/ui/health").status_code == 401
-    assert c.get("/ui/health?key=k3y").status_code == 200
+    asked = c.get("/ui/health")
+    assert asked.status_code == 401 and 'action="/ui/health"' in asked.text and "k3y" not in asked.text
+    for path in ("/ui", "/ui/", "/ui/alerts", "/ui/alerts/x", "/ui/assets", "/ui/assets/x", "/ui/runs"):
+        assert c.get(path).status_code == 401, path
+    assert c.get("/ui/health?key=k3y").status_code == 401  # an address ends up in logs
+    assert c.get("/ui/health", headers={"X-API-Key": "k3y"}).status_code == 200
+    for wrong in ("", "nope", "k3\u00fd"):
+        assert c.post("/ui/health", data={"key": wrong}).status_code == 401 and not c.cookies
+    assert c.post("/ui/health", content=b"key=" + b"x" * 20_000).status_code == 413
+    signed_in = c.post("/ui/health", data={"key": "k3y"}, follow_redirects=False)
+    assert signed_in.status_code == 303 and signed_in.headers["location"] == "/ui/health"
+    assert "httponly" in signed_in.headers["set-cookie"].lower()
     assert c.get("/ui/health").status_code == 200  # cookie kept
 
 

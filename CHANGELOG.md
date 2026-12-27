@@ -89,6 +89,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The key no longer goes in an address, where the access log, a proxy's log and the browser's history keep it (#156). The diagnostics pages
+  at `/ui` ask for it in a form, and `/ui?key=` signs nobody in. A WebSocket takes it in a header or as the subprotocol
+  `sigint-key.<key>`; `?api_key=`, deprecated before, is gone. If you ever opened `/ui?key=`, change the key.
 - Sigint doesn't start when a caller's token has text around its variable, as in `seer-${TOKEN}` (#154). With the variable unset, the text
   alone was the token, and anyone could guess it. The error names the setting and doesn't repeat its value.
 - An alarm for one mode no longer goes off in every mode when its thing has a mode with other names and its site's source doesn't say its

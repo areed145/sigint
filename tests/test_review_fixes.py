@@ -516,6 +516,7 @@ def test_rank_causes_carries_the_largest_deviation_order_too():
 
 def test_api_key_header_bearer_and_websocket_subprotocol(monkeypatch):
     pytest.importorskip("fastapi")
+    from fastapi import WebSocketDisconnect
     from fastapi.testclient import TestClient
 
     from sigint.service import core
@@ -529,6 +530,8 @@ def test_api_key_header_bearer_and_websocket_subprotocol(monkeypatch):
     assert c.get("/monitors", headers={"Authorization": "Bearer nope"}).status_code == 401
     with c.websocket_connect("/monitors/x/ws", subprotocols=["sigint-key.s3cret"]) as ws:
         assert ws.accepted_subprotocol == "sigint-key.s3cret"
+    with pytest.raises(WebSocketDisconnect), c.websocket_connect("/monitors/x/ws?api_key=s3cret"):
+        pass  # an address ends up in logs
     assert exposure_warning("0.0.0.0") is None
     assert "no sign-in" in exposure_warning("0.0.0.0", open_console=True)
     assert exposure_warning("127.0.0.1", open_console=True) is None

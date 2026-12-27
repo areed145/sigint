@@ -532,17 +532,7 @@ class Setups:
         ``where`` is where in Lattice to look (``namespace``, ``tag_scheme``, ``role_attribute``); what it leaves out is as
         the site's setup in that namespace has it, else as the assets file does. An alarm on it needs the same."""
         reader = self._looks({**where}, entity)
-        try:
-            eid = reader.resolve(entity)
-            if eid is None:
-                raise KeyError(f"Lattice has no single entity for {entity}")
-            ent, tags = reader.tags_of(eid)
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                raise KeyError(f"Lattice has no {entity}") from e
-            raise ConnectionError(f"Lattice can't be read: {e}") from e
-        except OSError as e:
-            raise ConnectionError(f"Lattice can't be read: {e}") from e
+        eid, name, tags = self._one(reader, entity)
         blank = dict.fromkeys(("now", "at", "low", "high", "steps"))
         rows = [{"role": role, "tag": tag, "unit": reader._units.get(tag), **blank} for role, tag in sorted(tags.items())]
         note = None
@@ -554,9 +544,33 @@ class Setups:
         except Exception as e:  # any source error: what there is to watch is still known
             note = f"the historian can't be read: {type(e).__name__}: {e}"[:300]
         sites = {t.split("/", 1)[0] for t in tags.values() if "/" in t}
-        return {"entity": str(ent.get("id") or eid), "name": str(ent.get("name") or eid), "namespace": reader.cfg.namespace,
+        return {"entity": eid, "name": name, "namespace": reader.cfg.namespace,
                 "tag_scheme": reader.cfg.tag_scheme, "role_attribute": reader.cfg.role_attribute,
                 "site": sites.pop() if len(sites) == 1 else None, "readings": rows, "note": note}  # fmt: skip
+
+    def modes_near(self, entity: str, **where: str | None) -> list[dict[str, Any]]:
+        """The modes an alarm on a thing in Lattice goes by before its site's: the thing's own, else those of the nearest it is
+        part of. ``where`` is as in :meth:`readings`."""
+        reader = self._looks({**where}, entity)
+        eid, name, _ = self._one(reader, entity)
+        return self.modes.nearest_to([{eid: name}, *reader.within(eid, [])])
+
+    @staticmethod
+    def _one(reader: LatticeAssets, entity: str) -> tuple[str, str, dict[str, str]]:
+        """The id, the name and the tags by role of a thing that a person names."""
+        try:
+            eid = reader.resolve(entity)
+            if eid is None:
+                raise KeyError(f"Lattice has no single entity for {entity}")
+            ent, tags = reader.tags_of(eid)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise KeyError(f"Lattice has no {entity}") from e
+            raise ConnectionError(f"Lattice can't be read: {e}") from e
+        except OSError as e:
+            raise ConnectionError(f"Lattice can't be read: {e}") from e
+        eid = str(ent.get("id") or eid)
+        return eid, str(ent.get("name") or eid), tags
 
     def _looks(self, where: dict[str, str | None], entity: str) -> LatticeAssets:
         """What reads a thing that a person names. ``where`` is as in :meth:`readings`."""

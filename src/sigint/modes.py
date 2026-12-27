@@ -135,6 +135,15 @@ class Modes:
         """The same of each thing with a mode of its own; ``entity`` is its Lattice id."""
         return [{"entity": k} | self._now(m) for k in sorted(self.things.keys()) if (m := self.thing(k)) is not None]
 
+    def nearest_to(self, things: Things) -> list[dict[str, Any]]:
+        """The same of the nearest of ``things`` (:func:`things_of`) that has modes to name, with its ``name``. More than one
+        when they are as near as each other."""
+        for near in things:
+            found = [(e, name, m) for e, name in near.items() if (m := self.thing(e)) is not None and m["modes"]]
+            if found:
+                return [{"entity": e, "name": name} | self._now(m) for e, name, m in found]
+        return []
+
     def _now(self, m: dict[str, Any]) -> dict[str, Any]:
         fresh = self.now() <= _t(m["said"]) + GOOD_FOR
         return {**{x: m[x] for x in ("site", "since", "modes", "said")}, "mode": m["mode"] if fresh else None}

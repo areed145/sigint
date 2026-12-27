@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/modes/things?entity=` gives the modes that an alarm on one thing goes by, its own or those of the nearest thing it is part
+  of, so that a screen can offer them (#139).
 - `GET /ops/alarms` and `GET /ops/site-alarms` name the `tag` an alarm watches, and a site's joined conditions have `readings` with
   the tag of each, so that a screen can say locked or unlocked for a lock (#137).
 - `GET /ops/things?entity=` gives a screen a thing in Lattice with the readings of what is in it, up to 24 things at a time: each

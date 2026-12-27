@@ -187,6 +187,11 @@ class Ops:
             raise KeyError(f"no event {event_id!r}")
         return jsonable(self.setups.story(rec, self.event_log.all(), self._historian(), add, self.now, points))
 
+    def things(self, entities: list[str], **where: str | None) -> dict[str, Any]:
+        """Things in Lattice with their readings, how each is watched and which stands out."""
+        found = self.setups.things(entities, self.event_log.query(open_only=True), self._historian(), self.now, **where)
+        return dict(jsonable(found))
+
     def _historian(self) -> Any:
         from .runner import source_from_url
 

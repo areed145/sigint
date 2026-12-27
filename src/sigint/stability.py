@@ -64,6 +64,7 @@ STABILITY: dict[str, tuple[str, str]] = {
     "tryout": (EXPERIMENTAL, "new: when an alarm would have gone off in the past (Ops OS)"),
     "history": (EXPERIMENTAL, "new: the past of a reading, to chart, with its alarms' limits (Ops OS)"),
     "story": (EXPERIMENTAL, "new: the readings that belong beside an alert, and what moved first (Ops OS)"),
+    "things": (EXPERIMENTAL, "new: a thing with its readings, how each is watched and which stands out (Ops OS)"),
     "around": (EXPERIMENTAL, "new: what is around a thing in Lattice, for story"),
     "moves": (EXPERIMENTAL, "new: when a reading stopped being as it usually is, for story"),
     "setups": (EXPERIMENTAL, "new: a site's assets and alarm records over the API (Ops OS)"),

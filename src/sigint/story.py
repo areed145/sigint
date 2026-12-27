@@ -10,7 +10,7 @@ for a person, or Seer, to judge.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -202,6 +202,19 @@ def of(
     }
 
 
+def alarm_tags(rec: EventRecord, asset: Asset | None, known: Collection[str] = ()) -> list[str]:
+    """The tags an alert is about."""
+    roles = {tag: role for role, tag in asset.tags.items()} if asset is not None else {}
+    joined = [str(x["tag"]) for x in conditions.leaves(asset.conditions) if x.get("tag")] if asset and asset.conditions else []
+    role = rec.monitor.partition(":")[2]
+    return (
+        [t for t in rec.tags if t in roles or t in known]
+        or [t for t, r in roles.items() if r == role]
+        or joined
+        or list(rec.tags)
+    )
+
+
 def _with_own(rec: EventRecord, asset: Asset | None, near: list[Near], add: list[str]) -> list[Near]:
     """The reading in alarm first, then what a person asked for, then the rest, each once."""
     roles = {tag: role for role, tag in asset.tags.items()} if asset is not None else {}
@@ -209,13 +222,7 @@ def _with_own(rec: EventRecord, asset: Asset | None, near: list[Near], add: list
     name = rec.name or rec.asset
     leaves = conditions.leaves(asset.conditions) if asset is not None and asset.conditions else []
     joined = {leaf["tag"]: leaf for leaf in leaves if leaf.get("tag")}
-    role = rec.monitor.partition(":")[2]
-    alarm = (
-        [t for t in rec.tags if t in roles or t in there]
-        or [t for t, r in roles.items() if r == role]
-        or list(joined)
-        or list(rec.tags)
-    )
+    alarm = alarm_tags(rec, asset, there)
 
     def own(tag: str, why: str) -> Near:
         if (n := there.get(tag)) is not None:

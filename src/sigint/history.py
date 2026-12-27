@@ -110,16 +110,25 @@ def limits_of(a: Asset, book: AlarmBook, modes: Modes) -> list[tuple[str, dict[s
         low, high = lim.get("low"), lim.get("high")
         if (low is None and high is None) or not (monitor in runs or monitor == conditions.NAME):
             continue
-        about = {"asset": a.id, "monitor": monitor, "entity": a.entity, "kind": "", "name": a.name}
-        said, record = book.classify(**about), book.find(**about)
-        site = str(a.source.get("site") or (tag.partition("/")[0] if "/" in tag else "")) or None
-        why = modes.judged(record.modes, site, things=things_of(a))[0] if record else None
+        said = book.classify(**about(a, monitor))
         out.append((tag, {
             "alarm": setup.removeprefix(ALARM) if setup.startswith(ALARM) else f"{a.id}:{monitor}",
             "kind": monitor.partition(":")[0], "low": low, "high": high, "summary": said["summary"],
-            "held": why["mode"] if why else None,
+            "held": held(a, monitor, tag, book, modes),
         }))  # fmt: skip
     return out
+
+
+def about(a: Asset, monitor: str) -> dict[str, Any]:
+    return {"asset": a.id, "monitor": monitor, "entity": a.entity, "kind": "", "name": a.name}
+
+
+def held(a: Asset, monitor: str, tag: str, book: AlarmBook, modes: Modes) -> str | None:
+    """The operating mode that holds an asset's alarm back now."""
+    record = book.find(**about(a, monitor))
+    site = str(a.source.get("site") or (tag.partition("/")[0] if "/" in tag else "")) or None
+    why = modes.judged(record.modes, site, things=things_of(a))[0] if record else None
+    return why["mode"] if why else None
 
 
 def _numbers(frame: pd.DataFrame | None, tag: str) -> pd.Series:

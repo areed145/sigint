@@ -35,7 +35,7 @@ from typing import Any
 
 import pandas as pd
 
-from . import conditions, story
+from . import conditions, story, things
 from .alarm_records import ALARM, AlarmBook, AlarmRecord
 from .alarm_records import check_duration as _duration
 from .around import Around, Surroundings
@@ -252,6 +252,7 @@ class Setups:
         self.lattice: LatticeAssetConfig | None = None  # the assets file's, for where Lattice is
         self._readers: dict[str, tuple[dict[str, Any], LatticeAssets]] = {}
         self._around = Around()
+        self._things = things.Things()
         self._lock = threading.RLock()
 
     def all(self) -> list[Setup]:
@@ -528,12 +529,7 @@ class Setups:
         and was in the last day when the historian (``source``) can say. ``steps`` says it was only 0 or 1, as a door is.
         ``where`` is where in Lattice to look (``namespace``, ``tag_scheme``, ``role_attribute``); what it leaves out is as
         the site's setup in that namespace has it, else as the assets file does. An alarm on it needs the same."""
-        given = {k: v for k, v in where.items() if v}
-        looks = self._where() | given
-        same = [s.setup for s in self.all() if (s.setup.get("namespace") or "home") == looks.get("namespace", "home")]
-        if same and (self.lattice is None or looks["namespace"] != self.lattice.namespace):
-            looks |= {k: str(same[0][k]) for k in ("tag_scheme", "role_attribute") if same[0].get(k) and k not in given}
-        reader = self._reader(key_of("readings"), {**looks, "assets": [{"entity": entity, "id": "readings"}]})
+        reader = self._looks({**where}, entity)
         try:
             eid = reader.resolve(entity)
             if eid is None:
@@ -559,6 +555,24 @@ class Setups:
         return {"entity": str(ent.get("id") or eid), "name": str(ent.get("name") or eid), "namespace": reader.cfg.namespace,
                 "tag_scheme": reader.cfg.tag_scheme, "role_attribute": reader.cfg.role_attribute,
                 "site": sites.pop() if len(sites) == 1 else None, "readings": rows, "note": note}  # fmt: skip
+
+    def _looks(self, where: dict[str, str | None], entity: str) -> LatticeAssets:
+        """What reads a thing that a person names. ``where`` is as in :meth:`readings`."""
+        given = {k: v for k, v in where.items() if v}
+        looks = self._where() | given
+        same = [s.setup for s in self.all() if (s.setup.get("namespace") or "home") == looks.get("namespace", "home")]
+        if same and (self.lattice is None or looks["namespace"] != self.lattice.namespace):
+            looks |= {k: str(same[0][k]) for k in ("tag_scheme", "role_attribute") if same[0].get(k) and k not in given}
+        return self._reader(key_of("readings"), {**looks, "assets": [{"entity": entity, "id": "readings"}]})
+
+    def things(self, entities: list[str], events: list[EventRecord], source: Any = None, now: Any = None,
+               **where: str | None) -> dict[str, Any]:  # fmt: skip
+        """Things in Lattice with the readings of what is in them, how each is watched and which stands out
+        (:mod:`sigint.things`). ``where`` is as in :meth:`readings`."""
+        if not entities:
+            raise ValueError("name a thing")
+        found = self._things.find(self._looks(where, entities[0]), entities)
+        return things.of(found, source, self.registry.all(), events, self._book(), self.modes, now)
 
     def history(self, tags: list[str], source: Any = None, since: str = "1D", until: Any = None, points: int = 300
                 ) -> dict[str, Any]:  # fmt: skip

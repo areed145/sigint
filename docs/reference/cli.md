@@ -188,6 +188,8 @@ shows the server's scheduler; `p` does nothing, because the server schedules.
 
 `sigint mcp` speaks MCP over stdio by default, so any MCP client can start it. Use `--transport streamable-http` to
 run it as a shared server, which asks its callers for the [same tokens](../how-to/sign-in.md) as `sigint serve`. See [Agents](../how-to/use-from-agents.md).
+`--state`, `--source` and `--file` are as for `sigint serve` and the console: whose events and alarms the agent reads, and the data that
+`explain_event` explains them from.
 
 ## Examples and benchmarks
 

@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Agents can read what Sigint thinks is wrong and what it watches for, over MCP: `list_events`, `event_info`, `explain_event`, `list_alarms`,
+  `alarm_info` and `list_site_alarms` give the answers of `/ops/events`, `/ops/alarms` and `/ops/site-alarms` (#152). They change nothing.
+  `sigint mcp` takes `--state`, `--source` and `--file`, so that `explain_event` has the data to explain from.
 - What is retired in Lattice stops being watched within seconds (areed145/relay#381). `sigint serve` reads its assets again when Relay
   says a thing is retired or back, and the open alerts of an asset or sensor that is retired close with `reason: retired`. An asset named by its
   Lattice id is paused too when that id is retired; before, it was watched on.
@@ -93,7 +96,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - The health routes, which ask for no key, name only the kind of error when runs fail or an asset can't be read from Lattice (#111). They
   gave its whole text, which can hold a host, a path or a password. That is in the log, and in `GET /ops/scheduler` behind the key.
+- Asking which alerts are open doesn't read every event Sigint has kept (#165). The ids of the open ones are kept beside the events (`events_open`),
+  and put right from the events whenever those are all read, so a state store from before needs nothing done to it.
+  Upgrade every process that shares a state store together: what an older one opens is listed once a newer one has read all the events.
 - Two downloaded wheels, 55 MB, are out of the repository (#153), and `*.whl` is ignored. They stay in its history.
+- The scope page says where alarm records stand: the record says what a finding means and how urgent it is, and Dispatch says who acts and by
+  when (#151).
 - Setting a threshold while a run is saving the same monitor no longer undoes the run (#79). Its points were scored again, and an alert that
   had gone out could go out again. The asset's own record of the threshold is kept through a run too.
 - The key no longer goes in an address, where the access log, a proxy's log and the browser's history keep it (#156). The diagnostics pages

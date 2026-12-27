@@ -14,13 +14,15 @@ from sigint.state import MemoryStore
 
 
 class Counting(MemoryStore):
-    """A store that counts what is read, and can do something as a record is written or fail to be written."""
+    """A store that counts what is read, and can do something around its next write or delete, or fail to write."""
 
     def __init__(self) -> None:
         super().__init__()
         self.reads = 0
         self.before_put: Callable[[], Any] | None = None
         self.after_put: Callable[[], Any] | None = None
+        self.before_delete: Callable[[], Any] | None = None
+        self.after_delete: Callable[[], Any] | None = None
         self.broken = False
 
     def get(self, key: str) -> bytes | None:
@@ -33,6 +35,13 @@ class Counting(MemoryStore):
             raise OSError("disk full")
         super().put(key, value)
         self._now("after_put")
+
+    def delete(self, key: str) -> None:
+        self._now("before_delete")
+        if self.broken:
+            raise OSError("disk full")
+        super().delete(key)
+        self._now("after_delete")
 
     def _now(self, when: str) -> None:
         do, _ = getattr(self, when), setattr(self, when, None)
@@ -107,46 +116,69 @@ def test_filters_and_the_limit_apply_to_the_open_ones() -> None:
     assert [r.id for r in log.query(open_only=True, asset="P-1", limit=1)] == [rec(2).id]
 
 
-@pytest.mark.parametrize("when", ["before_put", "after_put"])
-@pytest.mark.parametrize("where", ["store", "marks"])
-@pytest.mark.parametrize("opens", [True, False])
-def test_two_that_write_at_once_never_lose_an_open_event(when: str, where: str, opens: bool) -> None:
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize(
+    ("opens", "where", "what"),
+    [(True, "store", "put"), (True, "marks", "put"), (False, "store", "put"), (False, "marks", "delete")],
+)
+def test_two_that_write_at_once_never_lose_an_open_event(when: str, opens: bool, where: str, what: str) -> None:
     """One opens and the other closes the same event, the second one in the middle of the first one's writing."""
     a, b = pair()
     a.put(rec(1, is_open=not opens))
-    setattr(getattr(a, where), when, lambda: b.put(rec(1, is_open=not opens)))
+    hooked = getattr(a, where)
+    setattr(hooked, f"{when}_{what}", lambda: b.put(rec(1, is_open=not opens)))
     a.put(rec(1, is_open=opens))
+    assert getattr(hooked, f"{when}_{what}") is None  # it did happen
     assert ids(a.query(open_only=True)) == truth(a) == ids(b.query(open_only=True))
 
 
-def test_an_event_opened_while_its_mark_is_taken_away_keeps_one() -> None:
+def test_an_event_that_opens_while_all_are_read_keeps_its_mark() -> None:
     a, b = pair()
     a.put(rec(1, is_open=True))
-    delete = a.marks.delete  # type: ignore[union-attr]
+    raws, a.store.get = a.store.get, lambda key: None  # type: ignore[method-assign]  # read before it was written
+    check = a._check_marks
 
-    def slow(key: str) -> None:
-        a.marks.delete = delete  # type: ignore[method-assign, union-attr]
-        b.put(rec(1, is_open=True))
-        delete(key)
+    def later(open_ids: set[str]) -> None:
+        a.store.get = raws  # type: ignore[method-assign]
+        a.marks.after_delete = lambda: pytest.fail("its mark was away for a moment")  # type: ignore[union-attr]
+        check(open_ids)
 
-    a.marks.delete = slow  # type: ignore[method-assign, union-attr]
-    a.put(rec(1))
-    assert ids(b.query(open_only=True)) == truth(b) == {rec(1).id}
+    a._check_marks = later  # type: ignore[method-assign]
+    assert a.all() == []
+    assert ids(b.query(open_only=True)) == {rec(1).id}
 
 
-def test_marks_that_cannot_be_kept_lose_no_record_and_no_open_event() -> None:
+class Sink:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    def send(self, alert: Any) -> None:
+        self.sent.append(alert.transition)
+
+
+def test_an_alert_goes_out_when_the_marks_cannot_be_written() -> None:
+    sink = Sink()
+    log = EventLog(Counting(), marks=Counting(), sinks=[sink])
+    log.all()
+    log.marks.broken = True  # type: ignore[union-attr]
+    t = pd.Timestamp("2026-01-01", tz="UTC")
+    row = pd.DataFrame([{"start": t, "end": t + pd.Timedelta("1h"), "peak_score": 2.0}])
+    log.record("P-1", "limits:t", row, through=t + pd.Timedelta("1h"))
+    assert sink.sent == ["open"]
+    assert not log._marked  # so whoever asks reads every record
+    assert len(log.query(open_only=True)) == 1
+    log.marks.broken = False  # type: ignore[union-attr]
+    log.all()
+    assert log._marked and len(log.query(open_only=True)) == 1
+
+
+def test_a_close_is_saved_when_its_mark_cannot_be_taken_away() -> None:
     log = pair()[0]
     log.put(rec(1, is_open=True))
-    log.marks.delete = lambda key: (_ for _ in ()).throw(OSError("disk full"))  # type: ignore[method-assign, union-attr]
-    log.put(rec(1))  # saved, so whoever closed it goes on to tell the sinks
-    assert log.query(open_only=True) == []
     log.marks.broken = True  # type: ignore[union-attr]
-    with pytest.raises(OSError):  # not saved, so nothing is told and the next run opens it
-        log.put(rec(2, is_open=True))
-    assert log.get(rec(2).id) is None
-    EventLog(log.store).put(rec(3, is_open=True))
-    assert ids(log.all()) == {rec(1).id, rec(3).id}
-    assert ids(log.query(open_only=True)) == {rec(3).id}
+    log.put(rec(1))
+    assert not log._marked
+    assert log.query(open_only=True) == []
 
 
 def test_one_dropped_for_its_age_is_not_open() -> None:

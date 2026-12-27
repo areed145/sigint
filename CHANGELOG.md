@@ -96,6 +96,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - Asking which alerts are open doesn't read every event Sigint has kept (#165). The ids of the open ones are kept beside the events (`events_open`),
   and put right from the events whenever those are all read, so a state store from before needs nothing done to it.
+  Upgrade every process that shares a state store together: what an older one opens is listed once a newer one has read all the events.
 - Two downloaded wheels, 55 MB, are out of the repository (#153), and `*.whl` is ignored. They stay in its history.
 - The scope page says where alarm records stand: the record says what a finding means and how urgent it is, and Dispatch says who acts and by
   when (#151).

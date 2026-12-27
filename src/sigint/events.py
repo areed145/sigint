@@ -321,7 +321,7 @@ class EventLog:
     def put(self, rec: EventRecord) -> None:
         rec.updated = time.time()
         if rec.open:  # marked first, so that one cut short leaves a mark too many and never an open event without one
-            self._mark(rec.id)
+            self._settle_mark(rec.id, True)
         self.store.put(rec.id, json.dumps(rec.to_dict(), default=str).encode())
         self._settle_mark(rec.id, rec.open)
 
@@ -330,17 +330,21 @@ class EventLog:
             self.marks.put(event_id, b"1")
 
     def _unmark(self, event_id: str) -> None:
-        """Take a mark away, and put it back if another process has opened the event meanwhile."""
-        if self.marks is None or self.marks.get(event_id) is None:
+        """Take away the mark of an event that isn't open, and put it back if another process has opened it meanwhile."""
+        if self.marks is None or self.marks.get(event_id) is None or self._is_open(event_id):
             return
         self.marks.delete(event_id)
-        raw = self.store.get(event_id)
-        if raw is not None and json.loads(raw).get("open"):
+        if self._is_open(event_id):
             self._mark(event_id)
+
+    def _is_open(self, event_id: str) -> bool:
+        raw = self.store.get(event_id)
+        return raw is not None and bool(json.loads(raw).get("open"))
 
     def _settle_mark(self, event_id: str, is_open: bool) -> None:
         """Mark an event as its record now says. An open one is looked at again, since whoever closed it at the same time may
-        have taken its mark away. Never raises: the record is saved, and whoever saved it still has to tell the sinks."""
+        have taken its mark away. Never raises: the alert matters more than the list, so the record is saved and the sinks told
+        all the same."""
         try:
             self._mark(event_id) if is_open else self._unmark(event_id)
         except Exception as e:

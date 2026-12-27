@@ -36,7 +36,7 @@ from typing import Any
 import pandas as pd
 
 from . import conditions, story, things
-from .alarm_records import ALARM, AlarmBook, AlarmRecord, current
+from .alarm_records import ALARM, AlarmBook, AlarmRecord, check_one_unit, current
 from .alarm_records import check_duration as _duration
 from .around import Around, Surroundings
 from .assets import Asset, AssetRegistry
@@ -96,6 +96,7 @@ def records_of(site: str, setup: dict[str, Any]) -> list[AlarmRecord]:
     ids = [r.id for r in out]
     if len(ids) != len(set(ids)):
         raise ValueError("alarm record ids must be unique")
+    check_one_unit(out)
     return out
 
 
@@ -371,6 +372,8 @@ class Setups:
             reader, records = self._reader(site, setup), records_of(site, setup)
             others = self._kept()
             self._taken(site, setup, [r.id for r in records], others)
+            for b in self.books() or [AlarmBook.load()]:  # the file's records are for every site's assets
+                check_one_unit([*(r for r in b.records if not r.setup), *records])
             old = next((s for s in others if s.site == site), None)
             changed = old is None or old.setup != setup
             out: dict[str, Any] = {"site": site, "changed": changed, "records": [r.id for r in records], "assets": [],

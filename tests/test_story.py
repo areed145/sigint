@@ -200,6 +200,26 @@ def test_a_freezer_that_lost_its_power(state):
     assert humid["tag"] == OUT and humid["moved"] is None and humid["readings"]
 
 
+FOUND = [MonitorEntry("auto:robust_z", "power/z", "auto", "robust_z", "univariate", ["power"], "fitted")]  # by Sigint itself
+
+
+@pytest.mark.parametrize("on, watched", [
+    ({"monitors": FOUND}, True),
+    ({"setpoints": {"power": {"silent_after": "6h"}}}, True),
+    ({"monitors": FOUND, "last_run": {"monitors": {"auto:robust_z": {"provisional": True}}}}, False),  # still learning
+])  # fmt: skip
+def test_what_a_detector_watches_isnt_said_to_be_unwatched(state, on, watched):
+    """areed145/sigint#134"""
+    s = _setups(state, _garage())
+    a = _asset(s, "power", "freezer", {"power": POWER}, power={})
+    a.monitors = []
+    for k, v in on.items():
+        setattr(a, k, v)
+    s.registry.put(a)
+    got = _story(state)
+    assert {t["tag"]: t["watched"] for t in got["tracks"]}[POWER] is watched
+
+
 UNIT, HEADER = "GLC.unit_B_speed", "GLC.header_p"
 WELLS = [f"GL-{i:02}" for i in range(1, 25)]
 

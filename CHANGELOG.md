@@ -77,6 +77,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- What explains an alert (`GET /ops/events/<id>/story`) no longer says that nothing watches a reading when a detector that Sigint found for itself,
+  or an alarm for its silence, does (#134).
 - Closing the terminal no longer ends in a traceback now and then: a row or tab highlighted just before it closed is left alone (#131).
 - A Sigint that restarts or syncs while it is cut off from Lattice goes on with the assets it has after one wait for Lattice. It waited
   15 seconds for each asset, so a site with many could go unwatched for minutes (areed145/relay#355).

@@ -21,7 +21,7 @@ from .alarm_records import AlarmBook
 from .around import Near, Surroundings
 from .assets import Asset
 from .events import EventRecord
-from .history import MOST_DAYS, WAIT, _numbers, _reading, _turns, limits_of
+from .history import MOST_DAYS, WAIT, _numbers, _reading, _turns, limits_of, watched_by
 from .modes import Modes
 from .moves import Move, moved, two_state, words
 from .runner import read_history
@@ -67,19 +67,6 @@ def window(rec: EventRecord, now: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timest
     return start - lead, max(until, start), cut
 
 
-def watching(a: Asset, book: AlarmBook, modes: Modes) -> set[str]:
-    """The tags an asset is watched by: by a limit, a trend, a condition or a detector."""
-    if a.dropped or a.trial or not (a.status == "active" or a.partly_watched):
-        return set()
-    tags = {tag for tag, _ in limits_of(a, book, modes)}
-    if a.conditions:
-        return tags | {leaf["tag"] for leaf in conditions.leaves(a.conditions) if leaf.get("tag")}
-    for m in a.monitors:
-        if m.status != "error" and ":" not in m.name:  # a detector's: a limit's and a forecast's are above
-            tags |= set(a.tags.values()) if not m.columns else {a.tags.get(c, c) for c in m.columns} & set(a.tags.values())
-    return tags
-
-
 def of(
     rec: EventRecord,
     source: Any,
@@ -99,7 +86,7 @@ def of(
     start = utc(rec.start)
     asset = next((a for a in assets if a.id == rec.asset), None)
     notes = [f"it has gone on for longer than {LONGEST.days} days: these are the first"] if cut else []
-    watched: set[str] = set().union(*(watching(a, book, modes) for a in assets))
+    watched: set[str] = {tag for a in assets for tag, _ in watched_by(a, book, modes)}
     try:
         there = around(asset, watched)
         notes += there.notes

@@ -372,6 +372,8 @@ class Setups:
             reader, records = self._reader(site, setup), records_of(site, setup)
             others = self._kept()
             self._taken(site, setup, [r.id for r in records], others)
+            for b in self.books() or [AlarmBook.load()]:  # the file's records are for every site's assets
+                check_one_unit([*(r for r in b.records if not r.setup), *records])
             old = next((s for s in others if s.site == site), None)
             changed = old is None or old.setup != setup
             out: dict[str, Any] = {"site": site, "changed": changed, "records": [r.id for r in records], "assets": [],

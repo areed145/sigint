@@ -118,8 +118,11 @@ def test_a_lattice_that_was_rebuilt_pauses_nothing_it_is_still_asked_for(tmp_pat
     assert la.registry.get("by-id").status == "active"
     fake.things |= {"lt-n": ("device", "lake/Other", {}, {"ha_device": "lake/d1"}), "lt-m": _sensor("bedroom")}
     fake.rels.append(("part_of", "lt-m", "lt-n"))
-    la.cfg.assets[0]["id"] = "renamed"  # it is there again, as another asset: one problem is one alarm
+    la.cfg.assets[0]["id"] = "renamed"
     la.sync()
+    assert la.registry.get("by-id").status == "active"  # its other sensor isn't there yet
+    fake.rels.append(("part_of", "o1", "lt-n"))
+    la.sync()  # it is all there again, as another asset: one problem is one alarm
     assert (la.registry.get("by-id").status, la.registry.get("renamed").status) == ("paused", "active")
 
 

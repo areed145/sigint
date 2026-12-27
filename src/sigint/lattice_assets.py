@@ -602,8 +602,9 @@ class LatticeAssets:
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
             if self._mine(a) and a.id not in seen and not a.dropped and whole:
                 state = self._whether(str(a.entity)) if a.entity else None
-                if a.entity and state in (None, "unknown") and a.source.get("ref") in asked and not read & set(a.tags.values()):
-                    # Lattice was rebuilt and may not have it yet, or can't be asked. Unless another asset reads the same now
+                if a.entity and state in (None, "unknown") and a.source.get("ref") in asked \
+                        and not (a.tags and set(a.tags.values()) <= read):
+                    # Lattice was rebuilt and may not have it yet, or can't be asked. Unless others read all of its tags now
                     why = "never had it: was it rebuilt, or restored from before?" if state else "didn't say whether it is gone"
                     note = f"still watched, though Lattice has nothing that fits. It {why}"
                     rows.append({"asset": a.id, "entity": a.entity, "result": "error", "note": note})

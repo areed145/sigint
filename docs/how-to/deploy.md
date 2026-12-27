@@ -57,6 +57,14 @@ sigint mcp --transport streamable-http --port 8001  # remote agents
 claude mcp add sigint -- sigint mcp
 ```
 
+Over HTTP it takes `SIGINT_API_KEY` and `SIGINT_ACCESS` as `sigint serve` does, so give it the same ones. A request without a good
+token is answered 401, and an agent can read and analyze but not change a monitor. With neither set, whoever reaches the port can
+change any monitor, and the log says so when `--host` isn't this machine. See [Know who is calling](sign-in.md).
+
+```bash
+claude mcp add --transport http sigint http://<server>:8001/mcp --header "Authorization: Bearer $SEER_SIGINT_TOKEN"
+```
+
 ## Sizing
 
 * **Hundreds of tags.** Multivariate fits take seconds on one core.

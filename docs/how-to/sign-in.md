@@ -34,8 +34,9 @@ caller whose variable is empty can't get in, and the log says so.
   person turns it on. It can't pause an asset, change its thresholds or send a test alert either. It reads the
   [monitors API](../reference/rest.md) and changes nothing there, because the monitors behind the alarms are among them. It can
   still label events and score data that it sends.
-- **The [MCP server](deploy.md#mcp-server-for-agents) checks nobody yet**, so whoever reaches it can change any monitor. Run it over
-  stdio, or where only those you trust can reach it.
+- **The [MCP server](deploy.md#mcp-server-for-agents) over HTTP lets in the same callers**, with the same rights as the monitors API:
+  an agent reads and analyzes there, and changes no monitor. Over stdio it asks nobody, because whoever starts it already has
+  Sigint's state.
 - **A caller with its own token is only itself.** Naming someone else in `by` is refused with 403.
 - **Anyone with `work` who isn't an agent can pause what is watched**, a single alarm's asset too, as in the console.
 - **Conn keeps using the shared key**, which lets it say who is at the screen. A token of its own would make everything a person

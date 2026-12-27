@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from . import core
 from .api_docs import API_DESCRIPTION, TAGS, route
-from .callers import Access, Actor, ActorKind, Door, May, NoKeys, SignInError, Worker, asking, bearer
+from .callers import Access, Actor, Denied, Door, May, NoKeys, SignInError, asking, bearer
 
 log = logging.getLogger("sigint.service")
 _LOOPBACK = {"127.0.0.1", "localhost", "::1", ""}
@@ -53,15 +53,12 @@ def exposure_warning(host: str | None, open_console: bool = False) -> str | None
             "monitors and change thresholds. Set SIGINT_API_KEY, or bind to 127.0.0.1.")
 
 
-def _is_agent(who: Actor) -> bool:
-    return who.name is not None and ActorKind.of(who.name) is ActorKind.AGENT
-
-
-def _changing(who: Worker) -> Actor:
-    """Someone who may change a monitor. An agent may not: the monitors behind a site's alarms are kept with all the others,
-    and one refitted or removed here would leave an alarm that says it is on and never goes off."""
-    if _is_agent(who):
-        raise HTTPException(403, f"{who.name} is an agent, and what is watched is a person's to change")
+def _changing(who: Actor = Depends(asking)) -> Actor:  # noqa: B008
+    """Someone who may change a monitor (:meth:`Actor.changes_monitors`)."""
+    try:
+        who.changes_monitors()
+    except Denied as e:
+        raise HTTPException(403, str(e)) from e
     return who
 
 
@@ -75,7 +72,7 @@ def ws_key_ok(ws: WebSocket) -> tuple[bool, str | None]:
             who = door.who(*given)
         except (SignInError, NoKeys):
             return False
-        return who is not None and May.WORK in who.may and not _is_agent(who)
+        return who is not None and May.WORK in who.may and not who.is_agent
 
     if good(ws.headers.get("x-api-key"), bearer(ws.headers.get("authorization"))):
         return True, None

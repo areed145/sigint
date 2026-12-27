@@ -7,6 +7,9 @@ The MCP server gives an agent these tools:
   control loop, compute alarm KPIs, analyse alarm floods, project remaining life, and account for deferment.
 * **Persistent monitors:** create, process, info, drift, label, maintenance, list and delete.
 
+Over stdio an agent may use all of them. Over HTTP, an agent with [its own token](sign-in.md) may use the first two groups and look at
+monitors, but not change one: creating, processing, labeling, maintenance and deleting are refused.
+
 A typical loop for an autonomous monitoring agent:
 
 1. **Onboard an asset.** Call `discover_process` on a week of data with some movement in it, and

@@ -81,6 +81,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The MCP server over HTTP (`sigint mcp --transport streamable-http` or `sse`) asks who is calling, by the same `SIGINT_API_KEY` and
+  `SIGINT_ACCESS` as `sigint serve`: a request without a good token is a 401, and an agent reads and analyzes but can't create, feed,
+  label, pause or delete a monitor. Before, whoever reached the port could change any monitor. Clients that called it without a token
+  need one now, once any is set. Over stdio nothing changes (#89).
 - What explains an alert (`GET /ops/events/<id>/story`) no longer says that nothing watches a reading when a detector that Sigint found for itself,
   or an alarm for its silence, does (#134).
 - Closing the terminal no longer ends in a traceback now and then: a row or tab highlighted just before it closed is left alone (#131).

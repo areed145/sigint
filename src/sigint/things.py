@@ -44,7 +44,7 @@ class Unknown(LookupError):
 
 
 @dataclass(frozen=True)
-class Thing:
+class EntityReadings:
     """A thing and the readings of what is in it, its own first. ``cut`` when there is more in it than was looked at."""
 
     id: str
@@ -54,20 +54,20 @@ class Thing:
     cut: bool = False
 
 
-class Things:
+class EntityReader:
     """Things as Lattice has them, kept a while: every open screen asks each minute."""
 
     def __init__(self) -> None:
-        self._kept: Kept[Thing] = Kept(256)
+        self._kept: Kept[EntityReadings] = Kept(256)
 
-    def find(self, reader: LatticeAssets, entities: list[str]) -> list[Thing | str]:
+    def find(self, reader: LatticeAssets, entities: list[str]) -> list[EntityReadings | str]:
         """Each thing, or why there is none. ``ConnectionError`` when Lattice can't be read."""
         entities = list(dict.fromkeys(entities))
         if len(entities) > MOST_THINGS:
             raise ValueError(f"at most {MOST_THINGS} things at a time, not {len(entities)}")
         cfg = reader.cfg
 
-        def one(entity: str) -> Thing | str:
+        def one(entity: str) -> EntityReadings | str:
             key = (cfg.namespace, entity, cfg.tag_scheme, cfg.role_attribute)
             try:
                 return self._kept.get(key, lambda: _find(reader, entity))
@@ -77,7 +77,7 @@ class Things:
         return [one(e) for e in entities]
 
 
-def _find(reader: LatticeAssets, ref: str) -> Thing:
+def _find(reader: LatticeAssets, ref: str) -> EntityReadings:
     try:
         eid = reader.resolve(ref)
         if eid is None:
@@ -97,7 +97,7 @@ def _find(reader: LatticeAssets, ref: str) -> Thing:
         raise ConnectionError(f"Lattice can't be read: {e}") from e
 
 
-def _with_readings(reader: LatticeAssets, ent: dict[str, Any], eid: str, name: str, got: dict[str, Any]) -> Thing:
+def _with_readings(reader: LatticeAssets, ent: dict[str, Any], eid: str, name: str, got: dict[str, Any]) -> EntityReadings:
     rows = {str(e["id"]): e for e in got.get("entities") or []} | {eid: ent}
     parents, role_of = parents_of(got), reader.cfg.role_attribute
 
@@ -121,7 +121,7 @@ def _with_readings(reader: LatticeAssets, ent: dict[str, Any], eid: str, name: s
         why, called = ("same", name) if thing == eid else ("inside", short(rows.get(thing, {}).get("name")))
         near.append(Near(tag, role, attrs.get("unit"), thing, called, why, name, short(rows[i].get("name"))))
     cut = len(below) > MOST_IN or len(rows) >= LATTICE_MOST
-    return Thing(eid, name, ent.get("kind"), tuple(_named(list({n.tag: n for n in near}.values()))), cut)
+    return EntityReadings(eid, name, ent.get("kind"), tuple(_named(list({n.tag: n for n in near}.values()))), cut)
 
 
 def _tags(a: Asset) -> set[str]:
@@ -159,7 +159,7 @@ def _past(value: Any, limits: list[dict[str, Any]]) -> bool:
 
 
 def of(
-    found: list[Thing | str],
+    found: list[EntityReadings | str],
     source: Any,
     assets: list[Asset],
     events: list[EventRecord],
@@ -170,8 +170,8 @@ def of(
     """What to show of each thing. ``LookupError`` when too many others are reading the past."""
     end = utc(now) if now is not None else pd.Timestamp.now(tz="UTC")
     day, lately = end - pd.Timedelta("1D"), end - LATELY
-    each = _shares([len(t.near) if isinstance(t, Thing) else 0 for t in found])
-    shown = [t.near[:n] if isinstance(t, Thing) else () for t, n in zip(found, each, strict=True)]
+    each = _shares([len(t.near) if isinstance(t, EntityReadings) else 0 for t in found])
+    shown = [t.near[:n] if isinstance(t, EntityReadings) else () for t, n in zip(found, each, strict=True)]
     tags = list(dict.fromkeys(n.tag for near in shown for n in near))
     frame, older, note = _read(source, tags, day, end) if tags else (None, None, None)
     limits: dict[str, list[dict[str, Any]]] = {}

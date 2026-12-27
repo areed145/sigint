@@ -199,6 +199,15 @@ def _current(setup: dict[str, Any]) -> dict[str, Any]:
     return setup | {"records": [current(r) if isinstance(r, dict) else r for r in records]}
 
 
+def _edited(alarm: dict[str, Any], was: dict[str, Any] | None) -> dict[str, Any]:
+    """An alarm sent back with both names of its level, as :func:`_shown_alarm` gives it, where only one was changed: without
+    the one that is still as it ``was``."""
+    new, old, kept = alarm.get("consequence_level"), alarm.get("severity"), (was or {}).get("consequence_level")
+    if None in (new, old, kept) or new == old or kept not in (new, old):
+        return alarm
+    return {k: v for k, v in alarm.items() if k != ("severity" if old == kept else "consequence_level")}
+
+
 def _shown_alarm(alarm: dict[str, Any] | None) -> dict[str, Any] | None:
     """An alarm as the API gives it, with ``severity`` beside ``consequence_level`` until no caller reads the old name: a
     screen that found neither would send the alarm back with another one."""
@@ -475,13 +484,13 @@ class Setups:
         turn one on nor touch one that a person did."""
         if not _SITE.fullmatch(alarm_id):
             raise ValueError(f"alarm {alarm_id!r} must be lowercase letters, digits, '-' or '_'")
-        sent = tidy(alarm)
         key = key_of(alarm_id)
         with self._lock:
             others = self._kept()
             old = next((s for s in others if s.site == key), None)
             last = old.version if old else int(self.gone.get(key) or 0)  # a new one never takes a version that was used
             was = old.alarm if old else None
+            sent = tidy(_edited(alarm, was))
             _drafts_only(by, only_drafts, sent, was)
             check_stage(f"alarm {alarm_id!r}", sent, was)
             draft, had = stage_of(sent) == "draft", old.setup["assets"][0]["id"] if old and old.setup["assets"] else None

@@ -60,7 +60,13 @@ def test_a_kept_setup_and_a_kept_alarm_with_the_old_names_still_work(tmp_path):
     for again in (draft, {k: v for k, v in shown.items() if k != "severity"}, shown):
         assert s.put_alarm("cellar", again)["changed"] is False
     assert s.put("lake", {"assets": [], "records": [OLD]})["changed"] is False
-    kept = s.put_alarm("cellar", draft | {"severity": "major"}, version=3)
+    # what was shown, with one of its two names changed: that is the one that counts
+    assert s.put_alarm("cellar", shown | {"severity": "severe"}, version=3)["alarm"]["consequence_level"] == "severe"
+    shown = s.alarm("cellar")["alarm"]
+    assert s.put_alarm("cellar", shown | {"consequence_level": "minor"}, version=4)["alarm"]["severity"] == "minor"
+    with pytest.raises(ValueError, match="differ"):
+        s.put_alarm("cellar", shown | {"consequence_level": "major", "severity": "severe"}, version=5)
+    kept = s.put_alarm("cellar", draft | {"severity": "major"}, version=5)
     assert kept["changed"] and "severity" not in json.loads(s.alarm_store.get("alarm:cellar"))["alarm"]
 
 

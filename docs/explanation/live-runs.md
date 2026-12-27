@@ -99,7 +99,7 @@ The same is available at `/monitors/{id}/shadow` in the REST API.
 A label keeps the event's peak score, so it still counts in `tune_threshold` long after the recent scores have
 aged out. One tune moves the threshold at most twofold, so a single extreme false alarm can't make a monitor deaf;
 when false and real peaks overlap, real events win and the result says `conflict`. A threshold set by the alert
-budget stays a budget threshold. Windows labelled `true` are left out the next time the monitor is fitted.
+budget stays a budget threshold. Windows labelled `true` are left out the next time the monitor is fitted, also for a shadow and when the asset is onboarded again.
 
 ## How the threshold is set
 

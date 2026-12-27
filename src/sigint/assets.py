@@ -38,7 +38,7 @@ from typing import Any
 import pandas as pd
 
 from . import conditions
-from .state import Monitor, StateStore, make_store
+from .state import Monitor, StateStore, kept_labels, make_store
 
 #: Analysis methods beyond the scheduled monitors, offered per template when the roles they need are mapped.
 METHODS: dict[str, list[dict[str, Any]]] = {
@@ -492,6 +492,7 @@ def onboard_asset(asset_id: str, data: pd.DataFrame, tags: dict[str, str], monit
             X = raw if (am is None or m.name.startswith("auto:")) else frame
             try:
                 mon = Monitor(m.monitor_id, Pipeline.from_config(cfg), store=monitor_store, reset=True)
+                mon.state["labels"] = kept_labels(monitor_store, m.monitor_id)
                 mon.fit(X)
                 m.status, m.threshold = "fitted", _float(mon.pipeline.current_threshold)
             except Exception as e:  # one monitor that cannot fit must not stop the asset

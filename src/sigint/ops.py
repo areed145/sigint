@@ -142,6 +142,16 @@ class Ops:
 
         return health(self.registry, self.runs(40), self.event_log, now=self.now, stale_after=stale_after)
 
+    def measures(self, days: int = 7, site: str | None = None) -> dict[str, Any]:
+        """How many alarms the last ``days`` had, how many came at once, and which never clear or keep coming back."""
+        from .headless import site_of
+        from .measures import measure
+        from .setups import alarm_book
+
+        assets = {a.id: a for a in self.registry.all()}
+        return measure(self.event_log.all(), alarm_book(self.url).classify, site=site, days=days, now=self.now,
+                       site_of=lambda e: site_of(e, assets.get(e.asset)))
+
     def alarms(self) -> list[dict[str, Any]]:
         """The alarms made one at a time. A trial says when it would have gone off."""
         return self._trials(self.setups.alarms())
@@ -696,6 +706,9 @@ class RemoteOps:
 
     def health(self, stale_after: str = "6h") -> dict:
         return self._call("GET", "/health", {"stale_after": stale_after})
+
+    def measures(self, days: int = 7, site: str | None = None) -> dict:
+        return self._call("GET", "/measures", {"days": days, "site": site})
 
     def scheduler(self) -> dict | None:
         return self._call("GET", "/scheduler")

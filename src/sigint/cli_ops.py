@@ -89,6 +89,9 @@ def add_parser(sub: Any, fmt: Any, state_help: str, src_help: str, sink_help: st
     p = a.add_parser("health", help="runner health: scheduler, and per asset last pull, lag, state and events")
     p.add_argument("--stale-after", default="6h")
     p.add_argument("--check", action="store_true", help="exit 1 if an asset is stale, failing reads or erroring")
+    p = a.add_parser("measures", help="how many alarms there were, how many at once, and which never clear or keep coming back")
+    p.add_argument("--days", type=int, default=7, help="how far back, up to 90 (default 7)")
+    p.add_argument("--site", help="only this site's")
     p = a.add_parser("runs", help="the run log, newest first")
     p.add_argument("-n", type=int, default=20)
     p = a.add_parser("sinks", help="list the sinks, or `sinks test` to send a test alert through each")
@@ -202,6 +205,8 @@ def _act(ops: Any, a) -> tuple[Any, int]:
         h = ops.health(a.stale_after)
         bad = [x for x in h.get("assets", []) if x.get("state") in BAD_STATES]
         return h, EXIT_CHECK if a.check and bad else 0
+    if act == "measures":
+        return ops.measures(a.days, a.site), 0
     if act == "runs":
         return ops.runs(a.n), 0
     if act == "sinks":

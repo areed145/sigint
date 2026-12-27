@@ -55,6 +55,7 @@ STABILITY: dict[str, tuple[str, str]] = {
     "runner": (EXPERIMENTAL, "new: scheduled historian runs; options may change"),
     "alarms": (BETA, "ISA-18.2 KPIs unit tested"),
     "alarm_records": (EXPERIMENTAL, "new: rationalized alarm records (ISA-18.2) for Ops OS; fields may change"),
+    "measures": (EXPERIMENTAL, "new: how many alarms, floods and standing ones, for Ops OS; fields may change"),
     "relay_link": (EXPERIMENTAL, "new: alerts on Relay and triage labels back (Ops OS)"),
     "lattice_assets": (EXPERIMENTAL, "new: assets read from Lattice (Ops OS)"),
     "modes": (EXPERIMENTAL, "new: alarms that apply in some operating modes (Ops OS)"),

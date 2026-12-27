@@ -570,7 +570,7 @@ class Runner:
         if self.events is None:
             return
         try:
-            for asset_id in sorted({r.asset for r in self.events.all() if r.open and (ids is None or r.asset in ids)}):
+            for asset_id in sorted({r.asset for r in self.events.open_now() if (ids is None or r.asset in ids)}):
                 with self.store.lease(f"asset/{asset_id}", ttl=self.lease_ttl) as ok:
                     if not ok:  # it is running elsewhere, maybe with the monitor still there: next run
                         continue

@@ -48,13 +48,18 @@ class Headless:
     lattice: Any = None  # a LatticeAssets, when assets come from Lattice (Ops OS)
     settle: float = 2.0  # seconds from the first word of a change in Lattice to reading it: a thing goes with its parts
     _changed: threading.Event = field(default_factory=threading.Event)
+    _sure: bool = False
     _syncing: threading.Lock = field(default_factory=threading.Lock)
 
     def sync_assets(self, due_only: bool = False) -> list[dict] | None:
         """Bring the Lattice assets in, the file's, each setup's and each alarm's (no-op without them). Never
         raises: the scheduler keeps the last good set."""
-        with self._syncing:
+        if not self._syncing.acquire(blocking=not due_only):  # they are being read now, and a run doesn't wait for that
+            return None
+        try:
             return self._sync(due_only)
+        finally:
+            self._syncing.release()
 
     def _sync(self, due_only: bool) -> list[dict] | None:
         if self.ops is not None:
@@ -78,9 +83,14 @@ class Headless:
             self.lattice.last_sync = time.time()
             return None
 
-    def reread(self) -> None:
-        """Something was retired in Lattice, or is back: read the assets again soon. Returns at once."""
+    def reread(self, sure: bool = True) -> None:
+        """Something was retired in Lattice, or is back: read the assets again soon. Unless ``sure``, something else changed
+        there, and they are read only if one of them misses what it watches. Returns at once."""
+        self._sure = self._sure or sure
         self._changed.set()
+
+    def _misses(self) -> bool:
+        return any(a.dropped or a.lost for a in self.runner.registry.all())
 
     def _reread(self) -> None:
         """Read the assets again each time :meth:`reread` asks, and close the alerts of what is gone: whoever retired a thing
@@ -90,8 +100,14 @@ class Headless:
                 continue
             self.stop.wait(self.settle)
             self._changed.clear()  # before reading: what changes from here on is read again
-            self.sync_assets()
-            self.runner.close_unwatched()
+            sure, self._sure = self._sure, False
+            try:
+                if not sure and not self._misses():
+                    continue
+                self.sync_assets()
+                self.runner.close_unwatched()
+            except Exception as e:  # the state store is busy: the next scheduled run does it
+                logging.getLogger("sigint.lattice").warning("the assets couldn't be read again: %s", e)
 
     def start(self, max_runs: int | None = None, on_run: Any = None) -> None:
         """Start the scheduler in a background thread (no-op without a source)."""
@@ -346,7 +362,7 @@ def watch_things(sinks: Any, changed: Any, again: float = 30.0) -> int:
             try:
                 sink.watch_things(changed)
                 log.info("hearing of what is retired in Lattice now")
-                changed()  # it may have missed one
+                changed(True)  # it may have missed one
                 return
             except Exception as e:
                 log.debug("still not hearing of what is retired in Lattice: %s", e)

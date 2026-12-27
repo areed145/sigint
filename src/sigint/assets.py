@@ -146,6 +146,7 @@ class Asset:
     watched_since: float | None = None  # when it began reading the tags it has now
     dropped: bool = False  # paused because it left Lattice or the config
     retired: bool = False  # and the thing itself is gone from Lattice
+    lost: list[str] = field(default_factory=list)  # the limits' roles whose sensor is gone from Lattice, while the asset stays
     held: bool = False  # a person paused it, so only a person resumes it: a sync doesn't, even if it left and came back
 
     @property
@@ -165,6 +166,10 @@ class Asset:
             return set()
         silent = {f"silent:{r}" for r, lim in self.setpoints.items() if isinstance(lim, dict) and lim.get("silent_after")}
         return {m.name for m in self.monitors} | silent | ({conditions.NAME} if self.conditions else set())
+
+    def was_retired(self, monitor: str) -> bool:
+        """Whether what a monitor watched is gone from Lattice: the thing itself, or its sensor."""
+        return self.retired or monitor.partition(":")[2] in self.lost
 
     @property
     def trial(self) -> bool:

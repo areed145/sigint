@@ -1,5 +1,6 @@
 """What was retired in Lattice is no longer watched, soon after Lattice says so (areed145/relay#381)."""
 
+import io
 import threading
 import time
 import urllib.error
@@ -9,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pandas as pd
 import pytest
-from test_ops_os import ROOM, FakeLink, GraphLattice, _assets, _house, _remove
+from test_ops_os import ROOM, FakeLink, GraphLattice, _add_sensor, _assets, _house, _remove
 
 from sigint.alarm_records import AlarmBook
 from sigint.alerts import Alert
@@ -20,7 +21,9 @@ from sigint.state import make_store
 
 
 class Lattice(GraphLattice):
-    """One that answers for ids as Lattice does: a lookup of one that is gone is empty, and reading it is a 404."""
+    """One that answers for ids as Lattice does: reading one that is gone is a 404 that says so, and any other isn't there."""
+
+    HAD = {"lt-d1", "lt-t1"}
 
     def __call__(self, url: str) -> Any:
         u = urlsplit(url)
@@ -29,7 +32,8 @@ class Lattice(GraphLattice):
             return {"entities": [ref] if ref in self.things else []}
         eid = u.path.partition("/entities/")[2].partition("/")[0]
         if eid and eid not in self.things:
-            raise urllib.error.HTTPError(url, 404, f"entity {eid} was retired", None, None)  # type: ignore[arg-type]
+            why = f"entity {eid} was retired: its records are gone" if eid in self.HAD else f"no entity {eid}"
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, io.BytesIO(why.encode()))  # type: ignore[arg-type]
         return super().__call__(url)
 
 
@@ -74,7 +78,7 @@ def test_an_asset_named_by_its_lattice_id_is_let_go_when_that_is_retired(tmp_pat
     assert not la.due()  # Lattice answered, so there is nothing to try again
     runner.run_once()
     reasons = {x.asset: alert_payload(x, AlarmBook([]))[1]["reason"] for x in got if x.transition == "close"}
-    assert reasons == {"by-id": "retired", "lake-bedroom": "monitor_removed"}  # the room is there, without its sensor
+    assert reasons == {"by-id": "retired", "lake-bedroom": "retired"}  # the room is there, without its sensor
     assert "was retired" in next(x.message for x in got if x.asset == "by-id")
 
 
@@ -101,6 +105,46 @@ def test_a_lattice_that_cannot_say_retires_nothing(tmp_path, what):
     assert la.sync()[0]["result"] == "error"
     a = la.registry.get("by-id")
     assert a.status == "active" and not a.dropped
+
+
+def test_a_lattice_that_never_had_it_retires_nothing(tmp_path, monkeypatch):
+    """One that was rebuilt, or restored from before, has other ids for the same things: every alarm would end at once."""
+    fake = lattice()
+    la, runner, got = watched(tmp_path, fake, BY_ID)
+    _remove(fake, "lt-d1", "lt-t1")
+    monkeypatch.setattr(Lattice, "HAD", set())
+    assert la.sync()[0]["result"] == "error"
+    a = la.registry.get("by-id")
+    assert a.status == "active" and not a.dropped
+    runner.run_once()
+    assert not [x for x in got if x.transition == "close"]
+
+
+@pytest.mark.parametrize(("there", "reason"), [(False, "retired"), (True, "monitor_removed")])
+def test_a_room_that_lost_its_sensor_says_whether_that_is_gone(tmp_path, there, reason):
+    fake = lattice()
+    la, runner, got = watched(tmp_path, fake, ROOM)
+    if there:
+        fake.rels = [r for r in fake.rels if r[:2] != ("located_in", "lt-d1")]  # moved out of the room
+    else:
+        _remove(fake, "lt-d1", "lt-t1")
+    assert la.sync()[0]["status"] == "review"
+    assert la.sync()[0]["result"] == "unchanged"  # said again, it is still known
+    runner.run_once()
+    assert [alert_payload(x, AlarmBook([]))[1]["reason"] for x in got if x.transition == "close"] == [reason]
+    a = la.registry.get("lake-bedroom")
+    assert a.lost == ([] if there else ["temperature"]) and not a.dropped
+    _add_sensor(fake, "3")
+    la.sync()
+    assert la.registry.get("lake-bedroom").lost == []
+
+
+def test_a_run_does_not_wait_while_the_assets_are_read(tmp_path):
+    la = _assets(tmp_path, lattice(), BY_ID)
+    h = Headless(app=None, url="", lattice=la)
+    with h._syncing:
+        assert h.sync_assets(due_only=True) is None
+    assert la.last_sync is None and h.sync_assets(due_only=True)
 
 
 def test_one_that_is_back_is_watched_again(tmp_path):
@@ -137,6 +181,7 @@ def test_a_retirement_said_on_relay_is_acted_on_at_once(tmp_path):
     h.start(on_run=lambda rep: synced.set())
     try:
         assert synced.wait(20)
+        had, rels = dict(fake.things), list(fake.rels)
         _remove(fake, "lt-d1", "lt-t1")
         link.run(on(_said("minted")))  # a new thing waits for the next refresh
         time.sleep(1.3)
@@ -146,12 +191,17 @@ def test_a_retirement_said_on_relay_is_acted_on_at_once(tmp_path):
         while not [x for x in got if x.transition == "close"] and time.monotonic() < end:
             time.sleep(0.05)
         assert [x.details["close_reason"] for x in got if x.transition == "close"] == ["retired"]
+        fake.things, fake.rels = had, rels  # what replaced it is new to Lattice, and the asset that misses it is read again
+        link.run(on(_said("minted")))
+        while la.registry.get("by-id").dropped and time.monotonic() < end:
+            time.sleep(0.05)
+        assert not la.registry.get("by-id").dropped
         asked: list[bool] = []
-        h.reread = lambda: asked.append(True)  # type: ignore[method-assign]
+        h.reread = asked.append  # type: ignore[method-assign,assignment]
         watch_things([sink], h.reread)
         for x in (_said("minted"), _said("merged"), _said("split"), _said("minted", returned=True), _said("retired")):
             link.run(heard["lattice.*.entity.*"](x))
-        assert asked == [True, True]
+        assert asked == [False, False, False, True, True]
     finally:
         h.close()
 
@@ -167,5 +217,5 @@ def test_relay_being_down_at_the_start_is_tried_again(tmp_path):
             raise ConnectionError("down")
 
     sink.watch_things = watch  # type: ignore[method-assign]
-    assert watch_things([sink], caught_up.set, again=0.01) == 0
+    assert watch_things([sink], lambda sure: caught_up.set(), again=0.01) == 0
     assert caught_up.wait(5) and len(tries) == 3  # and reads once, for what was said meanwhile

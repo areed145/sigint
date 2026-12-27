@@ -572,9 +572,9 @@ class Runner:
                     if not ok:  # it is running elsewhere, maybe with the monitor still there: next run
                         continue
                     a = self.registry.get(asset_id)
-                    gone = a is not None and a.retired
-                    for r in self.events.close_unwatched(asset_id, a.watching() if a is not None else set(), retired=gone):
-                        why = "was retired in Lattice" if gone else f"no longer has the monitor {r.monitor}"
+                    watching, gone = (a.watching(), a.was_retired) if a is not None else (set(), lambda monitor: False)
+                    for r in self.events.close_unwatched(asset_id, watching, gone):
+                        why = f"lost what {r.monitor} watched" if gone(r.monitor) else f"no longer has the monitor {r.monitor}"
                         log.info("closed %s: %s %s", r.id, r.asset, why)
         except Exception as e:  # never fail the run for it
             log.warning("could not close the events of removed monitors: %s", e)

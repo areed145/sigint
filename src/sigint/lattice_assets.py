@@ -338,13 +338,31 @@ class LatticeAssets:
         return hits[0] if len(hits) == 1 else None
 
     def gone(self, entity_id: str) -> bool:
-        """Whether Lattice says that an id names nothing any more: it was retired. One that was merged names what it was merged
-        into. When it can't say, it isn't gone."""
+        """Whether Lattice says that it retired an id. One it never had isn't gone: that is another Lattice, or one restored
+        from before, and pausing for it would end every alarm at once. Nor is one it can't be asked about."""
         try:
-            return not self._api("/lookup", ref=entity_id)["entities"]
+            self._api(f"/entities/{urllib.parse.quote(entity_id)}")  # one that was merged is what it was merged into
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return f"{entity_id} was retired" in e.read().decode(errors="replace")
+            log.warning("Lattice didn't say whether %s is still there: %s", entity_id, e)
         except Exception as e:
             log.warning("Lattice didn't say whether %s is still there: %s", entity_id, e)
-            return False
+        return False
+
+    def _lost(self, old: Asset | None, roles: list[str]) -> list[str]:
+        """Of the roles that have no sensor now, those whose sensor Lattice no longer has, not only elsewhere."""
+        if old is None:
+            return []
+
+        def gone(tag: str) -> bool:
+            try:
+                return not self._api("/lookup", ref=f"{self.cfg.tag_scheme}={tag}")["entities"]
+            except Exception as e:
+                log.warning("Lattice didn't say whether %s is still there: %s", tag, e)
+                return False
+
+        return [r for r in roles if r in old.lost or (r in old.tags and gone(old.tags[r]))]
 
     def _tag(self, full: dict[str, Any]) -> str | None:
         """The name the historian uses for an entity, if it has one."""
@@ -770,6 +788,7 @@ class LatticeAssets:
         asset_id, eid, tags = a.id, str(a.entity), a.tags
         old = self.registry.get(asset_id)
         a.watched_since = time.time()
+        a.lost = self._lost(old, [*missing, *unread])
         if old is not None:
             if old.tags == tags:
                 a.watched_since = old.watched_since

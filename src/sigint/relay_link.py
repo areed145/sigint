@@ -506,14 +506,16 @@ class RelaySink:
         """The same with each ``relay.entity_mode.changed``. Apart, since a hub from before relay#344 has none."""
         self._watch_modes(THING_MODES, "thing-modes", changed)
 
-    def watch_things(self, changed: Callable[[], Any]) -> None:
-        """Call ``changed()`` when Lattice retires a thing, or has a retired one back. Mostly it says that things are new,
-        merged or split, which can wait for the next time the assets are read."""
+    def watch_things(self, changed: Callable[[bool], Any]) -> None:
+        """Call ``changed(True)`` when Lattice retires a thing or has a retired one back, and ``changed(False)`` when it says
+        that one is new, merged or split. That matters only to who misses something, such as a sensor's replacement."""
 
         async def on(env: Any) -> None:
             data = env.data if isinstance(env.data, dict) else {}
             if env.kind == "lattice.entity.retired" or (env.kind == "lattice.entity.minted" and data.get("returned")):
-                changed()
+                changed(True)
+            else:
+                changed(False)
 
         self.link.run(self.link.consume(THINGS, f"sigint-things-{self.link.site}", on))
 

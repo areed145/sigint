@@ -140,7 +140,7 @@ class EventRecord:
         if transition == "close" and self.close_reason == REMOVED:
             msg = f"no longer watched: {what} was removed while its alert was open"
         if transition == "close" and self.close_reason == RETIRED:
-            msg = f"no longer watched: {self.name or self.asset} was retired while its alert on {self.monitor} was open"
+            msg = f"no longer watched: {self.name or self.asset}, or its sensor, was retired with its {self.monitor} open"
         return Alert(id=self.id, asset=self.asset, detection=_family(self.monitor), transition=transition, severity=self.severity,
                      start=self.start, end=None if self.open else self.end, peak_score=float(self.peak_score),
                      threshold=self.threshold, message=msg,
@@ -460,16 +460,17 @@ class EventLog:
         except Exception as e:  # housekeeping: the next one does it
             log.warning("could not drop old events: %s", e)
 
-    def close_unwatched(self, asset: str, watching: set[str], retired: bool = False) -> list[EventRecord]:
+    def close_unwatched(self, asset: str, watching: set[str],
+                         retired: Callable[[str], bool] = lambda monitor: False) -> list[EventRecord]:
         """Close an asset's open events whose monitor is not in ``watching`` (the names it has now), and tell the
-        sinks. Nothing will ever score those again, so no run would close them. ``retired`` says that its thing is gone.
-        ``end`` stays the last time it was
-        flagged: nobody knows what happened after. Returns the events closed."""
+        sinks. Nothing will ever score those again, so no run would close them. ``retired`` says of a monitor's name
+        that what it watched is gone from Lattice. ``end`` stays the last time it was flagged: nobody knows what
+        happened after. Returns the events closed."""
         out = []
         with self._lock:
             for r in self.all():
                 if r.open and r.asset == asset and r.monitor not in watching:
-                    r.open, r.stale_since, r.close_reason = False, None, RETIRED if retired else REMOVED
+                    r.open, r.stale_since, r.close_reason = False, None, RETIRED if retired(r.monitor) else REMOVED
                     self.put(r)
                     out.append(r)
         self._emit([("close", r) for r in out if r.sent and not r.held])

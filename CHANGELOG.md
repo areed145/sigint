@@ -124,6 +124,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   where its own tags have a value, so a limit's `on_delay` is met by a sparse SCADA poll instead of never.
 ### Changed
 
+- The review check on a pull request fails when nothing was reviewed, and the drills job runs every drill in Relay's `drill/`
+  (areed145/relay#406).
 - The files every piece's terminal console shares are Relay's latest: a console can open with a person's own sign-in
   (areed145/relay#368). Nothing here uses it yet.
 - The files every piece's terminal console shares are Relay's latest: a console can have the browser keep a line of text

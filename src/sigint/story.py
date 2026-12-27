@@ -86,7 +86,8 @@ def of(
     start = utc(rec.start)
     asset = next((a for a in assets if a.id == rec.asset), None)
     notes = [f"it has gone on for longer than {LONGEST.days} days: these are the first"] if cut else []
-    watched: set[str] = {tag for a in assets for tag, _ in watched_by(a, book, modes)}
+    theirs = [(a, limits_of(a, book, modes)) for a in assets]
+    watched: set[str] = {tag for a, its in theirs for tag, _ in watched_by(a, book, modes, its)}
     try:
         there = around(asset, watched)
         notes += there.notes
@@ -104,8 +105,8 @@ def of(
     if note:
         notes.append(note)
     limits: dict[str, list[dict[str, Any]]] = {}
-    for a in assets:
-        for tag, limit in limits_of(a, book, modes):
+    for _, its in theirs:
+        for tag, limit in its:
             if tag in rows:
                 limits.setdefault(tag, []).append(limit)
     looked = [_look(n, _numbers(frame, n.tag), _reading(_numbers(older, n.tag)), read, scan, start, until) for n in near]

@@ -147,8 +147,9 @@ class Headless:
 
     def failure(self) -> str | None:
         """Why nothing is being watched, though the process answers: the scheduler has ended without being told to, or
-        its runs keep failing as a whole. One failed run may be a moment's lock, so it takes two in a row."""
-        s = self.status()
+        its runs keep failing as a whole. One failed run may be a moment's lock, so it takes two in a row. It names only
+        the kind of error, since anyone may ask."""
+        s = self.told()
         if s["scheduler"] == "failed":
             return f"the scheduler has ended ({s['error']}): restart Sigint"
         if s["scheduler"] == "failing" and self.runner.failures >= 2:
@@ -176,6 +177,22 @@ class Headless:
                 **({"lattice": {"last_sync": self.lattice.last_sync, "assets": self.lattice.last}}
                    if self.lattice is not None else {}),
                 **({"setups": s} if self.ops is not None and (s := self.ops.setups.status()) else {})}
+
+    def told(self) -> dict[str, Any]:
+        """:meth:`status` for a route that asks for no key: an error by its kind alone, since its text can hold a host, a
+        path or a password. The whole of it is in the log, and in ``GET /ops/scheduler`` behind the key."""
+        s = self.status()
+        s["error"] = _kind(s["error"])
+        if "lattice" in s:
+            rows = [{**r, "note": _kind(r["note"])} if r.get("result") in ("error", "waiting") and r.get("note") else r
+                    for r in s["lattice"]["assets"] or []]
+            s["lattice"] = {**s["lattice"], "assets": rows}
+        return s
+
+
+def _kind(error: str | None) -> str | None:
+    """``ConnectionError`` of ``ConnectionError: http://...``."""
+    return error.partition(":")[0] if error else None
 
 
 def read_records(runner: Any) -> None:
@@ -226,7 +243,7 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
 
     @app.get("/health/scheduler", include_in_schema=False)
     def scheduler_status():
-        return h.status()
+        return h.told()
 
     if ui:
         from .service.ui import mount_ui

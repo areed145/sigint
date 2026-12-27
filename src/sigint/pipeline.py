@@ -12,7 +12,7 @@ from .base import BaseDetector, DetectionResult, StreamingDetector, resolve_thre
 from .preprocessing import clean_pi_values, operating_mask, resample
 from .registry import create_detector
 from .thresholds import AlertRateThreshold, make_threshold
-from .utils import as_frame
+from .utils import as_frame, is_time_window
 
 #: default alert budget for a fitted pipeline: about one alert per week per monitor on normal data
 DEFAULT_ALERTS_PER_DAY = 1.0 / 7
@@ -302,4 +302,23 @@ class Pipeline:
                 return pd.Timedelta(w) * 2
         if hasattr(d, "m"):
             return int(d.m) * 20
+        held = getattr(d, "min_duration", None)
+        if isinstance(held, (int, float, np.number)):  # counted in readings, so they have to be there
+            return max(500, int(held) * 2)
         return 500
+
+    def held_since(self, raw: pd.DataFrame, before: Any) -> pd.DataFrame | None:
+        """The readings from before ``before`` that the detector still needs: when each value that hasn't changed since got
+        there. None for a detector that needs none."""
+        find = getattr(self.detector, "held_since", None)
+        if find is None or self.detrend or not is_time_window(getattr(self.detector, "min_duration", None)):
+            return None
+        df = clean_pi_values(raw) if self.clean else raw
+        df = df[self.columns] if self.columns else df
+        held = find(df)
+        held = held[held.index < before]
+        for c in held.columns:  # one that creeps within the tolerance has to join up with what is kept after it
+            kept = df.loc[df.index >= before, c].dropna()
+            if len(kept):
+                held[c] = held[c].where(held[c].isna(), float(kept.iloc[0]))
+        return held

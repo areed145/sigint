@@ -1024,6 +1024,8 @@ class Monitor:
         else:
             ctx = upto[upto.index > upto.index.max() - pd.Timedelta(lb)] if len(upto) else upto
         parts = [ctx, keep_after]
+        if len(ctx) and (held := self.pipeline.held_since(upto, ctx.index[0])) is not None:
+            parts.insert(0, held)
         if self.pipeline.resample:
             # raw points around the next (not yet complete) grid cell
             parts.append(raw[raw.index >= wm - pd.Timedelta(self.pipeline.resample["freq"])])

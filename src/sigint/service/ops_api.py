@@ -262,6 +262,12 @@ def ops_router(ops: Ops) -> APIRouter:
                  namespace: str | None = None, tag_scheme: str | None = None, role_attribute: str | None = None):
         return guard(ops.readings, entity, namespace=namespace, tag_scheme=tag_scheme, role_attribute=role_attribute)
 
+    @r.get("/things", summary="Things in Lattice with the readings of what is in them: each one's value now, how it is watched, "
+                              "the alert open about it, and whether it stands out")
+    def things(entity: Annotated[list[str], Query(min_length=1, max_length=24, description="A Lattice reference or id")],
+               namespace: str | None = None, tag_scheme: str | None = None, role_attribute: str | None = None):
+        return guard(ops.things, entity, namespace=namespace, tag_scheme=tag_scheme, role_attribute=role_attribute)
+
     @r.get("/history", summary="The past of some tags (since, up to 31D) to chart, each with its last reading and the limits "
                                "that alarms have on it")
     def history(tag: Annotated[list[str], Query(min_length=1, description="A historian tag, as GET /ops/readings names it")],

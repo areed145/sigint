@@ -285,6 +285,37 @@ day, and it is null when nothing was read. When the historian can't be read, `no
   tags: 24 tags for a week, or six for a month.
 - When the historian can't be read, `note` says why and the limits still come.
 
+### Show a thing
+
+`GET /ops/things?entity=ha_area=lake/garage` gives a screen what it needs for a panel about a thing, for up to 24 things at a time
+(repeat `entity`):
+
+```json
+{"at": "2026-12-26T16:00:00+00:00", "note": null, "things": [
+  {"entity": "lt-01J...", "name": "Garage", "kind": "area", "note": null, "readings": [
+    {"tag": "lake/sensor.freezer_temperature", "role": "temperature", "label": "Freezer Temperature", "unit": "°F",
+     "entity": "lt-02K...", "thing": "Freezer", "now": 20.6, "at": "2026-12-26T16:00:00+00:00", "states": null,
+     "watched": [{"by": "limits", "held": null}, {"by": "silent", "held": "away"}],
+     "limits": [{"alarm": "freezer-warm", "kind": "limits", "low": null, "high": 15.0, "summary": "The freezer is warm", "held": null}],
+     "alert": {"id": "8f3c...", "severity": "warning", "state": "open", "start": "2026-12-26T14:36:00+00:00", "summary": "The freezer is warm"},
+     "moved": {"at": "2026-12-26T12:14:00+00:00", "until": null, "way": "up", "did": "rose"}, "stands": "alert"}]}]}
+```
+
+- `readings` has the thing's own first, then those of what is part of it or located in it, two steps down. A room has those of the
+  devices in it, and a pad those of its wells. A house has those of its rooms and of what is right in them, but not those of the devices
+  in its rooms: ask for the rooms.
+- `watched` says how each is watched: `limits`, `silent` (it alerts when nothing is heard), `forecast` (its trend), `conditions` (it is part
+  of an alarm that joins several) or `detector`. It is empty when nothing watches it. `held` names the operating mode that holds
+  that back now. An alarm that is off or paused, a draft and a trial watch nothing, and so does
+  a detector that is still learning.
+- `stands` is why a reading is worth a look, or null: `alert` (one is open that people were told of), `past` (it is past its limit
+  now, and nobody was told yet) or `moved` (it isn't as it was for most of the day: a measured reading left the range it kept until 6 hours
+  ago and hasn't gone back, or a door or a switch isn't as it usually is). It says nothing about what to do.
+- `at` is the time of the last reading, however old, when the historian can say.
+- One answer has at most 300 readings, and looks at 200 entities below a thing. A thing with more has a `note` that says so, and so
+  does one that Lattice doesn't have. When the historian can't be read the `note` beside `things` says why, and what watches each still comes.
+- What is in a thing is asked of Lattice again after 10 minutes. The historian is read once for all of them.
+
 ### Explain an alert
 
 `GET /ops/events/<id>/story` picks the readings that belong beside an alert, so a screen can draw them on one time axis. For a

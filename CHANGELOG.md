@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/things?entity=` gives a screen a thing in Lattice with the readings of what is in it, up to 24 things at a time: each
+  reading's value now, what watches it (a limit, silence, a trend, joined conditions or a detector), the alert open about it, and
+  whether it stands out. For Conn's panels about a thing (#127).
 - `GET /ops/events/<id>/story` picks the readings that explain an alert: the one in alarm, then what else moved on the same thing, on
   what it is part of or depends on, in the same place, and on what depends on it. Each says why it is there, and one sentence says
   what moved first, for Conn's terminal (#129).

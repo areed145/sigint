@@ -11,9 +11,10 @@ import threading
 import time
 import urllib.error
 import urllib.parse
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 import pandas as pd
 
@@ -21,6 +22,7 @@ from .assets import Asset
 from .lattice_assets import LatticeAssets
 from .tryout import utc
 
+T = TypeVar("T")
 log = logging.getLogger("sigint.around")
 MOST = 48  # readings looked at for one alert
 MOST_BESIDE = 12  # other parts of the same whole: when there are more, none is looked at
@@ -78,8 +80,18 @@ class Near:
         }[self.why]
 
 
-def _short(name: Any) -> str:
+def short(name: Any) -> str:
     return str(name or "").split("/", 1)[-1]
+
+
+def parents_of(got: dict[str, Any]) -> dict[str, str]:
+    """What each thing is in, of what Lattice says is below one. What it is part of wins over where it is."""
+    parents: dict[str, str] = {}
+    for r in got.get("relations") or []:
+        a, b = str(r["from_entity"]), str(r["to_entity"])
+        if a != b and (r["type"] == "part_of" or a not in parents):
+            parents[a] = b
+    return parents
 
 
 @dataclass(frozen=True)
@@ -92,28 +104,40 @@ class Surroundings:
     whole: bool = True  # Lattice answered everything
 
 
+class Kept(Generic[T]):
+    """What Lattice said, kept a while: a screen asks the same again and again."""
+
+    def __init__(self, most: int = 64) -> None:
+        self._kept: dict[tuple[Any, ...], tuple[float, T]] = {}
+        self._lock, self.most = threading.Lock(), most
+
+    def get(self, key: tuple[Any, ...], ask: Callable[[], T], whole: Callable[[T], bool] = lambda _: True) -> T:
+        """What is kept under ``key``, else what ``ask`` gives. One that isn't ``whole`` is asked again sooner."""
+        with self._lock:
+            kept = self._kept.get(key)
+        if kept and time.monotonic() - kept[0] < KEEP:
+            return kept[1]
+        got = ask()
+        with self._lock:
+            self._kept.pop(key, None)
+            self._kept[key] = (time.monotonic() - (0 if whole(got) else KEEP - RETRY), got)
+            while len(self._kept) > self.most:
+                self._kept.pop(next(iter(self._kept)))
+        return got
+
+
 class Around:
-    """What is around things in Lattice, kept a while: a screen asks again and again while an alert is open."""
+    """What is around things in Lattice."""
 
     def __init__(self) -> None:
-        self._kept: dict[tuple[Any, ...], tuple[float, Surroundings]] = {}
-        self._lock = threading.Lock()
+        self._kept: Kept[Surroundings] = Kept()
 
     def of(self, reader: LatticeAssets, entity: str, assets: list[Asset], watched: set[str]) -> Surroundings:
         """What is around ``entity``. ``watched`` are the tags that alarms read: only those of what depends on it."""
         cfg = reader.cfg
         ours = [(a.entity, a.name, tuple(a.tags.items())) for a in assets if a.entity and watched & set(a.tags.values())]
         key = (cfg.namespace, entity, cfg.tag_scheme, cfg.role_attribute, frozenset(watched), hash(tuple(sorted(ours, key=str))))
-        with self._lock:
-            kept = self._kept.get(key)
-        if kept and time.monotonic() - kept[0] < KEEP:
-            return kept[1]
-        got = _Walk(reader, assets, watched).go(entity)
-        with self._lock:
-            self._kept[key] = (time.monotonic() - (0 if got.whole else KEEP - RETRY), got)
-            while len(self._kept) > 64:
-                self._kept.pop(next(iter(self._kept)))
-        return got
+        return self._kept.get(key, lambda: _Walk(reader, assets, watched).go(entity), lambda got: got.whole)
 
 
 class _Walk:
@@ -153,8 +177,8 @@ class _Walk:
                 r.get("valid_from") and utc(r["valid_from"]) > self.now
             ):
                 continue
-            found[str(there)] = _short(r.get("to_name"))
-        return [(i, name or _short(self._get(i).get("name"))) for i, name in found.items()]
+            found[str(there)] = short(r.get("to_name"))
+        return [(i, name or short(self._get(i).get("name"))) for i, name in found.items()]
 
     def _under(self, eid: str, name: str, why: str, of: str, direct: str = "", limit: int | None = None, depth: int = 2) -> None:
         """Note the readings below ``eid``. Those of its own have the why ``direct``, else ``why`` too. When more than ``limit``
@@ -162,11 +186,7 @@ class _Walk:
         types = UP if depth > 1 else "part_of"
         got = self._get(eid, "/neighbors", type=types, direction="in", depth=depth, at=self.now.isoformat())
         rows = {str(e["id"]): e for e in got.get("entities") or []}
-        parents: dict[str, str] = {}
-        for r in got.get("relations") or []:  # what it is part of wins over where it is
-            a, b = str(r["from_entity"]), str(r["to_entity"])
-            if a != b and (r["type"] == "part_of" or a not in parents):
-                parents[a] = b
+        parents = parents_of(got)
         leaves = {i: e for i, e in rows.items() if i != eid and self._is_reading(e)}
         things = {parents.get(i, eid) for i in leaves} - {eid} - self.things
         crowded = limit is not None and len(things) > limit
@@ -175,7 +195,7 @@ class _Walk:
             own = thing == eid
             if i in self.leaves or (not own and (crowded or thing in self.things)):
                 continue
-            called = name if own else _short(rows.get(thing, {}).get("name"))
+            called = name if own else short(rows.get(thing, {}).get("name"))
             self.leaves[i] = (e, thing, called, (direct or why) if own else why, of)
         self.things |= {eid} if crowded else things | {eid}
 
@@ -189,7 +209,7 @@ class _Walk:
         if self.reader._tag(ent) and (up := self._out(ent, "part_of")):  # one sensor: the thing it is part of
             places = self._out(ent, "located_in")
             ent = self._get(up[0][0])
-        eid, name = str(ent.get("id")), _short(ent.get("name"))
+        eid, name = str(ent.get("id")), short(ent.get("name"))
         places = places or self._out(ent, "located_in")
         holds = any(r["type"] in ("located_in", "measures") and r.get("to_entity") == eid for r in ent.get("relations") or [])
         self._under(eid, name, "inside", name, direct="same")
@@ -202,9 +222,9 @@ class _Walk:
         for row in self._impact(eid, "upstream"):
             i = str(row["id"])
             if self._is_reading(row):
-                self.leaves.setdefault(i, (row, None, _short(row.get("name")), "depends_on", name))
+                self.leaves.setdefault(i, (row, None, short(row.get("name")), "depends_on", name))
             elif i not in self.things and (asked := asked + 1) <= MOST_UP:
-                self._under(i, _short(row.get("name")), "depends_on", name, depth=1)
+                self._under(i, short(row.get("name")), "depends_on", name, depth=1)
         for pid, pname in places[:1]:
             self._under(pid, pname, "place", pname)
         self._dependents(eid, name)
@@ -228,7 +248,7 @@ class _Walk:
             for a in self.ours.get(i, []):
                 for role, tag in a.tags.items():
                     if tag in self.watched:
-                        called = a.name or _short(row.get("name"))
+                        called = a.name or short(row.get("name"))
                         self.known.setdefault(tag, Near(tag, role, a.units.get(tag), i, called, "dependent", name))
 
     def _tagged(self, leaves: list[tuple[str, tuple[dict[str, Any], str | None, str, str, str]]]) -> list[Near]:
@@ -240,5 +260,5 @@ class _Walk:
             if tag := self.reader._tag(full):
                 attrs = row.get("attributes") or {}
                 role = str(attrs[self.reader.cfg.role_attribute])
-                out.append(Near(tag, role, attrs.get("unit"), thing, name, why, of, _short(row.get("name"))))
+                out.append(Near(tag, role, attrs.get("unit"), thing, name, why, of, short(row.get("name"))))
         return out

@@ -18,8 +18,6 @@ The features. Bugs are in [the issue list](https://github.com/areed145/sigint/is
   onboarding report.
 - [#20](https://github.com/areed145/sigint/issues/20) An ongoing suggestions queue: re-check monitors and mappings,
   and suggest changes with evidence.
-- [#21](https://github.com/areed145/sigint/issues/21) Stuck-sensor check: fit the flatline duration per tag (a frozen
-  gauge was missed in the live demo).
 - [#22](https://github.com/areed145/sigint/issues/22) Suggest AF attribute to template role mappings from names and
   behavior.
 

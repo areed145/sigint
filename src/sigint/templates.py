@@ -56,7 +56,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
             "lube_oil": {"needs": ["lube_oil_p"], "columns": ["lube_oil_p"], "detector": {"name": "robust_z",
                                                                                          "params": {"window": "4h"}}},
             "stuck_sensors": {"columns": "available", "operating": None,
-                              "detector": {"name": "flatline", "params": {"min_duration": "2h"}}},
+                              "detector": {"name": "flatline", "params": {"min_duration": "2h", "learn": True}}},
         },
         "forecasts": ["discharge_t", "vibration", "lube_oil_p"],
         "signatures": [
@@ -103,7 +103,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                 "name": "ensemble", "detectors": [{"name": "robust_z", "params": {"window": "2h"}}, {"name": "cusum", "params": {"k": 1.0, "h": 12}}]}},
             "packing": {"needs": ["packing_vent"], "columns": ["packing_vent"], "detector": {"name": "cusum", "params": {"k": 1.0, "h": 12}}},
             "stuck_sensors": {"columns": "available", "operating": None,
-                              "detector": {"name": "flatline", "params": {"min_duration": "2h"}}},
+                              "detector": {"name": "flatline", "params": {"min_duration": "2h", "learn": True}}},
         },
         "forecasts": ["rod_load", "discharge_t", "packing_vent"],
         "signatures": [
@@ -147,7 +147,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
             "vibration": {"needs": ["vibration"], "columns": ["vibration"], "detector": {"name": "ensemble",
                           "detectors": [{"name": "robust_z", "params": {"window": "2h"}}, {"name": "cusum", "params": {"k": 1.0, "h": 12}}]}},
             "stuck_sensors": {"columns": "available", "operating": None,
-                              "detector": {"name": "flatline", "params": {"min_duration": "2h"}}},
+                              "detector": {"name": "flatline", "params": {"min_duration": "2h", "learn": True}}},
         },
         "forecasts": ["discharge_t", "separator_dp", "oil_filter_dp", "inlet_filter_dp"],
         "signatures": [
@@ -183,7 +183,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                             "detector": {"name": "cusum", "params": {"k": 1.0, "h": 12}}},
             "stage_split": {"columns": ["stage_split"], "detector": {"name": "robust_z", "params": {"window": "1D"}}},
             "stuck_sensors": {"columns": "available", "operating": None,
-                              "detector": {"name": "flatline", "params": {"min_duration": "2h"}}},
+                              "detector": {"name": "flatline", "params": {"min_duration": "2h", "learn": True}}},
         },
         "forecasts": ["hp_discharge_t", "lp_discharge_t"],
         "signatures": [
@@ -221,7 +221,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                       "detector": {"name": "pca", "params": {"statistic": "spe"}}},
             "seals": {"needs": ["seal_vent"], "columns": ["seal_vent", "seal_gas_dp"], "detector": {"name": "cusum", "params": {"k": 1.0, "h": 12}}},
             "stuck_sensors": {"columns": "available", "operating": None,
-                              "detector": {"name": "flatline", "params": {"min_duration": "2h"}}},
+                              "detector": {"name": "flatline", "params": {"min_duration": "2h", "learn": True}}},
         },
         "forecasts": ["surge_margin", "vib_radial", "thrust_bearing_t", "seal_vent"],
         "signatures": [
@@ -259,7 +259,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                 "high": -40}}},
             "discharge_temp": {"needs": ["discharge_t"], "columns": ["discharge_t"], "detector": {"name": "cusum", "params": {"k": 1.0, "h": 12}}},
             "stuck_sensors": {"columns": "available", "detector": {"name": "flatline", "params": {
-                "min_duration": "30min"}}},
+                "min_duration": "30min", "learn": True}}},
         },
         "forecasts": ["header_p", "dew_point", "dryer_dp"],
         "signatures": [
@@ -291,7 +291,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
             "amps_changepoint": {"columns": ["motor_amps"], "operating": None,
                                  "detector": {"name": "bocpd", "params": {"hazard": 2000}}},
             "stuck_sensors": {"columns": "available", "operating": None,
-                              "detector": {"name": "flatline", "params": {"min_duration": "6h"}}},
+                              "detector": {"name": "flatline", "params": {"min_duration": "6h", "learn": True}}},
         },
         "forecasts": ["motor_t", "intake_p", "motor_amps"],
         "signatures": [
@@ -378,7 +378,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
             "process_pca": {"columns": "available", "detector": {"name": "pca", "params": {"statistic": "spe"}}},
             "level_valve_model": {"needs": ["lcv_op", "liquid_out"], "detector": {"name": "proxy", "params": {
                 "target": "liquid_out", "features": ["lcv_op", "pressure"], "model": "gbm"}}},
-            "stuck_sensors": {"columns": "available", "detector": {"name": "flatline", "params": {"min_duration": "1h"}}},
+            "stuck_sensors": {"columns": "available", "detector": {"name": "flatline", "params": {"min_duration": "1h", "learn": True}}},
         },
         "forecasts": ["level", "pressure"],
         "signatures": [

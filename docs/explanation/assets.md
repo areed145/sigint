@@ -18,7 +18,7 @@ and alert state, saved under `ASSET:monitor`:
 | `ESP-04:process_pca` | PCA | the tags moving out of step with each other |
 | `ESP-04:motor_temp` | Kalman | motor temperature running away |
 | `ESP-04:amps_changepoint` | BOCPD | a step change in current |
-| `ESP-04:stuck_sensors` | flatline | a frozen transmitter |
+| `ESP-04:stuck_sensors` | flatline | a frozen transmitter, by how long each tag normally holds still |
 
 The monitors don't share state, so one can be refitted, tuned or put in maintenance without touching the others.
 Each one alerts on its own today. Rolling them up into one incident per asset is on the

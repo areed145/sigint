@@ -77,7 +77,7 @@ Parameters: `halflife=50`, `direction='both'`, `min_periods=10`, `scale_floor=0.
 
 Stuck / frozen sensor: value unchanged (within ``tolerance``) for too long.
 
-Parameters: `min_duration='2h'`, `tolerance=0.0`, `relative=False`
+Parameters: `min_duration='2h'`, `tolerance=0.0`, `relative=False`, `learn=False`, `shortest='10min'`
 
 ### `isolation_forest`
 

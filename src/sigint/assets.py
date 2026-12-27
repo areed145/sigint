@@ -481,7 +481,7 @@ def onboard_asset(asset_id: str, data: pd.DataFrame, tags: dict[str, str], monit
         configs = gen
     elif unmapped:  # tags the template does not use still get a stuck-sensor check
         extra = {"auto:unmapped_stuck": {"columns": unmapped, "detector": {"name": "flatline",
-                                                                          "params": {"min_duration": "2h"}}}}
+                                                                          "params": {"min_duration": "2h", "learn": True}}}}
         asset.monitors += _entries_for(asset, extra, lambda _n: "discovered", kinds)
         configs = {**configs, **extra}
     asset.methods = methods_for(asset.template, list(asset.tag_map) or list(tags), asset.discovery)

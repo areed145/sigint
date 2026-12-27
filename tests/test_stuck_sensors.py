@@ -178,3 +178,90 @@ def test_many_tags_take_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(mon.state["held"].columns) == 40
     mon.process(data[T0 + pd.Timedelta("2h") :])
     assert len(calls) == 1
+
+
+LEARN = {"learn": True}
+
+
+def day(**frozen: tuple[float, float]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Two days to learn from, and what comes after."""
+    data = readings(52, **frozen)
+    cut = T0 + pd.Timedelta("48h")
+    return data[:cut], data[cut:]
+
+
+def learned(past: pd.DataFrame, params: dict[str, Any] | None = None) -> dict[str, dict[str, float]]:
+    return stuck({**LEARN, **(params or {})}).fit(past).detector.learned_
+
+
+def after(past: pd.DataFrame, new: pd.DataFrame, params: dict[str, Any] | None = None) -> list[float]:
+    """Hours after the history at which something was found, by a monitor that reads every 2 minutes."""
+    mon = Monitor("m", stuck({**LEARN, **(params or {})}), store=MemoryStore(), reset=True)
+    mon.fit(past)
+    return [hours(t) - 48 for t in found(mon, new, "2min")]
+
+
+def test_a_noisy_tag_that_stops_is_found_within_minutes() -> None:
+    past, new = day(a=(49, 49.5))
+    when = after(past, new)
+    assert 1 + 10 / 60 <= when[0] <= 1 + 15 / 60 and when[-1] <= 1.6
+    assert after(past, new, {"learn": False}) == []
+
+
+def test_a_tag_that_often_holds_still_gets_longer() -> None:
+    past, _ = day()
+    past = past.assign(a=past["a"].iloc[::20].reindex(past.index).ffill())  # a new value every 10 minutes
+    got = learned(past)
+    assert got["a"]["seconds"] == pytest.approx(3 * 19 * 30) and got["b"]["seconds"] == 600
+
+
+def test_a_reading_that_is_not_usual_gets_the_fixed_duration() -> None:
+    """Equipment that is off reads 0, which says nothing about its sensors."""
+    past, new = day()
+    new = new.assign(a=new["a"].where(new.index < T0 + pd.Timedelta("49h"), 0.0))
+    assert 1 + 2 <= after(past, new, {"min_duration": "2h"})[0] <= 1 + 2.1
+
+
+def test_a_setpoint_or_a_switch_does_not_hide_a_stuck_sensor() -> None:
+    """The threshold is one for all tags, so what a still one scored used to raise it for the others."""
+    past, new = day(a=(49, 51))
+    i = np.arange(len(past) + len(new))
+    for name, values in {"setpoint": np.full(len(i), 7.0), "switch": (i // 700) % 2, "recipe": 10.0 + i // 1500}.items():
+        past, new = past.assign(**{name: values[: len(past)]}), new.assign(**{name: values[len(past) :]})
+    got = learned(past)
+    assert got["setpoint"]["seconds"] == got["switch"]["seconds"] == np.inf
+    assert got["recipe"]["seconds"] == pytest.approx(3 * 1499 * 30)
+    when = after(past, new)
+    assert 1 + 10 / 60 <= when[0] <= 1.25 and when[-1] <= 3.1
+
+
+def test_one_long_stop_in_the_past_is_not_what_is_normal() -> None:
+    past, _ = day()
+    past.iloc[1000:1800, 0] = past.iloc[1000, 0]  # 6.7 h of 48 is often, and so gets longer
+    assert learned(past)["a"]["seconds"] == pytest.approx(3 * 799 * 30)
+    past, _ = day()
+    past.iloc[1000:1250, 0] = past.iloc[1000, 0]  # 2 h of 48
+    assert learned(past, {"min_duration": "2h"})["a"]["seconds"] == 600
+
+
+@pytest.mark.parametrize("past", [readings(20), readings(48, freq="30min")])
+def test_too_little_history_says_nothing(past: pd.DataFrame) -> None:
+    """Under a day of it, or too few changes."""
+    assert learned(past) == {}
+
+
+def test_seldom_read_tags_need_several_equal_readings() -> None:
+    past = readings(24 * 9, freq="10min")
+    assert learned(past)["a"]["seconds"] == 3600
+
+
+def test_what_was_learned_is_saved(tmp_path: Any) -> None:
+    from sigint.state import FileStore
+
+    past, _ = day()
+    past = past.assign(setpoint=7.0)
+    Monitor("m", stuck(LEARN), store=FileStore(tmp_path), reset=True).fit(past)
+    assert Monitor("m", store=FileStore(tmp_path)).pipeline.detector.learned_ == learned(past)
+    old = stuck().detector
+    del old.learn, old.shortest  # as one saved before is
+    assert len(old.score(past)) == len(past)

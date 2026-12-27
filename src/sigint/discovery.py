@@ -661,7 +661,8 @@ class ProcessMap:
                 seen |= set(grp)
                 cfg[f"fusion_{t}"] = {"columns": grp, "resample": rs, "detector": {"name": "sensor_fusion"}}
         if meas:
-            cfg["stuck_sensors"] = {"columns": meas, "detector": {"name": "flatline", "params": {"min_duration": "2h"}}}
+            cfg["stuck_sensors"] = {"columns": meas,
+                                    "detector": {"name": "flatline", "params": {"min_duration": "2h", "learn": True}}}
         if res["operating"]:
             for c in cfg.values():
                 c["operating"] = res["operating"]

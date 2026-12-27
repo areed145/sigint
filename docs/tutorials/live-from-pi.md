@@ -11,8 +11,8 @@ an ESP pad in real time with faults injected a few minutes in, so you can watch 
       fitting and scheduling all happen in the console (`sigint`)
     - **Catches:** gas interference, stage wear, motor cooling loss and a tubing leak, each 0–4 minutes after it
       starts, on 1-minute scheduled runs; the frequency change is caught as soon as it happens
-    - **Misses:** the frozen intake gauge (the template's flatline check needs 6 hours); the shut-in is filtered out
-      as "not running", apart from a short motor-temperature event on restart
+    - **Also catches:** the frozen intake gauge, 13 minutes after it froze
+    - **Misses:** the shut-in is filtered out as "not running", apart from a short motor-temperature event on restart
 
 ## The situation
 
@@ -153,7 +153,7 @@ The injected events against the first detection on the same well, over 90 minute
 |---|---|---|---|---|
 | ESP-01 VSD frequency raised 4 Hz | operational | 4 | 0 min | `process_pca` |
 | ESP-04 stage wear: rate falls, intake pressure rises | fault | 6 | 4 min | `process_pca` |
-| ESP-08 intake gauge frozen | data | 10 | not found | – |
+| ESP-08 intake gauge frozen | data | 10 | 13 min | `stuck_sensors` |
 | ESP-02 gas interference: erratic low amps, intake dips | fault | 14 | 0 min | `amps_model`, `motor_temp`, `process_pca` |
 | ESP-07 motor cooling loss | fault | 20 | 1 min | `motor_temp`, `process_pca` |
 | ESP-06 tubing leak | fault | 26 | 0 min | `amps_model`, `process_pca` |
@@ -163,8 +163,9 @@ The injected events against the first detection on the same well, over 90 minute
   for gas interference, motor temperature for the cooling loss, the amps model for the tubing leak.
 - **The frequency change is caught too.** It is a deliberate change, not a fault: label it *expected* (`k`) in Alerts
   and the monitor learns from it. Sigint can't know an operator raised the setpoint unless something says so.
-- **The frozen gauge is missed.** The `esp` template's flatline check waits 6 hours before calling a sensor stuck, so
-  that a quiet but healthy tag isn't flagged; this one froze for 30 minutes.
+- **The frozen gauge is found within a quarter of an hour.** The `esp` template's flatline check learns from the history
+  how long each tag normally holds still. This gauge is noisy and never does for more than a reading or two, so ten
+  minutes without a change is enough. A tag that says less about itself still gets the template's 6 hours.
 - **The shut-in is mostly ignored,** because the template only scores the well while it runs. The restart produces a
   short motor-temperature event as the motor warms up again.
 

@@ -62,8 +62,9 @@ def sink(broker, tmp_path):
 
 
 def _alert(i: str, tr: str = "open", **kw: Any) -> Alert:
-    base: dict[str, Any] = {"id": i, "source": "kitchen", "kind": "limits:temperature", "transition": tr, "severity": "warning",
-                            "start": "2026-12-20 00:00:00", "end": None, "peak_score": 1.5, "threshold": 0.5, "message": "cold",
+    base: dict[str, Any] = {"id": i, "asset": "kitchen", "detection": "limits:temperature", "transition": tr,
+                            "severity": "warning", "start": "2026-12-20 00:00:00", "end": None, "peak_score": 1.5,
+                            "threshold": 0.5, "message": "cold",
                             "details": {"asset": "kitchen", "monitor": "limits:temperature", "entities": ["lt-1"]}}
     return Alert(**base | kw)
 
@@ -160,7 +161,7 @@ def test_sinks_say_what_was_set_aside(tmp_path, broker, monkeypatch):
 @pytest.mark.parametrize(("field", "value"), [
     ("response", 5), ("response", ["Look"]), ("summary", 5), ("cause", {"a": 1}), ("consequence", 1.5), ("id", 7),
     ("respond_within", 30), ("respond_within", "soon"), ("respond_within", "30"), ("respond_within", "-5min"),
-    ("summary", "{name.x.y}"), ("severity", 3), ("class", 4), ("match", "limits:*"),
+    ("summary", "{name.x.y}"), ("consequence_level", 3), ("class", 4), ("match", "limits:*"),
 ])  # fmt: skip
 def test_a_wrong_type_in_an_alarm_record_is_refused_when_the_file_is_read(tmp_path, field, value):
     rec = {"id": "cold", "match": {"monitor": "limits:*"}, "response": "Look", field: value}
@@ -182,7 +183,7 @@ def test_what_an_alarm_record_leaves_empty_is_still_fine(tmp_path):
     path = tmp_path / "a.yaml"
     path.write_text("records:\n  - {id: x, match: {asset: '*'}, cause:, summary:, response:, respond_within: 1h}\n")
     [r] = AlarmBook.load(str(tmp_path / "a.yaml")).records
-    assert (r.cause, r.summary, r.response, r.cls, r.respond_within_s) == ("", "", "", "alert", 3600)
+    assert (r.cause, r.summary, r.response, r.cls, r.respond_within_s) == ("", "", "", "notice", 3600)
     assert AlarmRecord(id="y").respond_within_s is None
 
 

@@ -134,7 +134,7 @@ mapping-QC notes.
 ### Check that alerts arrive
 
 Sinks come from `--sink` (repeatable), `--sinks FILE` or `SIGINT_SINKS`. On this tab, `T` sends
-one test alert (`kind: test`, `severity: info`, so receivers can filter it) through each sink and reports delivery, the
+one test alert (`detection: test`, `severity: info`, so receivers can filter it) through each sink and reports delivery, the
 time it took and the error. Webhook paths carry their secret, so they are cut from the screen.
 
 | URL | Sink |

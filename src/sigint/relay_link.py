@@ -56,7 +56,7 @@ from importlib.resources import files
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from .alarm_records import AlarmBook
+from .alarm_records import AlarmBook, class_now
 from .alerts import Alert, normalize_severity
 
 log = logging.getLogger("sigint.relay")
@@ -78,12 +78,12 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
     """``(kind, data, entities)`` for one alert transition."""
     d = a.details or {}
     entities = [e for e in d.get("entities") or [] if e]
-    asset, monitor = d.get("asset") or a.source, d.get("monitor") or a.kind
+    asset, monitor = d.get("asset") or a.asset, d.get("monitor") or a.detection
     fields = {
         "asset": asset,
         "monitor": monitor,
         "entity": entities[0] if entities else None,
-        "kind": a.kind,
+        "detection": a.detection,
         "name": d.get("name") or asset,
     }
     rec = book.classify(**fields)
@@ -247,10 +247,13 @@ class RelayLink:
         from nats.errors import MaxPayloadError
 
         relay = await self.relay()
+        data = msg["data"]
+        if "class" in data:  # queued by a Sigint from before the classes were renamed
+            data = data | {"class": class_now(data["class"])}
         try:
             env = relay.envelope(
                 msg["kind"],
-                msg["data"],
+                data,
                 entities=msg["entities"],
                 correlation=msg["correlation"],
                 **_causation(msg.get("causation")),
@@ -367,8 +370,8 @@ class RelaySink:
         d = a.details or {}
         data = {
             "alert_id": a.id,
-            "monitor": d.get("monitor") or a.kind,
-            "asset": d.get("asset") or a.source,
+            "monitor": d.get("monitor") or a.detection,
+            "asset": d.get("asset") or a.asset,
             "summary": a.message,
         }
         return {

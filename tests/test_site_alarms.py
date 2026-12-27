@@ -57,7 +57,7 @@ def test_every_alarm_is_listed_with_what_the_site_says(state):
     assert r["settings"] == r["own"] == {"low": 60, "on_delay": "10min", "summary": "Bedroom is below 60"}
     assert (r["on"], r["change"], r["version"], r["class"], r["from"], r["holds"]) == (True, None, 0, "alarm", "lake", True)
     assert r["tag"] == s.registry.get("bedroom").tags["temperature"]
-    assert rows[SILENT]["settings"] == {"silent_after": "6h", "summary": ""} and rows[SILENT]["class"] == "event"
+    assert rows[SILENT]["settings"] == {"silent_after": "6h", "summary": ""} and rows[SILENT]["class"] == "log"
 
 
 def test_a_change_is_put_to_work_at_once_and_outlives_the_setup(state):

@@ -22,8 +22,9 @@ Severity comes from the peak score relative to the threshold: under 2× is info,
 
 | Field | Meaning |
 |---|---|
-| `source` | Series or asset id, for example `PAD-3/ESP-07` |
-| `kind` | `anomaly`, `forecast`, `drift`, `data_quality` or `limit` |
+| `asset` | Asset or series id, for example `PAD-3/ESP-07` |
+| `detection` | What found it: `anomaly`, `forecast`, `drift`, `data_quality` or `limit`, or the monitor's name |
+| `source`, `kind` | What `asset` (with its monitor) and `detection` were called. Still sent, until nothing reads them |
 | `transition` | `open`, `escalate` or `close` |
 | `severity` | `info`, `warning`, `critical`, the scale `sigint.alert.*` carries on Relay (events kept with the old `low`, `medium`, `high` still read) |
 | `start`, `end` | When it started and, on close, when it ended |

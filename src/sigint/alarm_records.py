@@ -2,7 +2,7 @@
 
 Every alarm Sigint can raise gets a record: its cause, its consequence, the response expected of a person, how long
 they have to respond, and so its priority. If no one needs to act, it isn't an alarm: a record without a response is
-an ``alert`` (worth seeing, no case), and an event with no record at all is an ``event``. Only ``alarm`` class alerts
+a ``notice`` (worth seeing, no case), and an event with no record at all is a ``log`` entry. Only ``alarm`` class alerts
 open cases downstream.
 
 Records are Sigint's configuration, kept in a YAML file (``SIGINT_ALARMS``), and match events by asset, monitor or
@@ -15,7 +15,7 @@ Lattice entity, with shell-style wildcards::
         summary: "{name} is warm"
         cause: The door was left open, the freezer lost power, or the compressor is failing
         consequence: The food in it spoils
-        severity: major                            # minor, major or severe
+        consequence_level: major                   # minor, major or severe
         response: Check the door is shut and the freezer has power; move the food if it stays above -10 °C
         respond_within: 2h
 
@@ -28,6 +28,9 @@ minor              normal     low        low        low
 major              high       high       normal     low
 severe             urgent     urgent     high       normal
 =================  =========  =========  =========  =========
+
+``consequence_level`` was called ``severity``, the class ``notice`` was ``alert`` and ``log`` was ``event``. Files, setups and
+alarms with the old words still read (:func:`current`).
 """
 
 from __future__ import annotations
@@ -42,8 +45,9 @@ from typing import Any
 
 import pandas as pd
 
-CLASSES = ("alarm", "alert", "event")
-SEVERITIES = ("minor", "major", "severe")
+CLASSES = ("alarm", "notice", "log")
+_OLD_CLASSES = {"alert": "notice", "event": "log"}
+CONSEQUENCE_LEVELS = ("minor", "major", "severe")
 PRIORITIES = ("low", "normal", "high", "urgent")
 _LIMITS = (900.0, 3600.0, 28800.0, float("inf"))
 _MATRIX = {
@@ -54,13 +58,38 @@ _MATRIX = {
 DEFAULT_TARGETS = {"low": 80.0, "normal": 15.0, "high": 5.0}
 
 
-def priority_of(severity: str, respond_within_s: float | None) -> str:
-    """The priority for a consequence ``severity`` and the time a person has to respond."""
-    if severity not in _MATRIX:
-        raise ValueError(f"severity must be one of {SEVERITIES}, not {severity!r}")
+def class_now(value: Any) -> Any:
+    """An alert class by its name now: ``"alert"`` -> ``"notice"``, ``"event"`` -> ``"log"``. Anything else is kept."""
+    return _OLD_CLASSES.get(value, value) if isinstance(value, str) else value
+
+
+def current(record: dict[str, Any]) -> dict[str, Any]:
+    """An alarm record, or an alarm, with the names used now. ``ValueError`` when it has both names of one field and they
+    disagree, since nobody could tell which was meant."""
+    d = dict(record)
+    if "severity" in d:
+        old, new = d.pop("severity"), d.get("consequence_level")
+        if None not in (old, new) and old != new:
+            what = f"alarm record {d['id']!r}: " if d.get("id") else ""
+            raise ValueError(f"{what}severity is now called consequence_level, and here they differ: {old!r} and {new!r}")
+        d["consequence_level"] = old if new is None else new
+    if "class" in d:
+        d["class"] = class_now(d["class"])
+    return d
+
+
+def _with_kind(fields: dict[str, Any]) -> dict[str, Any]:
+    """What a record can match on and name in its summary, with ``detection`` under its old name ``kind`` too."""
+    return {"kind": fields["detection"]} | fields if "detection" in fields else fields
+
+
+def priority_of(consequence_level: str, respond_within_s: float | None) -> str:
+    """The priority for how bad the consequence is and the time a person has to respond."""
+    if consequence_level not in _MATRIX:
+        raise ValueError(f"consequence_level must be one of {CONSEQUENCE_LEVELS}, not {consequence_level!r}")
     t = float("inf") if respond_within_s is None else float(respond_within_s)
     col = next(i for i, lim in enumerate(_LIMITS) if t <= lim)
-    return _MATRIX[severity][col]
+    return _MATRIX[consequence_level][col]
 
 
 def _seconds(v: Any) -> float | None:
@@ -95,7 +124,7 @@ class AlarmRecord:
     summary: str = ""
     cause: str = ""
     consequence: str = ""
-    severity: str = "major"
+    consequence_level: str = "major"
     response: str = ""
     respond_within: str | None = None
     modes: tuple[str, ...] = ()  # the operating modes it applies in (sigint.modes); every one when empty
@@ -112,26 +141,27 @@ class AlarmRecord:
             setattr(self, k, v or "")  # nothing after a key, or false, is as good as empty
         if not isinstance(self.match, dict):
             raise ValueError(f"alarm record {self.id!r}: it needs a match, such as {{monitor: 'limits:temperature'}}")
-        if self.severity not in SEVERITIES:
-            raise ValueError(f"alarm record {self.id!r}: severity must be one of {SEVERITIES}")
+        if self.consequence_level not in CONSEQUENCE_LEVELS:
+            raise ValueError(f"alarm record {self.id!r}: consequence_level must be one of {CONSEQUENCE_LEVELS}")
         if not isinstance(self.modes, list | tuple) or not all(isinstance(m, str) and m for m in self.modes):
             raise ValueError(f"alarm record {self.id!r}: modes must be a list of names, such as [away], not {self.modes!r}")
         self.modes = tuple(self.modes)
+        self.klass = class_now(self.klass)
         if self.klass is not None and self.klass not in CLASSES:
             raise ValueError(f"alarm record {self.id!r}: class must be one of {CLASSES}")
         if self.klass == "alarm" and not self.response:
-            raise ValueError(f"alarm record {self.id!r}: an alarm needs a response; without one it is an alert")
+            raise ValueError(f"alarm record {self.id!r}: an alarm needs a response; without one it is a notice")
         if self.respond_within is not None:
             check_duration(f"alarm record {self.id!r}: respond_within", self.respond_within)
         try:
-            self.describe(dict.fromkeys(("asset", "monitor", "entity", "kind", "name"), "x"))
+            self.describe(dict.fromkeys(("asset", "monitor", "entity", "detection", "kind", "name"), "x"))
         except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
             raise ValueError(f"alarm record {self.id!r}: summary can't be filled in: {e}") from e
 
     @property
     def cls(self) -> str:
-        """``alarm`` only when someone has something to do; otherwise ``alert``."""
-        return self.klass or ("alarm" if self.response else "alert")
+        """``alarm`` only when someone has something to do; otherwise ``notice``."""
+        return self.klass or ("alarm" if self.response else "notice")
 
     @property
     def respond_within_s(self) -> float | None:
@@ -139,7 +169,7 @@ class AlarmRecord:
 
     @property
     def priority(self) -> str:
-        return priority_of(self.severity, self.respond_within_s)
+        return priority_of(self.consequence_level, self.respond_within_s)
 
     def matches(self, fields: dict[str, Any]) -> bool:
         if not self.match:
@@ -179,12 +209,13 @@ class AlarmRecord:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> AlarmRecord:
-        d = dict(d)
+        d = current(d)
         if "class" in d:
             d["klass"] = d.pop("class")
         if d.get("respond_within") == "":
             d["respond_within"] = None
-        known = {"id", "match", "summary", "cause", "consequence", "severity", "response", "respond_within", "klass", "modes"}
+        known = {"id", "match", "summary", "cause", "consequence", "consequence_level", "response", "respond_within",
+                 "klass", "modes"}
         return cls(**{k: v for k, v in d.items() if k in known and not (k in ("match", "modes") and v is None)})
 
 
@@ -217,20 +248,22 @@ class AlarmBook:
         return book
 
     def find(self, **fields: Any) -> AlarmRecord | None:
-        """The first record that matches ``asset``, ``monitor``, ``entity``, ``kind`` and the like."""
+        """The first record that matches ``asset``, ``monitor``, ``entity``, ``detection`` and the like."""
+        fields = _with_kind(fields)
         mine = self.owner(str(fields.get("asset"))) if self.owner else None
         if mine is not None and mine.startswith(ALARM):  # it was made with its own record: a general one doesn't speak for it
             return next((r for r in self.records if r.setup == mine and r.matches(fields)), None)
         return next((r for r in self.records if r.setup in (None, mine) and r.matches(fields)), None)
 
     def classify(self, **fields: Any) -> dict[str, Any]:
-        """What an alert carries: its record's fields, or ``event`` class when no record covers it."""
+        """What an alert carries: its record's fields, or ``log`` class when no record covers it."""
+        fields = _with_kind(fields)
         r = self.find(**fields)
         said = self.words(str(fields.get("asset")), str(fields.get("monitor"))) if self.words else None
         if r is None:
             return {
                 "record": None,
-                "class": "event",
+                "class": "log",
                 "priority": "low",
                 "summary": said or "",
                 "cause": "",

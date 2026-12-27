@@ -22,7 +22,7 @@ from sigint.state import make_store
 
 ROOM = {"place": "ha_area=lake/bedroom", "id": "bedroom", "limits": {"temperature": {"low": 60}}}
 GUEST = {"place": "ha_area=lake/guest_bedroom", "id": "guest", "limits": {"temperature": {"low": 60}}}
-COLD = {"id": "room-cold", "match": {"monitor": "limits:temperature"}, "severity": "major", "respond_within": "2h",
+COLD = {"id": "room-cold", "match": {"monitor": "limits:temperature"}, "consequence_level": "major", "respond_within": "2h",
         "response": "Check the heating"}  # fmt: skip
 
 
@@ -112,9 +112,9 @@ def test_a_setups_records_judge_only_its_own_assets(state):
     for b in (book, alarm_book(state)):  # the one in use, and one opened after
         assert b.classify(asset="bedroom", monitor="limits:temperature")["record"] == "room-cold"
         assert b.classify(asset="guest", monitor="limits:temperature")["record"] == "guest-cold"
-        assert b.classify(asset="other", monitor="limits:temperature")["class"] == "event"
+        assert b.classify(asset="other", monitor="limits:temperature")["class"] == "log"
     s.remove("lake")
-    assert book.classify(asset="bedroom", monitor="limits:temperature")["class"] == "event"
+    assert book.classify(asset="bedroom", monitor="limits:temperature")["class"] == "log"
 
 
 def test_the_files_records_come_first(state, tmp_path):
@@ -141,7 +141,7 @@ def test_the_files_records_come_first(state, tmp_path):
         {"records": [{"match": {"monitor": "x"}}]},
         {"records": [{"id": "r"}]},
         {"records": [COLD | {"respond_withn": "2h"}]},
-        {"records": [COLD | {"severity": "bad"}]},
+        {"records": [COLD | {"consequence_level": "bad"}]},
         {"records": [COLD | {"respond_within": "soon"}]},
         {"records": [COLD, COLD]},
         {"records": [COLD | {"id": {"a": 1}}]},

@@ -36,7 +36,7 @@ from typing import Any
 import pandas as pd
 
 from . import conditions, story, things
-from .alarm_records import ALARM, AlarmBook, AlarmRecord
+from .alarm_records import ALARM, AlarmBook, AlarmRecord, current
 from .alarm_records import check_duration as _duration
 from .around import Around, Surroundings
 from .assets import Asset, AssetRegistry
@@ -51,7 +51,7 @@ from .state import MemoryStore, StateStore, make_store
 log = logging.getLogger("sigint.setups")
 CHANGE_WAIT = 5.0  # seconds a change to an alarm waits for the run that has its asset
 _SITE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-_MATCH = ("asset", "monitor", "entity", "kind", "name")  # what an alarm record can match on, and its summary name
+_MATCH = ("asset", "monitor", "entity", "detection", "kind", "name")  # what an alarm record can match on, and its summary name
 _RECORD_KEYS = {f.name for f in fields(AlarmRecord)} - {"klass", "setup"} | {"class"}
 
 
@@ -78,6 +78,7 @@ def records_of(site: str, setup: dict[str, Any]) -> list[AlarmRecord]:
     for i, r in enumerate(setup.get("records") or []):
         if not isinstance(r, dict) or not r.get("id") or not isinstance(r["id"], str):
             raise ValueError(f"records[{i}] needs an id")
+        r = current(r)
         if unknown := sorted(set(r) - _RECORD_KEYS):
             raise ValueError(f"alarm record {r['id']!r} has no {', '.join(unknown)}")
         what, match = f"alarm record {r['id']!r}", r.get("match")
@@ -184,7 +185,24 @@ def _read(raw: bytes) -> Setup:
     if kept.alarm and isinstance(kept.alarm.get("limit"), dict):  # one saved before a limit held (areed145/conn#62)
         for asset in kept.setup.get("assets") or []:
             asset["limits"] = {role: lasting(lim) for role, lim in asset["limits"].items()}
+    kept.setup = _current(kept.setup)
+    if kept.alarm:
+        kept.alarm = current(kept.alarm)
     return kept
+
+
+def _current(setup: dict[str, Any]) -> dict[str, Any]:
+    """A setup with the names used now in its records. One that isn't a record is left for :func:`records_of` to refuse."""
+    records = setup.get("records")
+    if not isinstance(records, list):
+        return setup
+    return setup | {"records": [current(r) if isinstance(r, dict) else r for r in records]}
+
+
+def _shown_alarm(alarm: dict[str, Any] | None) -> dict[str, Any] | None:
+    """An alarm as the API gives it, with ``severity`` beside ``consequence_level`` until no caller reads the old name: a
+    screen that found neither would send the alarm back with another one."""
+    return alarm | {"severity": alarm["consequence_level"]} if alarm and "consequence_level" in alarm else alarm
 
 
 def _is_agent(by: str | None) -> bool:
@@ -337,6 +355,7 @@ class Setups:
         _not_an_agent(by)
         if not _SITE.fullmatch(site):
             raise ValueError(f"site {site!r} must be lowercase letters, digits, '-' or '_'")
+        setup = _current(setup)
         with self._lock:
             reader, records = self._reader(site, setup), records_of(site, setup)
             others = self._kept()
@@ -399,7 +418,7 @@ class Setups:
 
     def _shown(self, s: Setup) -> dict[str, Any]:
         sent = s.alarm or {}
-        head = {"id": s.site.removeprefix(ALARM), "version": s.version, "at": s.at, "by": s.by, "alarm": s.alarm,
+        head = {"id": s.site.removeprefix(ALARM), "version": s.version, "at": s.at, "by": s.by, "alarm": _shown_alarm(s.alarm),
                 "stage": stage_of(sent)}
         if not s.setup["assets"]:
             blank = dict.fromkeys(("class", "priority", "asset", "entity", "name", "tag", "unit"))
@@ -647,7 +666,7 @@ class Setups:
         k = next((k for k in kept if k.id == f"{a.id}:{monitor}"), None)
         change, own = (k.change if k and still(k, a) else None) or {}, own_of(a)
         role = monitor.partition(":")[2]
-        about = {"asset": a.id, "monitor": monitor, "entity": a.entity, "kind": "", "name": a.name}
+        about = {"asset": a.id, "monitor": monitor, "entity": a.entity, "detection": "", "name": a.name}
         record, says = book.find(**about), book.classify(**about)
         site_says = record.describe(about)["summary"] if record else ""
         now = own.changed({k.monitor: k.change for k in kept if k.asset == a.id and k.change and still(k, a)})

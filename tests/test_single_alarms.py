@@ -117,7 +117,7 @@ def test_a_check_changes_nothing(state):
         {"summary": ""},
         {"summary": None},
         {"summary": "{asset"},
-        {"severity": "bad"},
+        {"consequence_level": "bad"},
         {"respond_within": "soon"},
         {"response": "", "class": "alarm"},
         {"colour": "red"},
@@ -232,7 +232,7 @@ def test_an_alarm_that_watches_something_else_starts_afresh(state):
 def test_an_open_alert_that_becomes_an_alarm_is_news(state):
     s = _setups(state)
     s.put_alarm("hot", DAMP | {"response": " "})
-    assert s.alarm("hot")["class"] == "alert"
+    assert s.alarm("hot")["class"] == "notice"
     events = EventLog.from_url(state)
     r = Runner(s.registry, s.monitors, _Historian(90.0), events=events)
     now = pd.Timestamp.now(tz="UTC").floor("min")
@@ -280,9 +280,9 @@ def test_the_routes(state, monkeypatch):
     assert c.get("/ops/alarms/bedroom-hot").json()["alarm"] == DAMP
     assert [a["id"] for a in c.get("/ops/alarms").json()] == ["bedroom-hot"] and c.get("/ops/setups").json() == []
     assert c.get("/health/scheduler").json()["setups"] == {"sites": 0, "alarms": 1, "errors": 0}
-    warm = DAMP | {"limit": {"high": 85}, "class": "alert"}
+    warm = DAMP | {"limit": {"high": 85}, "class": "notice"}
     assert c.put("/ops/alarms/bedroom-hot", json=warm).status_code == 409
-    assert c.put("/ops/alarms/bedroom-hot?version=1", json=warm).json()["class"] == "alert"
+    assert c.put("/ops/alarms/bedroom-hot?version=1", json=warm).json()["class"] == "notice"
     assert c.put("/ops/alarms/bedroom-hot?version=2", json=DAMP | {"limit": {"hi": 1}}).status_code == 422
     h.ops.setups.fetch = _down
     h.ops.setups._readers.clear()

@@ -35,8 +35,8 @@ log = logging.getLogger("sigint.alerts")
 @dataclass
 class Alert:
     id: str
-    source: str
-    kind: str  # anomaly | forecast | drift | data_quality | limit
+    asset: str  # what it is about: an asset or a series
+    detection: str  # what found it: anomaly | forecast | drift | data_quality | limit, or a monitor's name
     transition: str  # open | escalate | close
     severity: str  # info | warning | critical (see SEVERITIES)
     start: str
@@ -46,8 +46,20 @@ class Alert:
     message: str
     details: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def source(self) -> str:
+        """What sinks name it by: the asset, with the monitor when it has one of its own."""
+        monitor = self.details.get("monitor")
+        return f"{self.asset} / {monitor}" if monitor else self.asset
+
+    @property
+    def kind(self) -> str:
+        """What ``detection`` was called."""
+        return self.detection
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        """As sinks send it. ``source`` and ``kind`` are the old names, kept for what already reads them."""
+        return asdict(self) | {"source": self.source, "kind": self.kind}
 
 
 # One severity scale, the one sigint.alert.* carries on Relay (Ops OS glossary). Events stored, configured or filtered
@@ -152,7 +164,7 @@ class AlertManager:
 
     def _alert(self, source, kind, transition, st, thr, end, message, details) -> Alert:
         msg = message or f"{kind} on {source}: peak score {st['peak']:.2f} (threshold {thr})"
-        return Alert(id=st["id"], source=source, kind=kind, transition=transition, severity=st["severity"],
+        return Alert(id=st["id"], asset=source, detection=kind, transition=transition, severity=st["severity"],
                      start=st["start"], end=end, peak_score=float(st["peak"]),
                      threshold=None if thr is None else float(thr), message=msg, details=details or {})
 
@@ -171,7 +183,7 @@ class LogSink:
         self.logger = logger or log
 
     def send(self, a: Alert) -> None:
-        self.logger.warning("[%s] %s %s %s: %s", a.severity.upper(), a.transition, a.kind, a.source, a.message)
+        self.logger.warning("[%s] %s %s %s: %s", a.severity.upper(), a.transition, a.detection, a.source, a.message)
 
 
 class JSONLSink:
@@ -202,7 +214,7 @@ class WebhookSink:
 
     def payload(self, a: Alert) -> dict:
         icon = {"open": "🔴", "escalate": "🟠", "close": "🟢"}.get(a.transition, "")
-        text = f"{icon} {a.transition.upper()} {a.severity} {a.kind} - {a.source}\n{a.message}\nstart {a.start}" + (
+        text = f"{icon} {a.transition.upper()} {a.severity} {a.detection} - {a.source}\n{a.message}\nstart {a.start}" + (
             f", end {a.end}" if a.end else "")
         if self.style == "slack":
             return {"text": text}
@@ -348,7 +360,7 @@ def _short_error(e: Exception, url: str) -> str:
 
 def sample_alert(source: str = "sigint/sink-test") -> Alert:
     now = pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")
-    return Alert(id=f"test-{uuid.uuid4().hex[:8]}", source=source, kind="test", transition="open", severity="info",
+    return Alert(id=f"test-{uuid.uuid4().hex[:8]}", asset=source, detection="test", transition="open", severity="info",
                  start=now, end=None, peak_score=0.0, threshold=None,
                  message="Test alert from the Sigint console (Runs tab). No action needed.", details={"test": True})
 

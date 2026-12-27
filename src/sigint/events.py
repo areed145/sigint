@@ -132,7 +132,7 @@ class EventRecord:
             msg = f"forecast on {what}: " + (f"crosses its threshold in {left:.1f} h" if left else "threshold crossed")
         if transition == "close" and self.close_reason == REMOVED:
             msg = f"no longer watched: {what} was removed while its alert was open"
-        return Alert(id=self.id, source=what, kind=_family(self.monitor), transition=transition, severity=self.severity,
+        return Alert(id=self.id, asset=self.asset, detection=_family(self.monitor), transition=transition, severity=self.severity,
                      start=self.start, end=None if self.open else self.end, peak_score=float(self.peak_score),
                      threshold=self.threshold, message=msg,
                      details={"asset": self.asset, "monitor": self.monitor, "tags": self.tags, "label": self.label,
@@ -571,15 +571,15 @@ class EventLog:
         return self._book
 
     def _raised(self, rec: EventRecord) -> bool:
-        """Whether an event has an alarm record of class ``alarm`` or ``alert``. One without a record is class
-        ``event``: kept, but nobody sees it, so nothing may be called its consequence."""
-        got = self.load_book().classify(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, kind=_family(rec.monitor),
+        """Whether an event has an alarm record of class ``alarm`` or ``notice``. One without a record is class
+        ``log``: kept, but nobody sees it, so nothing may be called its consequence."""
+        got = self.load_book().classify(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, detection=_family(rec.monitor),
                                   name=rec.name or rec.asset)
-        return got["class"] != "event"
+        return got["class"] != "log"
 
     def record_of(self, rec: EventRecord) -> Any:
         """The alarm record an event is judged by, or None."""
-        return self.load_book().find(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, kind=_family(rec.monitor),
+        return self.load_book().find(asset=rec.asset, monitor=rec.monitor, entity=rec.entity, detection=_family(rec.monitor),
                                       name=rec.name or rec.asset)
 
     def _prune(self) -> None:

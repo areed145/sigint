@@ -115,7 +115,7 @@ def test_two_things_with_their_own_hold_times_and_one_negated_open_and_close_one
     assert (kind, data["conditions"], entities) == ("sigint.alert.opened", seen, ["dr"])
     jsonschema = pytest.importorskip("jsonschema")  # what is sent is what the kind files say
     [opens] = [k for k in yaml.safe_load(open(f"{kinds_path()}/sigint.yaml"))["kinds"] if k["kind"] == kind]
-    jsonschema.validate(data, opens["versions"][2])
+    jsonschema.validate(data, opens["versions"][3])
     got = s.alarm("freezing")
     assert (got["status"], got["entity"], got["site"], got["note"]) == ("active", "dr", "lake", "")
     assert [c["met"] for c in got["conditions"]] == [False, True, True]

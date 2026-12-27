@@ -117,10 +117,13 @@ class AlarmBody(BaseModel):
                                 description="What a page starts with. Only a draft can lack it")
     cause: str = ""
     consequence: str = ""
-    severity: str | None = Field(None, description="minor, major or severe; major when left out")
-    response: str = Field("", description="What to do about it. Without one it is an alert, not an alarm")
+    consequence_level: str | None = Field(None, description="How bad the consequence is: minor, major or severe. major when "
+                                                                "left out")
+    severity: str | None = Field(None, deprecated=True, description="What consequence_level was called")
+    response: str = Field("", description="What to do about it. Without one it is a notice, not an alarm")
     respond_within: str | None = Field(None, examples=["30min"])
-    class_: str | None = Field(None, alias="class", description="alarm, alert or event; from the response when left out")
+    class_: str | None = Field(None, alias="class", description="alarm, notice or log; from the response when left out. The old "
+                                                                "names of the last two, alert and event, still read")
     modes: list[str] | None = Field(None, examples=[["away"]],
                                     description="The operating modes it applies in, as GET /ops/modes names them; all when empty")
     stage: str | None = Field(None, examples=["trial"],

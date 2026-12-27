@@ -36,13 +36,13 @@ records:
     summary: "{name} is warm"
     cause: The door was left open or the freezer lost power
     consequence: The food spoils
-    severity: major
+    consequence_level: major
     response: Check the door and the power
     respond_within: 2h
   - id: battery-low
     match: {monitor: "limits:battery"}
     summary: "{name} battery is low"
-    severity: minor
+    consequence_level: minor
 """
 
 
@@ -68,8 +68,8 @@ def test_records_classify(book):
     hit = book.classify(asset="lake-chest-freezer", monitor="limits:temperature", name="Chest Freezer")
     assert hit["record"] == "freezer-warm" and hit["class"] == "alarm" and hit["priority"] == "normal"
     assert hit["summary"] == "Chest Freezer is warm" and hit["respond_within_s"] == 7200
-    assert book.classify(asset="x", monitor="limits:battery")["class"] == "alert"  # no response: not an alarm
-    assert book.classify(asset="x", monitor="auto:robust_z")["class"] == "event"  # no record at all
+    assert book.classify(asset="x", monitor="limits:battery")["class"] == "notice"  # no response: not an alarm
+    assert book.classify(asset="x", monitor="auto:robust_z")["class"] == "log"  # no record at all
     with pytest.raises(ValueError):
         AlarmRecord(id="r", klass="alarm")  # an alarm needs a response
 
@@ -88,7 +88,7 @@ def test_kpis_count_triage_labels(book):
 
 # -- alerts on Relay -------------------------------------------------------------------------------------------
 def _alert(transition: str = "open", **kw: Any) -> Alert:
-    base: dict[str, Any] = dict(id="ev-1", source="lake-chest-freezer / limits:temperature", kind="anomaly",
+    base: dict[str, Any] = dict(id="ev-1", asset="lake-chest-freezer", detection="anomaly",
                                 transition=transition, severity="high", start="2026-12-20 01:00:00", end=None,
                                 peak_score=1.5, threshold=0.5, message="anomaly",
                                 details={"asset": "lake-chest-freezer", "monitor": "limits:temperature",
@@ -525,7 +525,8 @@ def test_relay_sink_on_nats(tmp_path, book, monkeypatch):
 # -- knock-on alarms ---------------------------------------------------------------------------------------------
 CHAIN = """
 records:
-  - {id: low, match: {monitor: "limits:*"}, summary: "{name} is low", severity: major, response: Look, respond_within: 1h}
+  - {id: low, match: {monitor: "limits:*"}, summary: "{name} is low", consequence_level: major, response: Look,
+     respond_within: 1h}
 """
 T0 = pd.Timestamp("2026-12-20", tz="UTC")
 
@@ -1009,7 +1010,7 @@ def _watch(tmp_path, spec: dict[str, Any], values: pd.Series, every: int = 3) ->
     at: list[Any] = []
 
     class Sink:
-        book = AlarmBook([AlarmRecord(id="casing", match={"monitor": "*:casing_p"}, severity="major", response="Look",
+        book = AlarmBook([AlarmRecord(id="casing", match={"monitor": "*:casing_p"}, consequence_level="major", response="Look",
                                       respond_within="4h")])
 
         def send(self, a: Alert) -> None:

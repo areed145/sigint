@@ -121,11 +121,11 @@ def _alert_factors(alerts: Any, as_of: pd.Timestamp | None, recent: pd.Timedelta
     out, recent_pen = [], 0.0
     for a in rows:
         sev = normalize_severity(a.get("severity"))
-        name = str(a.get("message") or a.get("source") or a.get("kind") or "alert")
+        name = str(a.get("message") or a.get("source") or a.get("asset") or a.get("detection") or a.get("kind") or "alert")
         end = _ts(a.get("end"))
         is_open = a.get("transition") != "close" and (end is None or (as_of is not None and end >= as_of))
         if is_open:
-            out.append(HealthFactor(name=f"alert: {a.get('kind', 'anomaly')}", kind="alert",
+            out.append(HealthFactor(name=f"alert: {a.get('detection') or a.get('kind', 'anomaly')}", kind="alert",
                                     penalty=_alert_weight(w, sev),
                                     detail=f"open {sev} alert: {name}", value=sev))
         elif as_of is None or end is None or as_of - end <= recent:

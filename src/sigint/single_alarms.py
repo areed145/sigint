@@ -6,7 +6,7 @@ and what that means::
     {"entity": "ha_entity=lake/binary_sensor.front_door", "role": "door",
      "limit": {"high": 0.5, "on_delay": "10min", "holds": true},
      "summary": "The front door has been open for 10 minutes", "consequence": "The heat gets out",
-     "response": "Close it, or ask who is there", "respond_within": "30min", "severity": "major"}
+     "response": "Close it, or ask who is there", "respond_within": "30min", "consequence_level": "major"}
 
 A ``limit`` ``holds`` unless it says ``false``: the last reading stands until the next, so a room that goes cold and then stays at
 56 is cold for 15 minutes though it says so once. Whoever makes one alarm can't know which sensors report only changes.
@@ -19,7 +19,7 @@ four, since it has one record: what to do about a cold room isn't what to do abo
 An alarm is kept as a setup with one asset and one record (:mod:`sigint.setups`), so it is read from Lattice, run, judged
 and taken away the way a site's are. It has an asset of its own, ``alarm-<id>``, so changing it never touches another
 alarm's state, and its record comes before any other, so a general record in the file can't speak for it. Made to watch
-something else, or to be an alarm where it was an alert, it gets a new one (``alarm-<id>.<version>``): what the old one has
+something else, or to be an alarm where it was a notice, it gets a new one (``alarm-<id>.<version>``): what the old one has
 open closes, and what is wrong now is news.
 
 ``modes`` lists the operating modes it applies in, such as ``[away]``; without it, every one (:mod:`sigint.modes`).
@@ -36,11 +36,11 @@ from typing import Any
 import pandas as pd
 
 from . import conditions
-from .alarm_records import ALARM, AlarmRecord
+from .alarm_records import ALARM, AlarmRecord, current
 
 THING = ("entity", "place", "where", "site", "role")
 WRONG = ("limit", "silent_after", "forecast", "conditions")
-MEANS = ("summary", "cause", "consequence", "severity", "response", "respond_within", "class", "modes")
+MEANS = ("summary", "cause", "consequence", "consequence_level", "response", "respond_within", "class", "modes")
 LATTICE = ("namespace", "tag_scheme", "role_attribute")
 STAGE = ("stage", "trial_until")
 LONGEST = pd.Timedelta("31D")  # a trial
@@ -57,8 +57,8 @@ def whose(key: str) -> str:
 
 
 def tidy(alarm: dict[str, Any]) -> dict[str, Any]:
-    """The alarm as it is kept: without what was left empty, or the spaces around a text."""
-    sent = {k: v.strip() if isinstance(v, str) else v for k, v in alarm.items()}
+    """The alarm as it is kept: with the names used now, without what was left empty, or the spaces around a text."""
+    sent = current({k: v.strip() if isinstance(v, str) else v for k, v in alarm.items()})
     if sent.get("stage") == "on":
         del sent["stage"]
     return {k: v for k, v in sent.items() if v is not None and not (v == "" and k in (*THING, *MEANS, *LATTICE, *STAGE))

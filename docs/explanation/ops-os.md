@@ -87,7 +87,7 @@ curl -X PUT http://sigint:8000/ops/setups/lake -H "X-API-Key: $SIGINT_API_KEY" \
 {"namespace": "home",
  "assets": [{"entity": "ha_device=lake/d0f1e2a3", "id": "lake-chest-freezer",
              "limits": {"temperature": {"high": -10, "on_delay": "10min"}}}],
- "records": [{"id": "freezer-warm", "match": {"monitor": "limits:temperature"}, "severity": "major",
+ "records": [{"id": "freezer-warm", "match": {"monitor": "limits:temperature"}, "consequence_level": "major",
               "response": "Check the door is shut and the freezer has power", "respond_within": "2h"}]}
 ```
 
@@ -128,7 +128,7 @@ curl -X PUT http://sigint:8000/ops/alarms/front-door-open -H "X-API-Key: $SIGINT
  "limit": {"high": 0.5, "on_delay": "10min", "holds": true},
  "summary": "The front door has been open for 10 minutes",
  "consequence": "The heat gets out", "response": "Close it, or ask who is there",
- "respond_within": "30min", "severity": "major"}
+ "respond_within": "30min", "consequence_level": "major"}
 ```
 
 It watches one reading (`role`) of an `entity` or a `place`, and exactly one thing is wrong with it:
@@ -522,13 +522,13 @@ records:
     summary: "{name} is warm"
     cause: The door was left open, the freezer lost power, or the compressor is failing
     consequence: The food in it spoils
-    severity: major
+    consequence_level: major
     response: Check the door is shut and the freezer has power
     respond_within: 2h
 ```
 
-A record with a response is an `alarm`; one without is an `alert` (worth seeing, nobody needs to act); an event with
-no record is an `event`. Priority comes from the matrix of severity against time to respond, not from how far past a
+A record with a response is an `alarm`; one without is a `notice` (worth seeing, nobody needs to act); an event with
+no record is a `log` entry. Priority comes from the matrix of consequence level against time to respond, not from how far past a
 limit the value went. Only alarms open cases in Dispatch. `sigint ops alarms` reports the KPIs: the share of alarms by
 priority against the targets, and how triage labelled each record, with its false-alarm rate.
 

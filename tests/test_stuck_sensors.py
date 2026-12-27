@@ -1,0 +1,180 @@
+"""A sensor that is stuck is found however often it is read, by a monitor that keeps little between runs (#174)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from sigint.pipeline import Pipeline
+from sigint.state import MemoryStore, Monitor
+
+T0 = pd.Timestamp("2026-01-01", tz="UTC")
+
+
+def readings(hours: float, freq: str = "30s", seed: int = 1, **frozen: tuple[float, float]) -> pd.DataFrame:
+    """Two noisy tags, ``a`` and ``b``, each held at one value between the hours given for it."""
+    idx = pd.date_range(T0, T0 + pd.Timedelta(hours=hours), freq=freq)
+    rng = np.random.default_rng(seed)
+    out = pd.DataFrame({c: 50 + rng.normal(0, 1, len(idx)) for c in "ab"}, index=idx)
+    for c, (start, end) in frozen.items():
+        during = (idx >= T0 + pd.Timedelta(hours=start)) & (idx < T0 + pd.Timedelta(hours=end))
+        out.loc[during, c] = out.loc[during, c].iloc[0]
+    return out
+
+
+def stuck(params: dict[str, Any] | None = None, **kw: Any) -> Pipeline:
+    return Pipeline.from_config({"detector": {"name": "flatline", "params": {"min_duration": "6h", **(params or {})}}, **kw})
+
+
+def found(mon: Monitor, data: pd.DataFrame, step: str = "10min") -> list[pd.Timestamp]:
+    """When each run that found something ended, reading ``data`` in steps."""
+    out = []
+    for t in pd.date_range(data.index[0] + pd.Timedelta(step), data.index[-1], freq=step):
+        if len(mon.process(data[t - pd.Timedelta(step) : t]).details["events"]):
+            out.append(t)
+    return out
+
+
+def hours(t: pd.Timestamp) -> float:
+    return (t - T0) / pd.Timedelta("1h")
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {},
+        {"columns": ["a"]},
+        {"resample": {"freq": "1min", "method": "last"}},
+        {"resample": {"freq": "1min", "method": "interpolate", "max_gap": "10min"}},
+    ],
+)
+def test_a_run_longer_than_the_context_is_found(kw: dict[str, Any]) -> None:
+    data = readings(14, a=(2, 12), **({"b": (1, 14)} if kw.get("columns") else {}))  # one that isn't asked about
+    mon = Monitor("m", stuck(**kw), store=MemoryStore(), reset=True)
+    when = found(mon, data)
+    assert 8 <= hours(when[0]) <= 8.4
+    assert 12 <= hours(when[-1]) <= 12.4  # and it is over once the value moves
+
+
+def test_what_is_kept_does_not_grow_with_the_run() -> None:
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    sizes = []
+    data = readings(20, a=(2, 20), b=(3, 20))
+    for t in pd.date_range(T0, data.index[-1], freq="1h"):
+        mon.process(data[t : t + pd.Timedelta("1h")])
+        sizes.append((len(mon.state["tail"]), 0 if mon.state["held"] is None else len(mon.state["held"])))
+    assert max(t for t, _ in sizes) <= 500 and max(h for _, h in sizes) == 2
+
+
+def test_a_monitor_saved_before_is_helped_too() -> None:
+    store, data = MemoryStore(), readings(14, a=(2, 12))
+    Monitor("m", stuck(), store=store, reset=True).process(data[: T0 + pd.Timedelta("1h")])
+    mon = Monitor("m", store=store)
+    assert mon.state["lookback"] == 500
+    assert 8 <= hours(found(mon, data[T0 + pd.Timedelta("1h") :])[0]) <= 8.4
+
+
+def test_one_tag_that_holds_says_nothing_about_another() -> None:
+    """``b`` was at the same value once, when ``a`` began to hold, and has moved since."""
+    data = readings(9, a=(2, 7.5))
+    at = data.index.get_loc(T0 + pd.Timedelta(hours=2))
+    data["b"] = np.where(np.arange(len(data)) % 2, 51.0, 50.0)
+    data.iloc[at, 1] = 50.0
+    data.loc[T0 + pd.Timedelta(hours=7.4) :, "b"] = 50.0  # still, but not for long
+    assert found(Monitor("m", stuck(), store=MemoryStore(), reset=True), data) == []
+
+
+def test_a_value_that_creeps_within_the_tolerance_is_still() -> None:
+    data = readings(14)[["a"]]
+    i = np.arange(len(data))
+    data["a"] = np.where(i > 240, 50 + 0.01 * i, data["a"])
+    when = found(Monitor("m", stuck({"tolerance": 0.02}), store=MemoryStore(), reset=True), data)
+    assert when and 8 <= hours(when[0]) <= 8.4
+
+
+def test_a_count_of_readings_longer_than_the_context() -> None:
+    mon = Monitor("m", stuck({"min_duration": 700}), store=MemoryStore(), reset=True)
+    when = found(mon, readings(14, a=(2, 12)))
+    assert 2 + 700 / 120 <= hours(when[0]) <= 2 + 700 / 120 + 0.4
+
+
+def test_bad_values_and_gaps_do_not_end_a_run() -> None:
+    data = readings(14, a=(2, 12)).astype(object)
+    data.iloc[600:620, 0] = "Bad"
+    data = data.drop(data.index[900:1000])
+    assert 8 <= hours(found(Monitor("m", stuck(), store=MemoryStore(), reset=True), data)[0]) <= 8.4
+
+
+@pytest.mark.parametrize("bad", ["Bad", np.nan])
+@pytest.mark.parametrize("fitted", [True, False])
+def test_only_bad_values_so_far(bad: Any, fitted: bool) -> None:
+    data = readings(20, a=(8, 18)).astype(object)
+    data.iloc[:700] = bad
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    if fitted:
+        mon.fit(data.iloc[:600])
+        data = data.iloc[600:]
+    assert 14 <= hours(found(mon, data)[0]) <= 14.4
+
+
+@pytest.mark.parametrize("every", [0, 2880])
+def test_a_tag_that_is_silent_or_slow_is_not_waited_for(every: int) -> None:
+    """Its last reading is far behind the others. One it no longer keeps readings of holds nothing back."""
+    data = readings(40)
+    slow = data["b"].copy()
+    data["b"] = np.nan
+    data.iloc[[5] if not every else range(0, len(data), every), 1] = slow.iloc[0]
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    waited = []
+    for t in pd.date_range(T0 + pd.Timedelta("30min"), data.index[-1], freq="30min"):
+        if mon.process(data[t - pd.Timedelta("30min") : t]).details["waiting_on"]:
+            waited.append(hours(t))
+    assert not [t for t in waited if 6 < t < 24 or 30 < t]
+
+
+def test_a_shadow_sees_as_far_back() -> None:
+    data = readings(14, a=(2, 12))
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    mon.process(data[: T0 + pd.Timedelta("1h")])
+    mon.start_shadow(data[: T0 + pd.Timedelta("1h")])
+    assert found(mon, data[T0 + pd.Timedelta("1h") :])
+    shadow = mon.state["shadow"]
+    assert shadow["flagged"] == shadow["live_flagged"] > 0 and "error" not in shadow
+
+
+def test_a_slow_tag_whose_new_value_comes_late_is_not_stuck() -> None:
+    """``b`` has a new value every day, and each arrives 15 minutes after what ``a`` read at the same time."""
+    data = readings(80)
+    data["b"] = np.where(np.arange(len(data)) % 2880 == 0, 1.0 + np.arange(len(data)) // 2880, np.nan)
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    late = pd.Timedelta("15min")
+    for t in pd.date_range(T0 + pd.Timedelta("10min"), data.index[-1], freq="10min"):
+        a = data.loc[t - pd.Timedelta("10min") : t, ["a"]]
+        b = data.loc[t - pd.Timedelta("10min") - late : t - late, ["b"]].dropna()
+        assert not len(mon.process(a.join(b, how="outer")).details["events"]), t
+
+
+def test_a_late_reading_of_one_tag_does_not_restart_another() -> None:
+    data = readings(14, a=(2, 12))
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    before = data.loc[T0 + pd.Timedelta("90min") : T0 + pd.Timedelta("90min"), ["b"]]
+    assert found(mon, data[: T0 + pd.Timedelta("7h")]) == []
+    mon.process(pd.concat([before, data[T0 + pd.Timedelta("7h") : T0 + pd.Timedelta("7.1h")]]))
+    assert hours(found(mon, data[T0 + pd.Timedelta("7.1h") :])[0]) <= 8.5
+
+
+def test_many_tags_take_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Joining them one at a time took half a minute for 500."""
+    data = pd.concat([readings(3, seed=s, a=(1, 3)).add_suffix(str(s)) for s in range(40)], axis=1)
+    calls: list[int] = []
+    once = pd.DataFrame.combine_first
+    monkeypatch.setattr(pd.DataFrame, "combine_first", lambda self, other: calls.append(1) or once(self, other))
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    mon.state["lookback"] = 50
+    mon.process(data[: T0 + pd.Timedelta("2h")])
+    assert len(mon.state["held"].columns) == 40
+    mon.process(data[T0 + pd.Timedelta("2h") :])
+    assert len(calls) == 1

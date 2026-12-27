@@ -285,14 +285,27 @@ class Flatline(BaseDetector):
         self.tolerance = tolerance
         self.relative = relative
 
+    def _changed(self, x: np.ndarray) -> np.ndarray:
+        """Where a value differs from the one before it. The first always does."""
+        tol = self.tolerance * (np.nanmedian(np.abs(x)) if self.relative else 1.0)
+        return np.concatenate([[True], np.abs(np.diff(x)) > tol])
+
+    def held_since(self, X: pd.DataFrame) -> pd.DataFrame:
+        """Per column, the first reading of the run it is in now, and nothing else: with these a monitor can tell how long
+        a value has held without keeping every reading since."""
+        began = {}
+        for c in X.columns:
+            v = X[c].dropna()
+            if len(v):
+                began[c] = v.iloc[[np.flatnonzero(self._changed(v.to_numpy(dtype=float)))[-1]]]
+        return pd.DataFrame(began) if began else X.iloc[:0]
+
     def _score_series(self, s: pd.Series) -> pd.Series:
         v = s.dropna()
         if v.empty:
             return pd.Series(np.nan, index=s.index, name=s.name)
         x = v.to_numpy()
-        tol = self.tolerance * (np.nanmedian(np.abs(x)) if self.relative else 1.0)
-        changed = np.concatenate([[True], np.abs(np.diff(x)) > tol])
-        run = np.cumsum(changed)
+        run = np.cumsum(self._changed(x))
         if is_time_window(self.min_duration) and isinstance(v.index, pd.DatetimeIndex):
             t = v.index.as_unit("ns").asi8 / 1e9
             start = pd.Series(t).groupby(run).transform("first").to_numpy()

@@ -25,7 +25,8 @@ CHANGES = {"create_monitor": NEW | {"replace": True}, "process_monitor": {"serie
 READS = ["list_detectors", "profile_data", "detect_anomalies", "monitor_info", "forecast_setpoint", "assess_control_loop",
          "discover_process", "infer_running_condition", "qc_tag_mapping", "virtual_well_tests", "remaining_life",
          "analyze_alarm_floods", "deferment_accounting", "instrument_air", "batch_compare", "entity_health", "alarm_system_kpis",
-         "list_asset_templates", "monitor_drift", "shadow_report", "list_monitors"]
+         "list_asset_templates", "monitor_drift", "shadow_report", "list_monitors",
+         "list_events", "event_info", "explain_event", "list_alarms", "alarm_info", "list_site_alarms"]
 HELLO = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}
 
 

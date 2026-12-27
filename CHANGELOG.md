@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Agents can read what Sigint thinks is wrong and what it watches for, over MCP: `list_events`, `event_info`, `explain_event`, `list_alarms`,
+  `alarm_info` and `list_site_alarms` give the answers of `/ops/events`, `/ops/alarms` and `/ops/site-alarms` (#152). They change nothing.
+  `sigint mcp` takes `--state`, `--source` and `--file`, so that `explain_event` has the data to explain from.
 - What is retired in Lattice stops being watched within seconds (areed145/relay#381). `sigint serve` reads its assets again when Relay
   says a thing is retired or back, and the open alerts of an asset or sensor that is retired close with `reason: retired`. An asset named by its
   Lattice id is paused too when that id is retired; before, it was watched on.

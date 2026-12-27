@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import urllib.error
 from typing import Any
 
@@ -371,3 +372,48 @@ def test_an_infinite_reading_is_no_reading(state):
     log = EventLog.from_url(state)
     Runner(s.registry, s.monitors, _Historian(float("inf")), events=log).run_once(now=pd.Timestamp.now(tz="UTC").floor("min"))
     assert log.query() == []
+
+
+def test_an_agent_reads_events_and_alarms_as_the_http_api_gives_them(state):
+    """#152: over MCP, what is wrong now, why, and what is watched for."""
+    pytest.importorskip("mcp")
+    pytest.importorskip("fastapi")
+    import anyio
+    from fastapi.testclient import TestClient
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from sigint.headless import build
+    from sigint.service.core import MonitorService
+    from sigint.service.mcp_server import build_server
+
+    s = _setups(state)
+    s.put("lake", {"assets": [ROOM], "records": [COLD]})
+    s.put_alarm("bedroom-hot", DAMP)
+    Runner.from_url(state, _Historian(90.0), workers=1, every="10min").run_once(now=pd.Timestamp("2026-12-24T12:00Z"))
+    app = build(state)
+    http, server = TestClient(app.app), build_server(MonitorService(state), app.ops)
+
+    def tool(name: str, **args: Any) -> Any:
+        async def call() -> Any:
+            return await server.call_tool(name, args)
+
+        got = anyio.run(call)
+        got = got[1] if isinstance(got, tuple) else got.structured_content
+        return got["result"] if set(got) == {"result"} else got
+
+    events = tool("list_events", open_only=True)
+    assert events["more"] is False
+    events = events["events"]
+    assert events and events == http.get("/ops/events", params={"open": True}).json()
+    one = events[0]["id"]
+    assert tool("event_info", event_id=one) == http.get(f"/ops/events/{one}").json()
+    said = http.get(f"/ops/events/{one}/explain")  # there is no data to chart here, and both say so
+    assert said.status_code == 409
+    with pytest.raises(ToolError, match=re.escape(said.json()["detail"])):
+        tool("explain_event", event_id=one)
+    assert [a["id"] for a in tool("list_alarms")] == ["bedroom-hot"] and tool("list_alarms") == http.get("/ops/alarms").json()
+    assert tool("alarm_info", alarm_id="bedroom-hot") == http.get("/ops/alarms/bedroom-hot").json()
+    assert tool("list_site_alarms") and tool("list_site_alarms") == http.get("/ops/site-alarms").json()
+    for name, what in (("event_info", "event_id"), ("explain_event", "event_id"), ("alarm_info", "alarm_id")):
+        with pytest.raises(ToolError, match="no (event|alarm) 'x'"):
+            tool(name, **{what: "x"})

@@ -168,6 +168,17 @@ class Actor:
             raise Denied(f"{self.name} may only set sites up: this takes a caller with may: [work, setup]")
         raise Denied(f"{self.name} may only read")
 
+    def changes_monitors(self) -> None:
+        """Refuse whoever may not change a monitor. An agent may not: the monitors behind a site's alarms are kept with all the
+        others, and one refitted or removed would leave an alarm that says it is on and never goes off."""
+        self.needs(May.WORK)
+        if self.is_agent:
+            raise Denied(f"{self.name} is an agent, and what is watched is a person's to change")
+
+    @property
+    def is_agent(self) -> bool:
+        return self.name is not None and ActorKind.of(self.name) is ActorKind.AGENT
+
 
 ANYONE = Actor(None, frozenset(May))
 READER = Actor(None, frozenset())

@@ -9,7 +9,6 @@ Alerts travel on Relay with Lattice ids, and assets come from Lattice ([Sigint i
 left:
 
 - **Not yet a standard piece:** no `/metrics` and no single service class behind its API, MCP server and command line ([relay#83](https://github.com/areed145/relay/issues/83)).
-- **The MCP server over HTTP lets anyone change a monitor** ([#89](https://github.com/areed145/sigint/issues/89)).
 
 ## Open issues
 

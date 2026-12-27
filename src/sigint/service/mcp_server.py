@@ -12,15 +12,27 @@ forecast_setpoint, assess_control_loop, alarm_system_kpis, list_asset_templates,
 create_monitor, process_monitor, monitor_info, monitor_drift, label_event,
 add_maintenance_window, list_monitors, delete_monitor.
 Data uses the same JSON payloads as the REST service (see ``service/core.py``).
+Over HTTP it lets in whom the REST service lets in, by ``SIGINT_API_KEY`` and ``SIGINT_ACCESS`` (see
+:mod:`sigint.service.callers`), and an agent may read, analyze and not change a monitor. Over stdio nobody is asked:
+whoever starts the process already has its state store.
+
 State lives in ``SIGINT_STATE_URL`` (default sqlite file), shared with the
 REST service if both point at the same store.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
 from . import core
+from .callers import Access, Denied, Door, NoKeys, SignInError, bearer
+
+log = logging.getLogger("sigint.service")
+ACTOR = "sigint.actor"  # where a request's scope keeps who it is from
 
 INSTRUCTIONS = """Anomaly detection for industrial time series (PI historian, oil & gas, process plants).
 Typical flow: profile_data -> pick detector(s) from list_detectors -> detect_anomalies (one-off)
@@ -31,14 +43,53 @@ Combine detectors with {"name": "ensemble", "detectors": [...]}. Scores above th
 events summarise contiguous anomalies and event_explanations name the tags that contributed most."""
 
 
-def build_server(service: core.MonitorService | None = None):
-    try:
-        from mcp.server.mcpserver import MCPServer as Server  # mcp >= 2
-    except ImportError:  # pragma: no cover - mcp 1.x
-        from mcp.server.fastmcp import FastMCP as Server  # type: ignore
+class Guard:
+    """Asks every HTTP request who it is from, as the REST service does: 401 when nothing in it lets it in. Who it is goes
+    with the request, so each call is judged by its own token and not by the one that opened the session."""
 
+    def __init__(self, app: Any, door: Door) -> None:
+        self.app, self.door = app, door
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        from anyio import to_thread
+        from starlette.datastructures import Headers
+        from starlette.responses import JSONResponse
+
+        if scope["type"] == "lifespan":
+            return await self.app(scope, receive, send)
+        if scope["type"] != "http":
+            raise RuntimeError(f"the MCP server takes no {scope['type']} connection")
+        sent = Headers(scope=scope)
+        try:  # in a thread, because the first sign-in waits for the provider's keys
+            who = await to_thread.run_sync(self.door.who, sent.get("x-api-key"), bearer(sent.get("authorization")))
+            status, why = 401, "invalid or missing token"
+        except SignInError as e:
+            who, status, why = None, 401, f"this sign-in was not accepted: {e}"
+        except NoKeys as e:
+            who, status, why = None, 503, str(e)
+        if who is None:
+            headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+            return await JSONResponse({"detail": why}, status, headers)(scope, receive, send)
+        await self.app(scope | {ACTOR: who}, receive, send)
+
+
+def _may_change(ctx: Context) -> None:
+    """Refuse a caller who may not change a monitor. Over stdio there is no request, and nobody to ask."""
+    request = ctx.request_context.request
+    if request is None:
+        return
+    who = request.scope.get(ACTOR)
+    if who is None:
+        raise ToolError("nobody has said who this request is from, so it may only read")
+    try:
+        who.changes_monitors()
+    except Denied as e:
+        raise ToolError(str(e)) from e
+
+
+def build_server(service: core.MonitorService | None = None):
     svc = service or core.MonitorService()
-    mcp = Server(name="sigint", instructions=INSTRUCTIONS)
+    mcp = MCPServer(name="sigint", instructions=INSTRUCTIONS)
 
     @mcp.tool()
     def list_detectors() -> list[dict[str, Any]]:
@@ -67,13 +118,16 @@ def build_server(service: core.MonitorService | None = None):
 
     @mcp.tool()
     def create_monitor(series_id: str, pipeline: dict[str, Any], fit_data: dict[str, Any] | None = None,
-                       replace: bool = False) -> dict[str, Any]:
+                       replace: bool = False, *, ctx: Context) -> dict[str, Any]:
         """Create a persistent monitor for a series/asset. Its detector state is saved between calls."""
+        _may_change(ctx)
         return svc.create(series_id, pipeline, fit_data, None, replace)
 
     @mcp.tool()
-    def process_monitor(series_id: str, data: dict[str, Any], include_scores: bool = False) -> dict[str, Any]:
+    def process_monitor(series_id: str, data: dict[str, Any], include_scores: bool = False, *,
+                        ctx: Context) -> dict[str, Any]:
         """Feed new data to a monitor. Only points newer than previously processed ones are scored."""
+        _may_change(ctx)
         return svc.process(series_id, data, include_scores)
 
     @mcp.tool()
@@ -189,8 +243,9 @@ def build_server(service: core.MonitorService | None = None):
         return svc.drift(series_id)
 
     @mcp.tool()
-    def label_event(series_id: str, start: str, end: str, label: str, note: str = "") -> dict[str, Any]:
+    def label_event(series_id: str, start: str, end: str, label: str, note: str = "", *, ctx: Context) -> dict[str, Any]:
         """Record feedback on an event: label is 'true' (real), 'false' (false alarm) or 'known' (expected)."""
+        _may_change(ctx)
         return svc.label(series_id, start, end, label, note)
 
     @mcp.tool()
@@ -200,8 +255,9 @@ def build_server(service: core.MonitorService | None = None):
         return svc.shadow_report(series_id)
 
     @mcp.tool()
-    def add_maintenance_window(series_id: str, start: str, end: str, note: str = "") -> dict[str, Any]:
+    def add_maintenance_window(series_id: str, start: str, end: str, note: str = "", *, ctx: Context) -> dict[str, Any]:
         """Suppress anomaly scoring for a monitor between start and end (planned work, known outages)."""
+        _may_change(ctx)
         return svc.maintenance(series_id, start, end, note)
 
     @mcp.tool()
@@ -210,20 +266,33 @@ def build_server(service: core.MonitorService | None = None):
         return svc.list()
 
     @mcp.tool()
-    def delete_monitor(series_id: str) -> str:
+    def delete_monitor(series_id: str, *, ctx: Context) -> str:
         """Delete a monitor and its saved state."""
+        _may_change(ctx)
         svc.delete(series_id)
         return f"deleted {series_id}"
 
     return mcp
 
 
+def http_app(server: Any, transport: str = "streamable-http", host: str = "127.0.0.1", door: Door | None = None) -> Any:
+    """The server as an ASGI app that asks who is calling."""
+    app = server.sse_app(host=host) if transport == "sse" else server.streamable_http_app(host=host)
+    return Guard(app, door or Door(Access.load()))
+
+
 def main(transport: str = "stdio", host: str = "127.0.0.1", port: int = 8001) -> None:
     server = build_server()
     if transport == "stdio":
         server.run("stdio")
-    else:
-        server.run(transport, host=host, port=port)
+        return
+    import uvicorn
+
+    from .app import exposure_warning
+
+    if warning := exposure_warning(host):
+        log.warning(warning)
+    uvicorn.run(http_app(server, transport, host), host=host, port=port)
 
 
 if __name__ == "__main__":  # pragma: no cover

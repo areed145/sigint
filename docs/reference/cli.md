@@ -186,7 +186,7 @@ shows the server's scheduler; `p` does nothing, because the server schedules.
 ![sigint mcp](../assets/cli/mcp.svg)
 
 `sigint mcp` speaks MCP over stdio by default, so any MCP client can start it. Use `--transport streamable-http` to
-run it as a shared server. See [Agents](../how-to/use-from-agents.md).
+run it as a shared server, which asks its callers for the [same tokens](../how-to/sign-in.md) as `sigint serve`. See [Agents](../how-to/use-from-agents.md).
 
 ## Examples and benchmarks
 

@@ -89,6 +89,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Setting a threshold while a run is saving the same monitor no longer undoes the run (#79). Its points were scored again, and an alert that
+  had gone out could go out again. The asset's own record of the threshold is kept through a run too.
 - The key no longer goes in an address, where the access log, a proxy's log and the browser's history keep it (#156). The diagnostics pages
   at `/ui` ask for it in a form, and `/ui?key=` signs nobody in. A WebSocket takes it in a header or as the subprotocol
   `sigint-key.<key>`; `?api_key=`, deprecated before, is gone. If you ever opened `/ui?key=`, change the key.

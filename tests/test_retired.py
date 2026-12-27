@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pandas as pd
 import pytest
-from test_ops_os import ROOM, FakeLink, GraphLattice, _add_sensor, _assets, _house, _remove
+from test_ops_os import ROOM, FakeLink, GraphLattice, _add_sensor, _assets, _house, _remove, _sensor
 
 from sigint.alarm_records import AlarmBook
 from sigint.alerts import Alert
@@ -116,6 +116,27 @@ def test_a_lattice_that_was_rebuilt_pauses_nothing_it_is_still_asked_for(tmp_pat
     monkeypatch.setattr(Lattice, "HAD", set())
     assert [r["result"] for r in la.sync()] == ["not found", "error"] and la.tries == 1
     assert la.registry.get("by-id").status == "active"
+    fake.things |= {"lt-n": ("device", "lake/Other", {}, {"ha_device": "lake/d1"}), "lt-m": _sensor("bedroom")}
+    fake.rels.append(("part_of", "lt-m", "lt-n"))
+    la.cfg.assets[0]["id"] = "renamed"  # it is there again, as another asset: one problem is one alarm
+    la.sync()
+    assert (la.registry.get("by-id").status, la.registry.get("renamed").status) == ("paused", "active")
+
+
+def test_a_reference_lattice_cannot_be_asked_about_pauses_nothing(tmp_path):
+    fake = lattice()
+    fake.things["lt-d1"] = ("device", "lake/Bedroom Sensor", {}, {"ha_device": "lake/d1"})
+    la, _, _ = watched(tmp_path, fake, BY_ID | {"entity": "ha_device=lake/d1"})
+
+    def restarting(url: str) -> Any:
+        if "/lookup" in url:
+            return {"entities": []}
+        raise urllib.error.HTTPError(url, 503, "starting", None, None)  # type: ignore[arg-type]
+
+    la.fetch = restarting
+    assert [r["result"] for r in la.sync()] == ["not found", "error"]
+    assert la.registry.get("by-id").status == "active"
+    la.fetch = fake
     la.cfg.assets.clear()  # taken out of the config, it isn't asked for any more
     assert la.sync()[0]["result"] == "paused"
 
@@ -199,6 +220,9 @@ def test_a_retirement_said_on_relay_is_acted_on_at_once(tmp_path):
         link.run(on(_said("minted")))  # a new thing waits for the next refresh
         time.sleep(1.3)
         assert not la.registry.get("by-id").dropped
+        h.settle = 1.0
+        link.run(on(_said("minted")))
+        time.sleep(1.5)  # it was heard, and what it is about has the time to settle
         link.run(on(_said("retired")))
         end = time.monotonic() + 20
         while not [x for x in got if x.transition == "close"] and time.monotonic() < end:

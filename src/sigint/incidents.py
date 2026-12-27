@@ -351,10 +351,11 @@ def apply_threshold(registry: Any, store: Any, asset_id: str, monitor: str, valu
     entry = next((m for m in a.monitors if m.name == monitor), None) if a else None
     if entry is None:
         raise KeyError(f"{asset_id} has no monitor {monitor!r}")
-    mon = Monitor(entry.monitor_id, store=store)
-    mon.pipeline.threshold = float(value)
-    mon.save()
-    entry.threshold = float(value)
+    Monitor(entry.monitor_id, store=store).set_threshold(value)
+    a = registry.get(asset_id) or a  # a run may have saved it while this waited for the monitor
+    for m in a.monitors:
+        if m.name == monitor:
+            m.threshold = float(value)
     registry.put(a)
 
 

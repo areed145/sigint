@@ -101,6 +101,7 @@ class Headless:
             if not sure and not (self._maybe.is_set() and time.monotonic() - last >= self.pause):
                 continue
             self.stop.wait(self.settle)
+            sure = sure or self._changed.is_set()  # one was retired meanwhile
             self._changed.clear()  # before reading: what changes from here on is read again
             self._maybe.clear()
             try:

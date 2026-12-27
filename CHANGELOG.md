@@ -93,6 +93,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - The health routes, which ask for no key, name only the kind of error when runs fail or an asset can't be read from Lattice (#111). They
   gave its whole text, which can hold a host, a path or a password. That is in the log, and in `GET /ops/scheduler` behind the key.
+- Two downloaded wheels, 55 MB, are out of the repository (#153), and `*.whl` is ignored. They stay in its history.
 - Setting a threshold while a run is saving the same monitor no longer undoes the run (#79). Its points were scored again, and an alert that
   had gone out could go out again. The asset's own record of the threshold is kept through a run too.
 - The key no longer goes in an address, where the access log, a proxy's log and the browser's history keep it (#156). The diagnostics pages

@@ -23,6 +23,7 @@ kinds:
           alert_id: {type: string, description: "Sigint's event id; labels come back against it"}
           monitor: {type: string}
           asset: {type: string}
+          site: {type: string, description: "The site the alert is about, which isn't always the one whose Sigint says so"}
           severity: {enum: [info, warning, critical], description: How far past its threshold the score went}
           score: {type: number}
           threshold: {type: number}
@@ -97,6 +98,7 @@ kinds:
           alert_id: {type: string}
           monitor: {type: string}
           asset: {type: string}
+          site: {type: string, description: "The site the alert is about, which isn't always the one whose Sigint says so"}
           severity: {enum: [info, warning, critical]}
           score: {type: number}
           threshold: {type: number}
@@ -165,6 +167,7 @@ kinds:
           alert_id: {type: string}
           monitor: {type: string}
           asset: {type: string}
+          site: {type: string, description: "The site the alert is about, which isn't always the one whose Sigint says so"}
           reason: {type: string}
           ended: {type: [string, "null"]}
           class: {enum: [alarm, alert, event]}

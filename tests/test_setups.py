@@ -13,9 +13,11 @@ import pytest
 from test_ops_os import FakeLattice, _house
 
 from sigint.alarm_records import AlarmBook
+from sigint.alerts import Alert
 from sigint.assets import Asset, AssetRegistry
 from sigint.headless import build
 from sigint.lattice_assets import LatticeAssetConfig, LatticeAssets, http_fetch
+from sigint.relay_link import alert_payload
 from sigint.runner import FrameSource, Runner
 from sigint.setups import Setups, alarm_book
 from sigint.state import make_store
@@ -101,6 +103,25 @@ def test_the_files_assets_and_each_setups_are_apart(state):
             s.put("cabin", {"assets": [ROOM]}, dry_run=dry)
     s.lattice = None  # the file is gone after a restart: what it named is free to move to a setup
     assert s.put("cabin", {"assets": [ROOM]})["assets"][0]["result"] == "updated"
+
+
+def test_an_alert_says_which_site_it_is_about(state):
+    """One Sigint watches several sites, and Relay's subject names only where it runs (areed145/relay#453)."""
+    s = _setups(state)
+    s.put("lake", {"assets": [ROOM | {"id": "far", "site": "shed"}]})
+    s.put("cabin", {"assets": [GUEST]})
+    s.registry.put(Asset(id="by-hand", name="By hand", tags=["cabin/t1"]))
+
+    def about(asset: str, transition: str = "open", tags: tuple[str, ...] = ()) -> Any:
+        a = Alert(id="ev-1", asset=asset, detection="anomaly", transition=transition, severity="high", start="2026-12-20",
+                  end=None, peak_score=1.0, threshold=0.5, message="", details={"asset": asset, "tags": list(tags)})
+        return alert_payload(a, alarm_book(state))[1].get("site")
+
+    assert about("guest") == about("guest", "escalate") == about("guest", "close") == "cabin"  # its setup's
+    assert about("far") == "shed"  # what its entry says goes first
+    assert about("by-hand", tags=("cabin/t1", "cabin/t2")) == "cabin"
+    assert about("by-hand", tags=("unit7/t1",)) is None  # a slash in a tag of another historian names no site
+    assert about("by-hand", tags=("cabin/t1", "lake/t1")) is None and about("gone") is None
 
 
 def test_a_setups_records_judge_only_its_own_assets(state):

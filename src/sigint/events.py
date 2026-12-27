@@ -238,10 +238,14 @@ class EventLog:
                One that had closed is opened again, and sent as ``open``, if it is still going.
     keep:      records kept; the oldest are dropped beyond this.
     sinks:     where opened, escalated and closed events are sent (see :func:`sigint.alerts.sink_from_url`).
+    marks:     a store for the ids of the open events, so that :meth:`open_now` needn't read the closed ones. It is only an
+               index: :meth:`all` puts it right from the records. Without it every record is read.
     """
 
-    def __init__(self, store: StateStore, merge_gap: str = "1h", keep: int = 20000, sinks: list | None = None):
+    def __init__(self, store: StateStore, merge_gap: str = "1h", keep: int = 20000, sinks: list | None = None,
+                 marks: StateStore | None = None):
         self.store, self.merge_gap, self.keep = store, pd.Timedelta(merge_gap), keep
+        self.marks, self._marked = marks, False  # whether the marks have been held against the records since the start
         self.sinks = list(sinks or [])
         self._lock = threading.Lock()
         self.url: str | None = None  # the state store it was opened from, where setups are too
@@ -251,7 +255,7 @@ class EventLog:
 
     @classmethod
     def from_url(cls, url: str | None, **kw) -> EventLog:
-        log = cls(make_store(url, namespace="events"), **kw)
+        log = cls(make_store(url, namespace="events"), marks=make_store(url, namespace="events_open"), **kw)
         log.url = url
         if url is not None:
             log._lock = _LOCKS.setdefault(url, log._lock)
@@ -264,7 +268,16 @@ class EventLog:
             raw = self.store.get(k)
             if raw is not None:
                 out.append(EventRecord.from_dict(json.loads(raw)))
+        self._check_marks({r.id for r in out if r.open})
         return out
+
+    def open_now(self) -> list[EventRecord]:
+        """The open events, without reading the closed ones. The first time, every record is read all the same: an older
+        Sigint, which marks nothing, may have written some of them."""
+        if self.marks is None or not self._marked:
+            return [r for r in self.all() if r.open]
+        raws = [self.store.get(k) for k in self.marks.keys()]
+        return [r for r in (EventRecord.from_dict(json.loads(raw)) for raw in raws if raw is not None) if r.open]
 
     def get(self, event_id: str) -> EventRecord | None:
         """One record by id, or by a unique prefix of it (as short as git's)."""
@@ -281,7 +294,7 @@ class EventLog:
               limit: int | None = None) -> list[EventRecord]:
         """Events, newest first. ``since`` is a timestamp or a duration back from now (``"7D"``);
         ``label="none"`` keeps the unlabelled ones; ``severity`` is a minimum."""
-        recs = self.all()
+        recs = self.open_now() if open_only else self.all()
         if asset:
             ids = {asset} if isinstance(asset, str) else set(asset)
             recs = [r for r in recs if r.asset in ids]
@@ -297,8 +310,6 @@ class EventLog:
             recs = [r for r in recs if severity_rank(r.severity) >= severity_rank(severity)]
         if label:
             recs = [r for r in recs if (r.label or "none") == label]
-        if open_only:
-            recs = [r for r in recs if r.open]
         recs.sort(key=lambda r: (_ts(r.start), r.peak_score), reverse=True)
         return recs[:limit] if limit else recs
 
@@ -309,7 +320,47 @@ class EventLog:
     # ------------------------------------------------------------------ writing
     def put(self, rec: EventRecord) -> None:
         rec.updated = time.time()
+        if rec.open:  # marked first, so that one cut short leaves a mark too many and never an open event without one
+            self._mark(rec.id)
         self.store.put(rec.id, json.dumps(rec.to_dict(), default=str).encode())
+        self._settle_mark(rec.id, rec.open)
+
+    def _mark(self, event_id: str) -> None:
+        if self.marks is not None and self.marks.get(event_id) is None:
+            self.marks.put(event_id, b"1")
+
+    def _unmark(self, event_id: str) -> None:
+        """Take a mark away, and put it back if another process has opened the event meanwhile."""
+        if self.marks is None or self.marks.get(event_id) is None:
+            return
+        self.marks.delete(event_id)
+        raw = self.store.get(event_id)
+        if raw is not None and json.loads(raw).get("open"):
+            self._mark(event_id)
+
+    def _settle_mark(self, event_id: str, is_open: bool) -> None:
+        """Mark an event as its record now says. An open one is looked at again, since whoever closed it at the same time may
+        have taken its mark away. Never raises: the record is saved, and whoever saved it still has to tell the sinks."""
+        try:
+            self._mark(event_id) if is_open else self._unmark(event_id)
+        except Exception as e:
+            self._marked = False  # so the next one who asks reads every record
+            log.warning("could not note whether event %s is open: %s", event_id, e)
+
+    def _check_marks(self, open_ids: set[str]) -> None:
+        """Put the marks right, given the ids of every open record. Never raises: whoever reads the records has them."""
+        if self.marks is None:
+            return
+        try:
+            marked = set(self.marks.keys())
+            for i in open_ids - marked:
+                self._mark(i)
+            for i in marked - open_ids:
+                self._unmark(i)
+            self._marked = True
+        except Exception as e:
+            self._marked = False
+            log.warning("could not note which events are open: %s", e)
 
     def record(self, asset: str, monitor: Any, events: pd.DataFrame | None, threshold: Any = None,
                tags: list[str] | None = None, through: Any = None, notify: bool = True,
@@ -468,8 +519,8 @@ class EventLog:
         happened after. Returns the events closed."""
         out = []
         with self._lock:
-            for r in self.all():
-                if r.open and r.asset == asset and r.monitor not in watching:
+            for r in self.open_now():
+                if r.asset == asset and r.monitor not in watching:
                     r.open, r.stale_since, r.close_reason = False, None, RETIRED if retired(r.monitor) else REMOVED
                     self.put(r)
                     out.append(r)
@@ -534,8 +585,8 @@ class EventLog:
         how much is known about it."""
         out = []
         with self._lock:
-            for r in self.all():
-                if r.open and r.stale_since != since and at(r):
+            for r in self.open_now():
+                if r.stale_since != since and at(r):
                     r.stale_since = since
                     self.put(r)
                     out.append(r.id)
@@ -642,6 +693,7 @@ class EventLog:
         recs = sorted(self.all(), key=lambda r: _ts(r.end))
         for r in recs[: len(recs) - self.keep]:
             self.store.delete(r.id)
+            self._settle_mark(r.id, False)
 
     def _emit(self, transitions: list[tuple[str, EventRecord]]) -> None:
         for tr, rec in transitions:

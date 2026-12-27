@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/modes/things?entity=` gives the modes that an alarm on one thing goes by, its own or those of the nearest thing it is part
+  of, so that a screen can offer them (#139).
 - `GET /ops/alarms` and `GET /ops/site-alarms` name the `tag` an alarm watches, and a site's joined conditions have `readings` with
   the tag of each, so that a screen can say locked or unlocked for a lock (#137).
 - `GET /ops/things?entity=` gives a screen a thing in Lattice with the readings of what is in it, up to 24 things at a time: each
@@ -128,6 +130,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `severity` too, and sinks `source` and `kind`, for now. In Python, `Alert(...)` and `AlarmRecord(...)` take only the new names.
   `sigint.alert.*` has a version 3 with the new classes: register it at every Relay before updating Sigint (areed145/relay#402). A trigger
   that looks for the class `alert` or `event` needs the new word; one for `alarm` doesn't change.
+- The review check on a pull request fails when nothing was reviewed, and the drills job runs every drill in Relay's `drill/`
+  (areed145/relay#406).
 - The files every piece's terminal console shares are Relay's latest: a console can open with a person's own sign-in
   (areed145/relay#368). Nothing here uses it yet.
 - The files every piece's terminal console shares are Relay's latest: a console can have the browser keep a line of text

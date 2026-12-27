@@ -325,9 +325,13 @@ def ops_router(ops: Ops) -> APIRouter:
     def modes():
         return guard(ops.setups.modes.all)
 
-    @r.get("/modes/things", summary="The same of each thing with a mode of its own, such as a well in workover")
-    def thing_modes():
-        return guard(ops.setups.modes.all_things)
+    @r.get("/modes/things", summary="The same of each thing with a mode of its own, such as a well in workover, or only of "
+                                    "the one that an alarm on entity goes by")
+    def thing_modes(entity: Annotated[str | None, Query(min_length=1, description="A Lattice reference or id")] = None,
+                    namespace: str | None = None, tag_scheme: str | None = None, role_attribute: str | None = None):
+        if entity is None:
+            return guard(ops.setups.modes.all_things)
+        return guard(ops.setups.modes_near, entity, namespace=namespace, tag_scheme=tag_scheme, role_attribute=role_attribute)
 
     @r.get("/runs", summary="The run log, newest first")
     def runs(n: Annotated[int, Query(ge=1, le=1000)] = 50):

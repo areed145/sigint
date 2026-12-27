@@ -38,6 +38,7 @@ From Python, use `sigint.runner.Runner` (`run_once()` from cron, `loop()` as a p
 | `SIGINT_CONSOLE_SIGN_IN` | `false`: the console at `/` opens without asking for the key, for a network where everyone may use it |
 | `SIGINT_CONSOLE`, `SIGINT_CONSOLES` | `false` turns the console at `/` off; how many can be open at once (8) |
 | `ANTHROPIC_API_KEY` | optional, enables `narrate()` root-cause summaries |
+| `SIGINT_HISTORIANS` | a file with [other historians](connect-data-sources.md#a-historian-of-its-own-for-a-site) than `--source`, for the sites whose setup names one |
 | `SIGINT_SINKS` | comma-separated sink URLs, used when `--sink` is not given |
 | `SIGINT_CONNECT` | for the console: the server to drive, as `--connect` |
 

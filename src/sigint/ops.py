@@ -55,7 +55,7 @@ class Ops:
 
     def __init__(self, url: str | None = None, file: str | None = None, source: str | None = None,
                  sinks: list[str] | None = None, sinks_file: str | None = None, now: Any = None,
-                 scheduler: Any = None):
+                 scheduler: Any = None, historians: dict[str, Any] | None = None):
         from .assets import AssetRegistry
         from .events import EventLog
         from .setups import Setups
@@ -68,6 +68,14 @@ class Ops:
         self.event_log = EventLog.from_url(self.url)
         self.setups = Setups(self.url, self.registry, self.store)
         self.scheduler_status = scheduler
+        if historians is None:
+            from .historians import load
+
+            historians = load(os.environ.get("SIGINT_HISTORIANS"))
+        self.historians = historians  # those of the node's file, by name; ``source`` is the default one
+        self.setups.historians = set(historians)
+        self._router: Any = None  # the one that finds each site's, and the ``source`` it was made for: the console changes it
+        self._router_of: Any = None
         self.sink_results: list[dict] | None = None
         self._lock = threading.Lock()
         self._explained: OrderedDict[str, Any] = OrderedDict()
@@ -112,7 +120,7 @@ class Ops:
         if rec is None:
             raise KeyError(f"no event {event_id!r}")
         return jsonable(explain_event(rec, self.registry, self.store, self.event_log, file=self.file,
-                                      source=self.source).to_dict())
+                                      source=self.historian()).to_dict())
 
     def label(self, event_id: str, label: str | None, note: str = ""):
         rec = self.event_log.set_label(event_id, None if label in (None, "clear") else label, note,
@@ -140,7 +148,8 @@ class Ops:
     def health(self, stale_after: str = "6h") -> dict:
         from .incidents import health
 
-        return health(self.registry, self.runs(40), self.event_log, now=self.now, stale_after=stale_after)
+        runs = self.runs(40 * (1 + len(self.historians)))
+        return health(self.registry, runs, self.event_log, now=self.now, stale_after=stale_after)
 
     def measures(self, days: int = 7, site: str | None = None) -> dict[str, Any]:
         """How many alarms the last ``days`` had, how many came at once, and which never clear or keep coming back."""
@@ -176,7 +185,7 @@ class Ops:
 
     def try_alarm(self, alarm: dict[str, Any], since: str = "7D") -> dict[str, Any]:
         """When an alarm would have gone off in the past ``since``, at the pace the scheduler runs."""
-        source = self._historian()
+        source = self.historian()
         if source is None:
             raise LookupError("this Sigint reads no historian, so there is no past to try an alarm on")
         every = str((self.scheduler() or {}).get("every") or "15min")
@@ -184,28 +193,38 @@ class Ops:
 
     def readings(self, entity: str, **where: str | None) -> dict[str, Any]:
         """What a thing in Lattice has for an alarm to watch."""
-        return self.setups.readings(entity, self._historian(), now=self.now, **where)
+        return self.setups.readings(entity, self.historian(), now=self.now, **where)
 
     def history(self, tags: list[str], since: str = "1D", points: int = 300) -> dict[str, Any]:
         """The past of some tags, to chart, with the limits that alarms have on them."""
-        return self.setups.history(tags, self._historian(), since=since, until=self.now, points=points)
+        return self.setups.history(tags, self.historian(), since=since, until=self.now, points=points)
 
     def story(self, event_id: str, add: list[str] | None = None, points: int = 200) -> dict[str, Any]:
         """The readings that belong beside an alert, to draw on one time axis, and in what order they moved."""
         rec = self.event_log.get(event_id)
         if rec is None:
             raise KeyError(f"no event {event_id!r}")
-        return jsonable(self.setups.story(rec, self.event_log.all(), self._historian(), add, self.now, points))
+        return jsonable(self.setups.story(rec, self.event_log.all(), self.historian(), add, self.now, points))
 
     def things(self, entities: list[str], **where: str | None) -> dict[str, Any]:
         """Things in Lattice with their readings, how each is watched and which stands out."""
-        found = self.setups.things(entities, self.event_log.query(open_only=True), self._historian(), self.now, **where)
+        found = self.setups.things(entities, self.event_log.query(open_only=True), self.historian(), self.now, **where)
         return dict(jsonable(found))
 
-    def _historian(self) -> Any:
+    def historian(self) -> Any:
+        """What to read from: ``source``, or with other historians the one that finds each site's own."""
+        from .historians import Historians
         from .runner import source_from_url
 
-        return source_from_url(self.source) if isinstance(self.source, str) and self.source else self.source or None
+        if self._router is not None and self._router_of == self.source:
+            return self._router
+        source = source_from_url(self.source) if isinstance(self.source, str) and self.source else self.source or None
+        if source is not None and self.historians:
+            self._router_of = self.source
+            self._router = Historians(source, self.historians, self.setups.read_from, self.registry)
+            self.setups.on_change = self._router.changed
+            return self._router
+        return source
 
     def scheduler(self) -> dict | None:
         return self.scheduler_status() if callable(self.scheduler_status) else None
@@ -254,7 +273,7 @@ class Ops:
                 raise LookupError(f"no asset {target[6:]!r}")
             if self.source:
                 end = pd.Timestamp.now(tz="UTC")
-                df = load_asset_data(a, source=self.source, start=end - pd.Timedelta("30D"), end=end)
+                df = load_asset_data(a, source=self.historian(), start=end - pd.Timedelta("30D"), end=end)
             else:
                 df = load_asset_data(a, file=self.file)
         else:
@@ -478,7 +497,7 @@ class Ops:
             from .incidents import explain_event
 
             try:
-                ex = explain_event(rec, self.registry, self.store, self.event_log, file=self.file, source=self.source)
+                ex = explain_event(rec, self.registry, self.store, self.event_log, file=self.file, source=self.historian())
             except Exception as e:
                 msg = e.args[0] if e.args else type(e).__name__
                 return Group(event_header(rec), Text(f"\n  can't chart it: {msg}", "sig.warn"))

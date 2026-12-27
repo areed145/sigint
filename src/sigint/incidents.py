@@ -366,6 +366,7 @@ def health(registry: Any, runs: list[dict], log: EventLog | None = None, now: An
     now = _ts(now) if now is not None else pd.Timestamp.now(tz="UTC")
     stale = pd.Timedelta(stale_after)
     sched: dict[str, Any] = {"runs": len(runs), "state": "never run"}
+    every_run, runs = runs, [r for r in runs if not r.get("historian")]
     if runs:
         last = _ts(runs[0]["started"])
         every = next((r.get("every") for r in runs if r.get("every")), None)
@@ -383,8 +384,15 @@ def health(registry: Any, runs: list[dict], log: EventLog | None = None, now: An
                  "state": state, "source": runs[0].get("source"), "seconds": [r.get("seconds", 0) for r in runs[:40]],
                  "events": [r.get("events", 0) for r in runs[:40]], "failed_runs": len(fails),
                  "last_seconds": runs[0].get("seconds")}
+    beside: dict[str, dict] = {}
+    for r in every_run:
+        if (name := r.get("historian")) and name not in beside:
+            beside[name] = {"last": str(_ts(r["started"])), "age": now - _ts(r["started"]), "source": r.get("source"),
+                            "last_seconds": r.get("seconds"), "assets": r.get("assets"), "failed": len(r.get("failed") or [])}
+    if beside:
+        sched["historians"] = beside
     last_row: dict[str, dict] = {}
-    for r in runs:
+    for r in every_run:
         for row in r.get("rows", []):
             if row.get("busy"):  # skipped, because it was claimed elsewhere: that says nothing of how it is
                 continue

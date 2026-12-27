@@ -63,6 +63,8 @@ class SetupBody(BaseModel):
     tag_scheme: str = Field("ha_entity", description="The identifier that names a tag in the historian")
     role_attribute: str = Field("device_class", description="The Lattice attribute that names a tag's role")
     refresh: str = Field("1h", description="How often its assets are read from Lattice again")
+    historian: str | None = Field(None, description="Which of the historians in this Sigint's file (SIGINT_HISTORIANS) its "
+                                                    "readings are in; the one of --source when left out")
     assets: list[dict[str, Any]] = Field(default_factory=list)
     records: list[dict[str, Any]] = Field(default_factory=list)
 

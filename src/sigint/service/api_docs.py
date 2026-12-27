@@ -66,6 +66,9 @@ failed, such as when the historian is away. These two stay 200 then, because a r
 `"status": "degraded"` and `"ok": false` with the same `detail`. One asset that is read makes them all well again.
 Have what pages a person ask `/readyz`. It needs no API key either.
 
+With several historians, it speaks for the one of `--source`. `GET /readyz?historian=<name>` asks about another one by its
+name in the `--historians` file, and 404 says that there is none.
+
 Since anyone may ask these, a reason names only the kind of error, such as `OperationalError`. The whole text is in
 Sigint's log and, with the key, in `GET /ops/scheduler`.
 """),

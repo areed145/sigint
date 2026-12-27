@@ -108,6 +108,26 @@ A tag names one series as `<site>/<ref>` (`lake/sensor.chest_freezer_temperature
 identifier spells it, so assets read from Lattice (see [Sigint in Ops OS](../explanation/ops-os.md)) find their data
 with no mapping.
 
+## A historian of its own for a site
+
+A second field, or a site that is only an exercise, often has its readings somewhere else. Name the other historians in a file, and
+keep `--source` for everything that isn't in one of them:
+
+```yaml
+# historians.yaml, given with --historians or SIGINT_HISTORIANS
+historians:
+  fields: {url: "influx+http://fields-db:8086?org=fields&bucket=readings", token_env: FIELDS_INFLUX_TOKEN}
+  lab: {url: "file:///data/lab"}
+```
+
+`token_env` names the variable that holds an InfluxDB token. Without it none is sent: `SIGINT_INFLUX_TOKEN` is only for `--source`. Then the
+site's setup says which one it is, with `"historian": "fields"` ([Sigint in Ops OS](../explanation/ops-os.md)). A setup that names one the file
+doesn't have is refused.
+
+Each historian has a scheduler of its own. One that is slow or away keeps its own sites waiting and no others, so `/readyz` stays 200, and
+`GET /readyz?historian=fields` answers 503 after two runs in a row in which nothing in it could be read. Point what watches that site at it.
+An alarm that joins conditions at several sites is read from all of them, and waits for the slowest.
+
 ## Files
 
 `connectors.files.read_timeseries` reads CSV and Parquet, in wide or long (timestamp, tag, value) layout.

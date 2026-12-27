@@ -41,6 +41,7 @@ from .alarm_records import check_duration as _duration
 from .around import Around, Surroundings
 from .assets import Asset, AssetRegistry
 from .events import EventRecord
+from .historians import named_in
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, forecasts_of, names, ref_of
 from .modes import Modes, things_of
 from .single_alarms import STAGE, check_stage, key_of, known, lasting, same_news, setup_of, stage_of, tidy, until_of, whose
@@ -290,6 +291,8 @@ class Setups:
         self.gone = make_store(state_url, namespace="alarms_gone")  # the last version of each alarm taken away
         # the books in use in this process, brought up to date with each change
         self.books: Callable[[], list[AlarmBook]] = lambda: []
+        self.historians: set[str] = set()  # those a setup can name, beside the one that everything else is read from
+        self.on_change: Callable[[], None] = lambda: None  # called when a setup was sent or taken away
         self.lattice: LatticeAssetConfig | None = None  # the assets file's, for where Lattice is
         self._readers: dict[str, tuple[dict[str, Any], LatticeAssets]] = {}
         self._around = Around()
@@ -308,6 +311,16 @@ class Setups:
         if raw is None:
             raise KeyError(f"no setup for site {site!r}")
         return _read(raw)
+
+    def read_from(self) -> dict[str, str | None]:
+        """Each site that has a setup, and the historian it names."""
+        return {s.site: named_in(s.setup) for s in self.all()}
+
+    def _check_historian(self, setup: dict[str, Any]) -> None:
+        name = named_in(setup)
+        if name is not None and name not in self.historians:
+            has = f"it has {', '.join(sorted(self.historians))}" if self.historians else "it has none beside its own"
+            raise ValueError(f"this Sigint's file names no historian {name!r}: {has}")
 
     def _reader(self, site: str, setup: dict[str, Any]) -> LatticeAssets:
         """What reads a site's assets. It is kept while the setup stays the same, so it knows when it last did."""
@@ -379,6 +392,7 @@ class Setups:
         if not _SITE.fullmatch(site):
             raise ValueError(f"site {site!r} must be lowercase letters, digits, '-' or '_'")
         setup = _current(setup)
+        self._check_historian(setup)
         with self._lock:
             reader, records = self._reader(site, setup), records_of(site, setup)
             others = self._kept()
@@ -403,6 +417,7 @@ class Setups:
         at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         store.put(site, json.dumps({"site": site, "setup": setup, "at": at, "seq": seq, **more}).encode())
         self._readers[site] = (setup, reader)
+        self.on_change()
         self.refresh()
 
     def _read_now(self, reader: LatticeAssets) -> dict[str, Any]:
@@ -421,6 +436,7 @@ class Setups:
 
     def _drop(self, store: StateStore, site: str) -> None:
         store.delete(site)
+        self.on_change()
         self._readers.pop(site, None)
         for a in self.registry.all():
             if a.source.get("setup") == site and not a.dropped:

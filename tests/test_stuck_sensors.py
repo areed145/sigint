@@ -178,3 +178,193 @@ def test_many_tags_take_one_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(mon.state["held"].columns) == 40
     mon.process(data[T0 + pd.Timedelta("2h") :])
     assert len(calls) == 1
+
+
+LEARN = {"learn": True}
+
+
+def day(**frozen: tuple[float, float]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Two days to learn from, and what comes after."""
+    data = readings(52, **frozen)
+    cut = T0 + pd.Timedelta("48h")
+    return data[:cut], data[cut:]
+
+
+def learned(past: pd.DataFrame, params: dict[str, Any] | None = None) -> dict[str, dict[str, float]]:
+    return stuck({**LEARN, **(params or {})}).fit(past).detector.learned_
+
+
+def after(past: pd.DataFrame, new: pd.DataFrame, params: dict[str, Any] | None = None) -> list[float]:
+    """Hours after the history at which something was found, by a monitor that reads every 2 minutes."""
+    mon = Monitor("m", stuck({**LEARN, **(params or {})}), store=MemoryStore(), reset=True)
+    mon.fit(past)
+    return [hours(t) - 48 for t in found(mon, new, "2min")]
+
+
+def test_a_noisy_tag_that_stops_is_found_within_minutes() -> None:
+    past, new = day(a=(49, 49.5))
+    when = after(past, new)
+    assert 1 + 10 / 60 <= when[0] <= 1 + 15 / 60 and when[-1] <= 1.6
+    assert after(past, new, {"learn": False}) == []
+
+
+def test_a_tag_that_often_holds_still_gets_longer() -> None:
+    past, _ = day()
+    past = past.assign(a=past["a"].iloc[::20].reindex(past.index).ffill())  # a new value every 10 minutes
+    got = learned(past)
+    assert got["a"]["seconds"] == pytest.approx(3 * 19 * 30) and got["b"]["seconds"] == 600
+
+
+def test_a_reading_that_is_not_usual_gets_the_fixed_duration() -> None:
+    """Equipment that is off reads 0, which says nothing about its sensors."""
+    past, new = day()
+    new = new.assign(a=new["a"].where(new.index < T0 + pd.Timedelta("49h"), 0.0))
+    assert 1 + 2 <= after(past, new, {"min_duration": "2h"})[0] <= 1 + 2.1
+
+
+def test_a_setpoint_or_a_switch_does_not_hide_a_stuck_sensor() -> None:
+    """The threshold is one for all tags, so what a still one scored used to raise it for the others."""
+    past, new = day(a=(49, 51))
+    i = np.arange(len(past) + len(new))
+    for name, values in {"setpoint": np.full(len(i), 7.0), "switch": (i // 700) % 2, "recipe": 10.0 + i // 1500}.items():
+        past, new = past.assign(**{name: values[: len(past)]}), new.assign(**{name: values[len(past) :]})
+    got = learned(past)
+    assert got["setpoint"]["seconds"] == got["switch"]["seconds"] == np.inf
+    assert got["recipe"]["seconds"] == pytest.approx(3 * 1499 * 30)
+    when = after(past, new)
+    assert 1 + 10 / 60 <= when[0] <= 1.25 and when[-1] <= 3.1
+
+
+def month(seed: int = 1) -> pd.DataFrame:
+    """Thirty days, a reading a minute."""
+    return readings(24 * 30, freq="1min", seed=seed)
+
+
+def held(data: pd.DataFrame, tag: str, at: list[float], long: float, value: float | None = None) -> pd.DataFrame:
+    """``tag`` held for ``long`` hours from each of ``at``, at what it read then or at ``value``."""
+    data = data.copy()
+    for start in at:
+        i = int(start * 60)
+        data.iloc[i : i + int(long * 60), data.columns.get_loc(tag)] = data[tag].iloc[i] if value is None else value
+    return data
+
+
+def flagged(pipe: Pipeline, new: pd.DataFrame) -> dict[str, float]:
+    """Hours that each tag of ``new`` was called stuck."""
+    flags = pd.DataFrame(pipe.detect(new).flags)
+    return {str(c): round(float(flags[c].sum()) / 60, 1) for c in flags if flags[c].any()}
+
+
+@pytest.mark.parametrize("fixed", ["2h", "6h"])
+def test_a_long_stop_in_the_past_says_nothing_against_a_short_one(fixed: str) -> None:
+    pipe = stuck({**LEARN, "min_duration": fixed}).fit(held(month(), "a", [300], 8, 0.0))
+    new = month(2)[: T0 + pd.Timedelta("4D")]
+    assert flagged(pipe, held(new, "a", [10, 30, 50], 0.5, 0.0)) == {}
+    assert flagged(pipe, held(new, "a", [10], 1.0)) == {"a": 1.0}  # and while it runs it is found as before
+
+
+def test_equipment_that_is_often_off_is_watched_while_it_runs() -> None:
+    past = held(month(), "a", [50, 150, 250, 350, 450, 550], 8, 0.0)
+    past["slow"] = past["b"].iloc[::45].reindex(past.index).ffill().where(past["a"] != 0, 0.0)
+    pipe = stuck({**LEARN, "min_duration": "2h"}).fit(past)
+    new = month(2)[: T0 + pd.Timedelta("4D")]
+    new["slow"] = new["b"].iloc[::45].reindex(new.index).ffill()
+    assert flagged(pipe, held(held(new, "a", [10], 8, 0.0), "slow", [10], 8, 0.0)) == {}
+    assert set(flagged(pipe, held(new, "slow", [40], 12))) == {"slow"}
+
+
+@pytest.mark.parametrize(("times", "long"), [(3, 3), (6, 3), (8, 2.5), (12, 2.2)])
+def test_a_tag_that_froze_before_does_not_hide_the_others(times: int, long: float) -> None:
+    past = held(month(), "a", [40 + 50 * k for k in range(times)], long)
+    pipe = stuck({**LEARN, "min_duration": "2h"}).fit(past)
+    assert pipe.current_threshold == 1.0
+    assert flagged(pipe, held(month(2)[: T0 + pd.Timedelta("4D")], "b", [20], 1)) == {"b": 1.0}
+
+
+def test_a_tag_that_was_quiet_before_may_be_again() -> None:
+    pipe = stuck({**LEARN, "min_duration": "2h"}).fit(held(month(), "a", [100, 400], 3))
+    assert flagged(pipe, held(month(2)[: T0 + pd.Timedelta("4D")], "a", [20, 50], 0.5)) == {}
+
+
+@pytest.mark.parametrize("past", [readings(20), readings(48, freq="30min")])
+def test_too_little_history_says_nothing(past: pd.DataFrame) -> None:
+    """Under a day of it, or too few changes."""
+    assert learned(past)["a"]["seconds"] == 6 * 3600
+
+
+def test_seldom_read_tags_need_several_equal_readings() -> None:
+    past = readings(24 * 9, freq="10min")
+    assert learned(past)["a"]["seconds"] == 3600
+
+
+def test_what_was_learned_is_saved(tmp_path: Any) -> None:
+    from sigint.state import FileStore
+
+    past, _ = day()
+    past = past.assign(setpoint=7.0)
+    Monitor("m", stuck(LEARN), store=FileStore(tmp_path), reset=True).fit(past)
+    assert Monitor("m", store=FileStore(tmp_path)).pipeline.detector.learned_ == learned(past)
+    old = stuck().detector
+    del old.learn, old.shortest  # as one saved before is
+    assert len(old.score(past)) == len(past)
+
+
+def test_it_learns_without_a_pipeline_too() -> None:
+    past, new = day(a=(49, 50))
+    det = stuck(LEARN).detector.clone()
+    text = past.astype(object)
+    text.iloc[5, 0] = "Bad"
+    assert det.clone().fit(text).learned_["a"]["seconds"] == 600
+    alone = det.clone().fit(past["a"].rename(None))
+    assert alone.score(new["a"].rename(None)).max() > 1
+    assert det.clone().fit(past.to_numpy()).learned_ == {}
+
+
+def test_a_slow_coarse_reading_that_holds_for_hours_now_and_then_is_not_stuck() -> None:
+    """Its holds are of every length, and a few are longer than the fixed duration."""
+    walk = np.random.default_rng(3).normal(0, 0.02, 44 * 1440).cumsum()
+    idx = pd.date_range(T0, periods=len(walk), freq="1min")
+    data = pd.DataFrame({"a": np.round(20 + 3 * np.sin(np.arange(len(walk)) / 230) + 0.1 * np.sin(walk))}, index=idx)
+    past, new = data[: 30 * 1440], data[30 * 1440 :]
+    runs = (past["a"] != past["a"].shift()).cumsum().value_counts() / 60
+    assert runs.max() > 2 and learned(past, {"min_duration": "2h"})["a"]["seconds"] >= 3 * 3600 * 2
+    assert flagged(stuck({**LEARN, "min_duration": "2h"}).fit(past), new) == {}
+
+
+@pytest.mark.parametrize(("times", "minutes"), [(0, 0), (1, 50), (3, 20), (10, 15)])
+def test_short_stops_in_the_past_say_nothing_against_a_longer_one(times: int, minutes: int) -> None:
+    past = held(month(), "a", [50 + 60 * k for k in range(times)], minutes / 60, 0.0)
+    pipe = stuck(LEARN).fit(past)
+    new = month(2)[: T0 + pd.Timedelta("4D")]
+    for start, long in ((10, 1), (30, 2), (50, 3)):
+        new = held(new, "a", [start], long, 0.0)
+    assert flagged(pipe, new) == {}
+    assert flagged(pipe, held(new, "a", [70], 1)) == {"a": 1.0}  # and none of it is held against it while it runs
+
+
+@pytest.mark.parametrize(("times", "minutes"), [(1, 20), (1, 50), (3, 20), (10, 40)])
+def test_a_valve_that_rested_partway_may_rest_longer(times: int, minutes: int) -> None:
+    """Where it rests, it also moves through."""
+    pipe = stuck(LEARN).fit(held(month(), "a", [50 + 60 * k for k in range(times)], minutes / 60, 50.0))
+    new = month(2)[: T0 + pd.Timedelta("4D")]
+    for start, long in ((10, 1), (30, 2), (50, 3)):
+        new = held(new, "a", [start], long, 50.0)
+    assert flagged(pipe, new) == {}
+    assert flagged(pipe, held(new, "a", [60], 7, 50.0)) == {"a": 7.0}
+
+
+def test_equipment_that_does_not_read_the_same_each_time_it_is_off() -> None:
+    past = month()
+    for k in range(12):
+        past = held(past, "a", [30 + 55 * k], 8, 0.1 * (k % 2))
+    pipe = stuck({**LEARN, "min_duration": "2h"}).fit(past)
+    new = month(2)[: T0 + pd.Timedelta("4D")]
+    assert flagged(pipe, held(new, "a", [10], 8, 0.05)) == {}
+    assert flagged(pipe, held(new, "a", [40], 1)) == {"a": 1.0}
+
+
+def test_a_coarse_reading_that_moves_all_the_time_is_no_switch() -> None:
+    rng = np.random.default_rng(5)
+    coarse = month().assign(a=rng.integers(20, 23, 24 * 30 * 60 + 1).astype(float))
+    pipe = stuck({**LEARN, "min_duration": "2h"}).fit(coarse)
+    assert flagged(pipe, held(coarse[: T0 + pd.Timedelta("2D")], "a", [10], 3)) == {"a": 3.0}

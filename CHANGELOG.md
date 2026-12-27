@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The stuck-sensor check learns from each tag's history how long it normally holds still (#21), so a noisy gauge that freezes is found in about
+  10 minutes rather than 2 to 6 hours. A tag that often holds still gets three times the longest it did, and a reading it doesn't
+  give while it moves, such as the 0 of equipment that is off, the fixed duration at least. A tag that froze in its history gets longer too. A setpoint or a switch no longer hides the stuck
+  sensors beside it. `flatline` takes `learn` and `shortest`; templates and discovery turn `learn` on. An asset that is already watched
+  gets it when it is onboarded again (`refit`).
 - Agents can read what Sigint thinks is wrong and what it watches for, over MCP: `list_events`, `event_info`, `explain_event`, `list_alarms`,
   `alarm_info` and `list_site_alarms` give the answers of `/ops/events`, `/ops/alarms` and `/ops/site-alarms` (#152). They change nothing.
   `sigint mcp` takes `--state`, `--source` and `--file`, so that `explain_event` has the data to explain from.

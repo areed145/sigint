@@ -30,10 +30,9 @@ Next:
    in the console, and save an onboarding report.
 2. **Better mappings** ([#22](https://github.com/areed145/sigint/issues/22)): suggest AF attribute to template role
    mappings from names and behavior.
-3. **Stuck sensors** ([#21](https://github.com/areed145/sigint/issues/21)): fit the flatline duration per tag.
-4. **A suggestions queue** ([#20](https://github.com/areed145/sigint/issues/20)): re-check monitors and mappings, and
+3. **A suggestions queue** ([#20](https://github.com/areed145/sigint/issues/20)): re-check monitors and mappings, and
    suggest changes with evidence.
-5. **Running unattended:** the registry as MCP tools, alerts when a run is missed, one incident per asset, reliable
+4. **Running unattended:** the registry as MCP tools, alerts when a run is missed, one incident per asset, reliable
    delivery and the rest of [the list](gaps.md#before-it-runs-unattended).
-6. **The screens:** the [proposed monitoring screens](proposed-screens.md), built as described in
+5. **The screens:** the [proposed monitoring screens](proposed-screens.md), built as described in
    [Building the screens](building-the-screens.md).

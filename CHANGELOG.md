@@ -157,6 +157,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   where its own tags have a value, so a limit's `on_delay` is met by a sparse SCADA poll instead of never.
 ### Changed
 
+- What checks a person's sign-in is now `id_token.py`, the same file in every piece, copied from Relay's developer kit (areed145/relay#416).
+  Who gets in, and what they may do, is as before.
 - Names that meant two things have one each (#140). The alert class `alert` is now `notice` and `event` is now `log`. An alarm record's
   `severity`, how bad the consequence is, is now `consequence_level`; an alert keeps its `severity`. An alert's `source` and `kind` are now
   `asset` and `detection`. Files, setups, alarms, API calls and queued messages with the old names still read. `GET /ops/alarms` sends

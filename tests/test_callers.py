@@ -20,9 +20,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 from jwt.algorithms import RSAAlgorithm  # noqa: E402
 
 from sigint.console import no_password  # noqa: E402
+from sigint.id_token import ProviderDown, SignInError  # noqa: E402
 from sigint.ops import Ops  # noqa: E402
 from sigint.service.app import create_app, exposure_warning  # noqa: E402
-from sigint.service.callers import Access, Door, NoKeys, SignInError  # noqa: E402
+from sigint.service.callers import Access, Door  # noqa: E402
 from sigint.service.ops_api import ops_router  # noqa: E402
 from sigint.setups import Setups  # noqa: E402
 
@@ -185,7 +186,7 @@ def test_a_provider_that_is_down_is_not_a_bad_sign_in(client):
     assert c.get("/ops/alarms", headers=bear(signed())).status_code == 503
     assert c.get("/ops/alarms", headers=bear("s33r")).status_code == 200
     door = Door(Access.model_validate({"sign_in": SIGN_IN}), down)
-    with pytest.raises(NoKeys):
+    with pytest.raises(ProviderDown):
         door.who(signed())
     with pytest.raises(SignInError):
         door.who("junk")

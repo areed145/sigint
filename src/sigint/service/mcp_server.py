@@ -31,9 +31,10 @@ from typing import Any
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from ..id_token import ProviderDown, SignInError
 from ..ops import Ops, jsonable, state_url
 from . import core
-from .callers import Access, Denied, Door, NoKeys, SignInError, bearer
+from .callers import Access, Denied, Door, bearer
 
 log = logging.getLogger("sigint.service")
 ACTOR = "sigint.actor"  # where a request's scope keeps who it is from
@@ -71,7 +72,7 @@ class Guard:
             status, why = 401, "invalid or missing token"
         except SignInError as e:
             who, status, why = None, 401, f"this sign-in was not accepted: {e}"
-        except NoKeys as e:
+        except ProviderDown as e:
             who, status, why = None, 503, str(e)
         if who is None:
             headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None

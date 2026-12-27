@@ -2,6 +2,7 @@
 console driving a running server (`sigint --connect URL`)."""
 
 import asyncio
+import importlib.util
 import json
 import time
 
@@ -90,6 +91,18 @@ def test_ops_api_reads_and_writes_sigints_own_state(site, monkeypatch, tmp_path)
     assert c.get("/ops/events/zzzz").status_code == 404
     ex = c.get(f"/ops/events/{eid}/explain").json()
     assert ex["event"]["id"] == eid
+    if importlib.util.find_spec("mcp"):  # an agent is told the same, from `sigint mcp` started with the same data (#152)
+        import anyio
+        from mcp.server.mcpserver import MCPServer
+
+        from sigint.cli import main
+
+        ran: list = []
+        monkeypatch.setattr(MCPServer, "run", lambda self, transport: ran.append(self))
+        main(["mcp", "--state", site["url"], "--source", site["file"]])
+        assert anyio.run(ran[0].call_tool, "explain_event", {"event_id": eid}).structured_content == ex
+        few = anyio.run(ran[0].call_tool, "list_events", {"limit": 1}).structured_content
+        assert few["more"] is True and [e["id"] for e in few["events"]] == [eid]  # a cut list says that it is one
 
     assert c.get("/ops/runs", params={"n": 3}).json()
     assert c.get("/ops/health").json()["assets"]

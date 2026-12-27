@@ -10,7 +10,9 @@ Claude Code: ``claude mcp add sigint -- sigint mcp``
 Tools mirror the REST API: list_detectors, profile_data, detect_anomalies,
 forecast_setpoint, assess_control_loop, alarm_system_kpis, list_asset_templates,
 create_monitor, process_monitor, monitor_info, monitor_drift, label_event,
-add_maintenance_window, list_monitors, delete_monitor.
+add_maintenance_window, list_monitors, delete_monitor. What Sigint thinks is wrong, and what it was told to
+watch for, are read with the operations API's own answers: list_events, event_info, explain_event, list_alarms,
+alarm_info, list_site_alarms.
 Data uses the same JSON payloads as the REST service (see ``service/core.py``).
 Over HTTP it lets in whom the REST service lets in, by ``SIGINT_API_KEY`` and ``SIGINT_ACCESS`` (see
 :mod:`sigint.service.callers`), and an agent may read, analyze and not change a monitor. Over stdio nobody is asked:
@@ -23,11 +25,13 @@ REST service if both point at the same store.
 from __future__ import annotations
 
 import logging
+from functools import cache
 from typing import Any
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from ..ops import Ops, jsonable, state_url
 from . import core
 from .callers import Access, Denied, Door, NoKeys, SignInError, bearer
 
@@ -40,7 +44,9 @@ or create_monitor + process_monitor (stateful, incremental; re-sending overlappi
 Pipeline config: {"detector": {"name": ..., "params": {...}}, "resample": {"freq": "1min"},
 "columns": [...], "operating": "speed > 300", "threshold": ..., "events": {"merge_gap": "10min"}}.
 Combine detectors with {"name": "ensemble", "detectors": [...]}. Scores above the threshold are anomalies;
-events summarise contiguous anomalies and event_explanations name the tags that contributed most."""
+events summarise contiguous anomalies and event_explanations name the tags that contributed most.
+What is wrong now: list_events with open_only, then event_info and explain_event for one of them. What is watched for:
+list_alarms (made one at a time) and list_site_alarms (those a site came with)."""
 
 
 class Guard:
@@ -87,8 +93,22 @@ def _may_change(ctx: Context) -> None:
         raise ToolError(str(e)) from e
 
 
-def build_server(service: core.MonitorService | None = None):
+def _asked(fn: Any, *args: Any, **kw: Any) -> Any:
+    """What the operations say, or why they can't, as the operations API's refusals say it: a tool's own crash is not told."""
+    try:
+        return fn(*args, **kw)
+    except (LookupError, ValueError, ConnectionError) as e:
+        raise ToolError(str(e.args[0] if e.args else e)) from e
+
+
+def build_server(service: core.MonitorService | None = None, ops: Any = None):
+    """``ops`` answers what the operations API does, from ``SIGINT_STATE_URL`` unless given: an :class:`~sigint.ops.Ops`."""
     svc = service or core.MonitorService()
+
+    @cache
+    def operations() -> Any:  # opened when first asked: most calls bring their own data
+        return ops if ops is not None else Ops()
+
     mcp = MCPServer(name="sigint", instructions=INSTRUCTIONS)
 
     @mcp.tool()
@@ -266,6 +286,47 @@ def build_server(service: core.MonitorService | None = None):
         return svc.list()
 
     @mcp.tool()
+    def list_events(open_only: bool = False, severity: str | None = None, asset: list[str] | None = None,
+                    label: str | None = None, since: str | None = None, monitor: str | None = None,
+                    limit: int = 100) -> dict[str, Any]:
+        """Events (alerts), newest first: when, on what, how bad, and the alarm's own record. open_only: what is wrong now.
+        since: a time or a span such as '7D'. asset: ids to keep. label: 'true', 'false' or 'known'.
+        Gives {"events": [...], "more": bool}: ``more`` says that older ones match too, beyond ``limit``."""
+        if limit < 1:
+            raise ToolError("limit is 1 or more")
+        recs = _asked(operations().events, open_only=open_only, severity=severity, asset=asset, label=label, since=since,
+                      monitor=monitor, limit=limit + 1)
+        return {"events": [r.to_dict() for r in recs[:limit]], "more": len(recs) > limit}
+
+    @mcp.tool()
+    def event_info(event_id: str) -> dict[str, Any]:
+        """One event (alert) in full. The first 4 or more characters of its id are enough."""
+        rec = operations().event(event_id)
+        if rec is None:
+            raise ToolError(f"no event {event_id!r}")
+        return rec.to_dict()
+
+    @mcp.tool()
+    def explain_event(event_id: str) -> dict[str, Any]:
+        """Why an event (alert) fired: the readings that moved, the score breakdown and similar events before it."""
+        return _asked(operations().explain, event_id)
+
+    @mcp.tool()
+    def list_alarms() -> list[dict[str, Any]]:
+        """The alarms made one at a time: the limits, the time each must last, the record, and whether it is watched."""
+        return jsonable(_asked(operations().alarms))
+
+    @mcp.tool()
+    def alarm_info(alarm_id: str) -> dict[str, Any]:
+        """One alarm made by itself, with its version."""
+        return jsonable(_asked(operations().alarm, alarm_id))
+
+    @mcp.tool()
+    def list_site_alarms() -> list[dict[str, Any]]:
+        """The alarms that the assets file and each site's setup bring, as the site has them and as they are now."""
+        return jsonable(_asked(operations().setups.site_alarms))
+
+    @mcp.tool()
     def delete_monitor(series_id: str, *, ctx: Context) -> str:
         """Delete a monitor and its saved state."""
         _may_change(ctx)
@@ -281,8 +342,12 @@ def http_app(server: Any, transport: str = "streamable-http", host: str = "127.0
     return Guard(app, door or Door(Access.load()))
 
 
-def main(transport: str = "stdio", host: str = "127.0.0.1", port: int = 8001) -> None:
-    server = build_server()
+def main(transport: str = "stdio", host: str = "127.0.0.1", port: int = 8001, state: str | None = None,
+         file: str | None = None, source: str | None = None) -> None:
+    """``state``, ``file`` and ``source`` are as ``sigint serve`` has them: whose events and alarms these are, and the data
+    that explains an event."""
+    url = state_url(state)
+    server = build_server(core.MonitorService(url), Ops(url, file=file, source=source))
     if transport == "stdio":
         server.run("stdio")
         return

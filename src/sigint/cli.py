@@ -127,6 +127,9 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--transport", default="stdio", choices=["stdio", "sse", "streamable-http"])
     m.add_argument("--host", default="127.0.0.1")
     m.add_argument("--port", type=int, default=8001)
+    m.add_argument("--state", default=None, help=STATE_HELP)
+    m.add_argument("--file", help="CSV/Parquet to explain events from (default: the file each asset was onboarded from)")
+    m.add_argument("--source", help=SRC_HELP + "; to explain events from, as sigint serve reads it")
     return ap
 
 
@@ -169,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "mcp":
         from .service.mcp_server import main as mcp_main
 
-        mcp_main(a.transport, a.host, a.port)
+        mcp_main(a.transport, a.host, a.port, state=a.state, file=a.file, source=a.source)
         return 0
 
     return console(a)

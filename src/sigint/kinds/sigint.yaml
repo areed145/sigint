@@ -35,6 +35,13 @@ kinds:
           consequence: {type: string}
           response: {type: string}
           respond_within_s: {type: number}
+          loss:
+            type: object
+            description: "What is lost for as long as the alarm stands, as its record says for this asset"
+            required: [value, unit]
+            properties:
+              value: {type: number, minimum: 0}
+              unit: {type: string, description: "The site's own, such as bbl/d"}
           time_to_threshold_s: {type: number, description: For forecasts, how long until the threshold is crossed}
           reading:
             type: object

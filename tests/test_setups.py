@@ -129,6 +129,10 @@ def test_the_files_records_come_first(state, tmp_path):
         s.put("lake", {"records": [COLD | {"id": "any-cold"}]})
     with pytest.raises(LookupError, match="lake's setup"):
         s.put("cabin", {"records": [COLD]})
+    file.records[0].loss = {"value": 1, "unit": "kW"}  # and it counts what is lost in the file's unit
+    s.put("cabin", {"records": [COLD | {"id": "cold-cabin", "loss": {"value": 2, "unit": "kW"}}]})
+    with pytest.raises(ValueError, match="one unit"):
+        s.put("cabin", {"records": [COLD | {"id": "cold-cabin", "loss": {"value": 2, "unit": "bbl/d"}}]})
 
 
 @pytest.mark.parametrize(

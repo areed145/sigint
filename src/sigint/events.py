@@ -32,7 +32,7 @@ import hashlib
 import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -229,6 +229,62 @@ def twin_of(rec: EventRecord, events: list[EventRecord], same: Callable[[EventRe
     return min(twins, key=lambda e: (e.first_seen, _ts(e.start), e.id), default=None)
 
 
+@dataclass(frozen=True)
+class _Brief:
+    """What decides whether an event can matter to a run, without reading its record."""
+
+    asset: str
+    monitor: str
+    entity: str | None
+    end: pd.Timestamp
+    open: bool
+    held: bool
+
+
+class _Index:
+    """What this process last saw of every event, so that a run reads only the records that can matter to it (#172).
+
+    It is never the answer, only what to read. Another process may have written since, but all it can do to an event that
+    is no more its monitor's last is label it, so the last one of each monitor is always read again (:meth:`last_of`)."""
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()  # held while a record is written and noted, or read and noted
+        self.briefs: dict[str, _Brief] | None = None  # none until every record was read once
+        self._of: dict[str, dict[str, set[str]]] = {"asset": {}, "entity": {}}
+
+    def note(self, rec: EventRecord) -> None:
+        if self.briefs is None:
+            return
+        self.forget(rec.id)
+        self.briefs[rec.id] = b = _Brief(rec.asset, rec.monitor, rec.entity, _ts(rec.end) or _ts(rec.start), rec.open, rec.held)
+        self._of["asset"].setdefault(b.asset, set()).add(rec.id)
+        if b.entity:
+            self._of["entity"].setdefault(b.entity, set()).add(rec.id)
+
+    def forget(self, event_id: str) -> None:
+        b = self.briefs.pop(event_id, None) if self.briefs is not None else None
+        for by, key in (("asset", b.asset), ("entity", b.entity)) if b is not None else ():
+            ids = self._of[by].get(key or "", set())
+            ids.discard(event_id)
+            if not ids:
+                self._of[by].pop(key or "", None)
+
+    def about(self, asset: str, entities: set[str]) -> dict[str, _Brief]:
+        """The events of an asset, and those about any of ``entities``."""
+        ids = set(self._of["asset"].get(asset, ())).union(*(self._of["entity"].get(e, ()) for e in entities))
+        return {i: (self.briefs or {})[i] for i in sorted(ids)}
+
+    @staticmethod
+    def last_of(briefs: dict[str, _Brief]) -> set[str]:
+        """The last event of each monitor among them."""
+        last: dict[tuple[str, str], str] = {}
+        for i, b in briefs.items():
+            was = last.get((b.asset, b.monitor))
+            if was is None or b.end > briefs[was].end:
+                last[b.asset, b.monitor] = i
+        return set(last.values())
+
+
 class EventLog:
     """Events per asset and monitor, at a state store URL (``EventLog.from_url("sqlite:///state.db")``).
 
@@ -246,6 +302,7 @@ class EventLog:
                  marks: StateStore | None = None):
         self.store, self.merge_gap, self.keep = store, pd.Timedelta(merge_gap), keep
         self.marks, self._marked = marks, False  # whether the marks have been held against the records since the start
+        self._index = _Index()
         self.sinks = list(sinks or [])
         self._lock = threading.Lock()
         self.url: str | None = None  # the state store it was opened from, where setups are too
@@ -317,12 +374,58 @@ class EventLog:
         recs = self.all() if recs is None else recs
         return pd.DataFrame([r.to_dict() for r in recs])
 
+    def _fresh_index(self) -> dict[str, _Brief]:
+        """What is known of every event, with those another process added or dropped. Every record is read the first time."""
+        ix = self._index
+        if ix.briefs is None:
+            recs = self.all()
+            ix.briefs = {}
+            for r in recs:
+                ix.note(r)
+            return ix.briefs
+        keys = set(self.store.keys())
+        for i in ix.briefs.keys() - keys:
+            ix.forget(i)
+        self._read(keys - ix.briefs.keys())
+        return ix.briefs
+
+    def _read(self, event_ids: Iterable[str]) -> list[EventRecord]:
+        """These records as they are now, but for those that are gone."""
+        out = []
+        with self._index.lock:
+            for i in sorted(event_ids):
+                raw = self.store.get(i)
+                if raw is None:
+                    self._index.forget(i)
+                else:
+                    out.append(EventRecord.from_dict(json.loads(raw)))
+                    self._index.note(out[-1])
+        return out
+
+    def _relevant(self, asset: str, monitor: str, upstream: list[str], since: pd.Timestamp | None) -> list[EventRecord]:
+        """The events that can matter to what ``monitor`` found from ``since`` on: its own last one, and those of the asset and
+        of what is ``upstream`` that were active at some time after that event began or ``since``. Without ``since`` it found
+        nothing, and only its last one matters."""
+        with self._index.lock:
+            self._fresh_index()
+            about = self._index.about(asset, set(upstream) if since is not None else set())
+            own = {i: b for i, b in about.items() if b.asset == asset and b.monitor == monitor}
+            out = self._read(self._index.last_of(own))
+            if since is None:
+                return out
+            since = min([since, *(_ts(r.start) for r in out)])  # what is found may extend it
+            others = {i: b for i, b in about.items() if i not in own}
+            last = self._index.last_of(others)
+            return out + self._read(i for i, b in others.items() if b.open or b.end >= since or i in last)
+
     # ------------------------------------------------------------------ writing
     def put(self, rec: EventRecord) -> None:
         rec.updated = time.time()
         if rec.open:  # marked first, so that one cut short leaves a mark too many and never an open event without one
             self._settle_mark(rec.id, True)
-        self.store.put(rec.id, json.dumps(rec.to_dict(), default=str).encode())
+        with self._index.lock:
+            self.store.put(rec.id, json.dumps(rec.to_dict(), default=str).encode())
+            self._index.note(rec)
         self._settle_mark(rec.id, rec.open)
 
     def _mark(self, event_id: str) -> None:
@@ -392,11 +495,10 @@ class EventLog:
         saved: set[str] = set()
         try:
             with self._lock:
-                every = self.all()
-                before_run = {r.id: r.to_dict() for r in every if r.asset == asset and r.monitor == name}
-                mine = [r for r in every if r.asset == asset and r.monitor == name]
-                last = max(mine, key=lambda r: _ts(r.end)) if mine else None
                 rows = [] if events is None or len(events) == 0 else events.sort_values("start").to_dict("records")
+                every = self._relevant(asset, name, upstream or [], _ts(rows[0]["start"]) if rows else None)
+                last = next((r for r in every if r.asset == asset and r.monitor == name), None)
+                before_run = {last.id: last.to_dict()} if last is not None else {}
                 for e in rows:
                     start, end = _ts(e["start"]), _ts(e["end"])
                     peak = float(e.get("peak_score", np.nan))
@@ -483,7 +585,8 @@ class EventLog:
                 for r in changed.values():
                     self.put(r)
                     saved.add(r.id)
-                self._prune()
+                if changed:
+                    self._prune()
         finally:  # the next run finds what was saved and takes it as told, so tell it even when the rest fails
             if notify and saved:  # not under the lock: a sink can be slow, and may be waiting for someone who needs it
                 self._emit([(tr, r) for tr, r in out if r.id in saved])
@@ -553,7 +656,11 @@ class EventLog:
     def releasable(self) -> list[EventRecord]:
         """The events that were held back and shouldn't be: open ones whose alarm applies now, because the mode changed or the
         alarm did, and any that went on in a mode it does apply in, which wasn't known then."""
-        return [r for r in self.all() if r.held and (self._applies_now(r) or self._wrongly_held(r))]
+        with self._index.lock:
+            briefs = self._fresh_index()
+            last = self._index.last_of(briefs)
+            recs = self._read([i for i, b in briefs.items() if b.held or b.open or i in last])
+        return [r for r in recs if r.held and (self._applies_now(r) or self._wrongly_held(r))]
 
     def _applies_now(self, r: EventRecord) -> bool:
         return r.open and (self.hold is None or self.hold(r, None, None) is None)
@@ -575,7 +682,8 @@ class EventLog:
                 rec = self.get(r.id)  # a person may have labeled it meanwhile
                 if rec is None:
                     continue
-                self._mark_twin(rec, self.all())  # the other may have been held back too, and told just before
+                # the other may have been held back too, and told just before
+                self._mark_twin(rec, self._relevant(rec.asset, rec.monitor, [], _ts(rec.start)))
                 rec.told(_now())
                 self.put(rec)
             out.append(rec)
@@ -691,13 +799,18 @@ class EventLog:
                                       name=rec.name or rec.asset)
 
     def _prune(self) -> None:
-        keys = self.store.keys()
-        if len(keys) <= self.keep:
-            return
-        recs = sorted(self.all(), key=lambda r: _ts(r.end))
-        for r in recs[: len(recs) - self.keep]:
-            self.store.delete(r.id)
-            self._settle_mark(r.id, False)
+        with self._index.lock:
+            if len(self.store.keys()) <= self.keep:
+                return
+            briefs = self._fresh_index()
+            while len(briefs) > self.keep:
+                oldest = sorted(briefs, key=lambda i: (briefs[i].end, i))[: len(briefs) - self.keep]
+                known = {i: briefs[i].end for i in oldest}
+                for r in self._read(oldest):
+                    if briefs[r.id].end == known[r.id]:  # else another process has carried it on
+                        self.store.delete(r.id)
+                        self._index.forget(r.id)
+                        self._settle_mark(r.id, False)
 
     def _emit(self, transitions: list[tuple[str, EventRecord]]) -> None:
         for tr, rec in transitions:

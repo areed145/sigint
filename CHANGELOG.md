@@ -99,6 +99,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A monitor's run no longer reads every event Sigint has kept (#172). It reads the monitor's last event and those active around what it found.
+  With 20,000 events kept, that took seconds for each monitor on each run. Now only the first run after a start reads them all.
 - A fault that a person labeled `true` is no longer learned as normal by a shadow, or when the asset is onboarded again (#179).
   Onboarding again keeps each monitor's labels. For a stuck sensor, the time it was already stuck before the alert is left out too.
 - A stuck-sensor check (`flatline`) finds a sensor that froze, also when it is read often (#174). A monitor keeps 500 readings between runs, and the

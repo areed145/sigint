@@ -1,4 +1,5 @@
-"""What is open is found from a small list of marks, not by reading every event Sigint has kept (#165)."""
+"""What is open is found from a small list of marks, and what matters to a run from what is known of each event, not by
+reading every event Sigint has kept (#165, #172)."""
 
 from __future__ import annotations
 
@@ -188,3 +189,94 @@ def test_one_dropped_for_its_age_is_not_open() -> None:
     log._prune()
     assert ids(log.query(open_only=True)) == {rec(2).id}
     assert log.marks is not None and log.marks.keys() == [rec(2).id]
+
+
+T0 = pd.Timestamp("2026-01-01", tz="UTC")
+
+
+def ran(log: EventLog, start: float, end: float, asset: str = "P-1", monitor: str = "limits:t", through: float | None = None,
+        **kw: Any) -> list[tuple[str, EventRecord]]:
+    """A run in which ``monitor`` found one event, between these hours."""
+    a, b = T0 + pd.Timedelta(hours=start), T0 + pd.Timedelta(hours=end)
+    found = pd.DataFrame([{"start": a, "end": b, "peak_score": 2.0, "peak_time": a, "n_points": 5}])
+    now = b if through is None else T0 + pd.Timedelta(hours=through)
+    return list(log.record(asset, monitor, found, 1.0, through=now, entity=asset, **kw))
+
+
+def nothing(log: EventLog, through: float, asset: str = "P-1") -> list[tuple[str, EventRecord]]:
+    return list(log.record(asset, "limits:t", None, 1.0, through=T0 + pd.Timedelta(hours=through)))
+
+
+def reads(log: EventLog, do: Callable[[], Any]) -> int:
+    log.store.reads = 0  # type: ignore[attr-defined]
+    do()
+    return int(log.store.reads)  # type: ignore[attr-defined]
+
+
+def test_a_run_reads_only_the_events_that_can_matter_to_it() -> None:
+    log = EventLog(Counting(), marks=Counting())
+    for i in range(600):
+        log.put(rec(i, asset=f"P-{i % 3}"))
+    nothing(log, 700)  # the first run reads them all, once
+    assert reads(log, lambda: nothing(log, 701)) == 1
+    assert reads(log, lambda: ran(log, 701, 702, upstream=["P-2"])) < 10
+    assert reads(log, log.releasable) < 10
+    assert reads(log, lambda: log.release("P-1")) < 10
+
+
+def test_dropping_the_oldest_reads_only_those() -> None:
+    log = EventLog(Counting(), marks=Counting(), keep=300)
+    for i in range(300):
+        log.put(rec(i))
+    nothing(log, 400)
+    assert reads(log, lambda: ran(log, 401, 402)) < 10
+    assert rec(0).id not in log.store.keys() and len(log.store.keys()) == 300
+
+
+@pytest.fixture
+def every_alarm_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without alarm records nothing may be called a consequence."""
+    monkeypatch.setattr(EventLog, "_raised", lambda self, e: True)
+
+
+@pytest.mark.usefixtures("every_alarm_counts")
+def test_a_run_sees_what_another_process_did_since() -> None:
+    log, other = pair()
+    first = ran(log, 1, 2)[0][1]
+    nothing(other, 3)  # closed there
+    assert nothing(log, 3) == []
+    ran(other, 2.5, 5)  # and carried on there
+    assert [(tr, r.id) for tr, r in ran(log, 5.5, 6)] == []
+    again = log.get(first.id)
+    assert again is not None and again.open and pd.Timestamp(again.end) == T0 + pd.Timedelta(hours=6)
+    knock_on = ran(other, 5.9, 6.5, asset="P-2", upstream=["P-1"])[0][1]
+    assert knock_on.consequence_of == first.id
+    assert ran(log, 6.4, 7, asset="P-3", upstream=["P-2"])[0][1].consequence_of == first.id
+    log.store.delete(first.id)
+    assert ran(other, 8, 9)[0][1].id != first.id
+
+
+@pytest.mark.usefixtures("every_alarm_counts")
+def test_a_cause_that_another_process_carried_on_is_found() -> None:
+    log, other = pair()
+    cause = ran(log, 1, 2, through=2.5)[0][1]  # over by then
+    ran(other, 2.6, 6)
+    assert ran(log, 5, 7, asset="P-2", upstream=["P-1"])[0][1].consequence_of == cause.id
+
+
+def test_an_event_that_another_process_carried_on_is_not_the_oldest() -> None:
+    log, other = pair()
+    kept = ran(log, 1, 2, asset="P-1")[0][1]
+    old = ran(log, 3, 4, asset="P-2")[0][1]
+    ran(other, 2.5, 9, asset="P-1")
+    log.keep = 2
+    ran(log, 8, 9, asset="P-3")
+    assert kept.id in log.store.keys() and old.id not in log.store.keys()
+
+
+def test_what_another_process_held_back_is_told() -> None:
+    log, other = pair()
+    ran(log, 1, 2, through=2.5)
+    other.hold = lambda rec, start, end: {"mode": "maintenance"}
+    ran(other, 2.6, 6)
+    assert [r.held for r in log.releasable()] == [True]

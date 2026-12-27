@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - One alarm that is seen two ways, by a limit here and by the site's control system, is one alarm (areed145/relay#347). List both under
   `match.monitor` of its alarm record; the second to alert carries `same_as`, the first one's id, on `sigint.alert.opened` and
   `.updated`, and the alarm KPIs count the two as one. A record with one name or pattern works as before.
+- `GET /ops/measures` and `sigint ops measures` say how many alarms the last days had, how many came at once, and which never clear or
+  keep coming back (#145).
 - `GET /ops/modes/things?entity=` gives the modes that an alarm on one thing goes by, its own or those of the nearest thing it is part
   of, so that a screen can offer them (#139).
 - `GET /ops/alarms` and `GET /ops/site-alarms` name the `tag` an alarm watches, and a site's joined conditions have `readings` with
@@ -84,6 +86,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The sink test (`POST /ops/sinks/test`, `T` in the console, `sigint ops sinks test`) says a Relay sink delivered when Relay took the
+  test alert. It said it failed, with a `TypeError`. While older alerts
+  are still going out and the new one waits behind them, the sink says so too (#96).
 - The MCP server over HTTP (`sigint mcp --transport streamable-http` or `sse`) asks who is calling, by the same `SIGINT_API_KEY` and
   `SIGINT_ACCESS` as `sigint serve`: a request without a good token is a 401, and an agent with a token of its own reads and analyzes but
   can't create, feed, label, pause or delete a monitor. Before, whoever reached the port could change any monitor. Clients that called it without a token
@@ -138,7 +143,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `severity` too, and sinks `source` and `kind`, for now. In Python, `Alert(...)` and `AlarmRecord(...)` take only the new names.
   `sigint.alert.*` has a version 3 with the new classes: register it at every Relay before updating Sigint (areed145/relay#402). A trigger
   that looks for the class `alert` or `event` needs the new word; one for `alarm` doesn't change.
-- The review check on a pull request fails when nothing was reviewed, and the drills job runs every drill in Relay's `drill/`
+- The review check on a pull request fails when nothing was reviewed and warns when it was only skimmed, and the drills job runs every drill in Relay's `drill/`
   (areed145/relay#406).
 - The files every piece's terminal console shares are Relay's latest: a console can open with a person's own sign-in
   (areed145/relay#368). Nothing here uses it yet.

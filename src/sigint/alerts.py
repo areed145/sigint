@@ -242,7 +242,7 @@ class KafkaSink:  # pragma: no cover - needs a broker
     def send(self, a: Alert) -> None:
         self.p.send(self.topic, key=a.source.encode(), value=a.to_dict())
 
-    def flush(self, timeout: float | None = None) -> None:
+    def flush(self, timeout: float | None = 10.0) -> None:
         self.p.flush(timeout=timeout)
 
 
@@ -376,7 +376,7 @@ def check_sinks(sinks: list[tuple[str, Any]], alert: Alert | None = None) -> lis
         try:
             sink.send(a)
             if hasattr(sink, "flush"):
-                sink.flush(10)
+                sink.flush()
             ok, err = True, ""
         except Exception as e:
             ok, err = False, _short_error(e, name)

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..measures import MOST_DAYS
 from ..ops import Ops, ansi, jsonable
 from .callers import Actor, ActorKind, Installer, May, Reader, Worker, asking
 
@@ -341,6 +342,10 @@ def ops_router(ops: Ops) -> APIRouter:
     def health(stale_after: str = "6h"):
         h = guard(ops.health, stale_after)
         return jsonable(h)
+
+    @r.get("/measures", summary="How many alarms there were, how many at once, and which never clear or keep coming back")
+    def measures(days: Annotated[int, Query(ge=1, le=MOST_DAYS)] = 7, site: str | None = None):
+        return guard(ops.measures, days, site)
 
     @r.get("/scheduler", summary="The scheduler in this process (sigint serve --source)")
     def scheduler():

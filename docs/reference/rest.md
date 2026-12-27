@@ -426,6 +426,7 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `GET` | `/ops/modes/things` | The same of each thing with a mode of its own, such as a well in workover: `entity` is its Lattice id. With `?entity=`, only of the thing whose mode an alarm on that one goes by, with its `name`: its own, or that of the nearest it is part of |
 | `GET` | `/ops/runs` | The run log, newest first |
 | `GET` | `/ops/health` | Runner health: scheduler, and per asset the last pull, lag, state and events |
+| `GET` | `/ops/measures` | How many alarms there were in the last `days` (7, up to 90), how many at once, and which never clear or keep coming back; `site` keeps one site's |
 | `GET` | `/ops/scheduler` | The scheduler in this process (sigint serve --source) |
 | `GET` | `/ops/sinks` | Where events are forwarded, and for Relay the alerts it refused (set_aside), newest last |
 | `POST` | `/ops/sinks/test` | Send a test alert through each sink and report delivery |

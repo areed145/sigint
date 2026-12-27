@@ -29,6 +29,14 @@ def told_at(e: EventRecord) -> pd.Timestamp:
     return _ts((e.suppressed or {}).get("until")) or _ts(e.start)
 
 
+def _seen_before(e: EventRecord, by_id: dict[str, EventRecord]) -> list[EventRecord]:
+    """The events that are the same alarm as ``e``, seen another way before it, as far as they are still kept."""
+    out: list[EventRecord] = []
+    while (e_before := by_id.get(e.same_as or "")) is not None and e_before not in out:
+        out.append(e := e_before)
+    return out
+
+
 def measure(events: Iterable[EventRecord], classify: Callable[..., dict[str, Any]], *, site: str | None = None,
             site_of: Callable[[EventRecord], str | None] = lambda e: None, days: int = 7, now: Any = None) -> dict[str, Any]:
     """The alarms of the last ``days``. ``classify`` is an :class:`~sigint.alarm_records.AlarmBook`'s: an event is judged by
@@ -40,9 +48,14 @@ def measure(events: Iterable[EventRecord], classify: Callable[..., dict[str, Any
     alarms: list[tuple[pd.Timestamp, EventRecord, dict[str, Any]]] = []
     standing: list[tuple[pd.Timestamp, EventRecord, dict[str, Any]]] = []
     held = on_now = 0
+    events = list(events)
+    by_id = {e.id: e for e in events}
     for e in events:
         t = told_at(e)
         if not (e.sent or e.held) or t > until or (t < since and not e.open):
+            continue
+        others = [] if e.label else _seen_before(e, by_id)
+        if any(o.open and not o.held for o in others):  # an alarm that counts already, seen another way
             continue
         if site is not None and site_of(e) != site:
             continue
@@ -52,11 +65,12 @@ def measure(events: Iterable[EventRecord], classify: Callable[..., dict[str, Any
         if e.held:
             held += (e.suppressed or {}).get("silent") is not True and t >= since
             continue
+        t = min([t, *(told_at(o) for o in others)])  # the first has cleared, and this one tells that the alarm still stands
         if e.open:
             on_now += 1
             if until - t > STANDING:
                 standing.append((t, e, says))
-        if t >= since:
+        if t >= since and not others:
             alarms.append((t, e, says))
 
     def row(e: EventRecord, says: dict[str, Any]) -> dict[str, Any]:

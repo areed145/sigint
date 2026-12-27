@@ -19,6 +19,10 @@ Lattice entity, with shell-style wildcards::
         response: Check the door is shut and the freezer has power; move the food if it stays above -10 °C
         respond_within: 2h
 
+``monitor`` may be a list: other ways to see the same alarm, such as a limit of Sigint's own and the tag of an alarm that the
+site's control system raises, ``[limits:speed, limits:trip]``. When two of them alert on one asset, the second is marked
+``same_as`` the first (:func:`sigint.events.twin_of`), so it is one alarm and not two. A wildcard alone doesn't say that.
+
 Priority comes from the consequence and the time to respond, not from how far past the threshold a value went:
 
 =================  =========  =========  =========  =========
@@ -120,7 +124,7 @@ class AlarmRecord:
     """One row of the master alarm database."""
 
     id: str
-    match: dict[str, str] = field(default_factory=dict)
+    match: dict[str, Any] = field(default_factory=dict)  # a pattern each; ``monitor`` may be a list of them
     summary: str = ""
     cause: str = ""
     consequence: str = ""
@@ -141,6 +145,8 @@ class AlarmRecord:
             setattr(self, k, v or "")  # nothing after a key, or false, is as good as empty
         if not isinstance(self.match, dict):
             raise ValueError(f"alarm record {self.id!r}: it needs a match, such as {{monitor: 'limits:temperature'}}")
+        if isinstance(ways := self.match.get("monitor"), list) and not (ways and all(isinstance(w, str) and w for w in ways)):
+            raise ValueError(f"alarm record {self.id!r}: match.monitor must be a name or a list of names, not {ways!r}")
         if self.consequence_level not in CONSEQUENCE_LEVELS:
             raise ValueError(f"alarm record {self.id!r}: consequence_level must be one of {CONSEQUENCE_LEVELS}")
         if not isinstance(self.modes, list | tuple) or not all(isinstance(m, str) and m for m in self.modes):
@@ -177,9 +183,22 @@ class AlarmRecord:
         for k, pattern in self.match.items():
             v = fields.get(k)
             values = v if isinstance(v, list) else [v]
-            if not any(x is not None and fnmatch.fnmatchcase(str(x), str(pattern)) for x in values):
+            patterns = pattern if isinstance(pattern, list) else [pattern]
+            if not any(x is not None and fnmatch.fnmatchcase(str(x), str(p)) for x in values for p in patterns):
                 return False
         return True
+
+    def way(self, monitor: str) -> int | None:
+        """Which of the ways to see this alarm a monitor is, or None when the record doesn't list several."""
+        ways = self.match.get("monitor")
+        if not isinstance(ways, list):
+            return None
+        return next((i for i, w in enumerate(ways) if fnmatch.fnmatchcase(monitor, w)), None)
+
+    def same_alarm(self, a: str, b: str) -> bool:
+        """Whether two monitors of one asset are two of the ways this record lists to see its alarm."""
+        x, y = self.way(a), self.way(b)
+        return x is not None and y is not None and x != y
 
     def describe(self, fields: dict[str, Any] | None = None) -> dict[str, Any]:
         """What an alert carries from its record."""
@@ -278,7 +297,9 @@ class AlarmBook:
 
         ``events`` are :class:`~sigint.events.EventRecord` (or dicts with ``asset``, ``monitor``, ``entity`` and
         ``label``). An unlabelled alarm that Sigint marked as a knock-on (``consequence_of``) counts as consequential;
-        a person's label wins. Declined (``false``) alarms count against their record as false alarms."""
+        a person's label wins. Declined (``false``) alarms count against their record as false alarms. One that is the
+        ``same_as`` another isn't counted again, unless a person labelled it. ``suppressed`` counts what a mode held back
+        by monitor, so an alarm that is seen two ways counts twice there: neither was told, so neither is marked."""
         by_priority: Counter[str] = Counter()
         by_record: dict[str, Counter[str]] = {}
         held: Counter[str] = Counter()
@@ -289,6 +310,8 @@ class AlarmBook:
                 if (r := self.find(asset=d.get("asset"), monitor=d.get("monitor"), entity=d.get("entity"))) is not None:
                     held[r.id] += 1
             if d.get("sent") is False:  # nobody was told: a trial's, or a monitor's that is still learning
+                continue
+            if d.get("same_as") and not d.get("label"):
                 continue
             r = self.find(asset=d.get("asset"), monitor=d.get("monitor"), entity=d.get("entity"))
             if r is None:

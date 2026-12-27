@@ -18,6 +18,9 @@ about. It is marked, never dropped: whoever reads the alert decides what to do w
 asset's own forecast of it (``limits:<role>`` and ``forecast:<role>``) are one problem, so whichever alerts second is
 marked the same way.
 
+One alarm can be seen in two ways, such as by a limit here and by the site's control system, whose alarm is a tag. Its alarm
+record lists both, and whichever alerts second carries ``same_as``, the first one's id (:func:`twin_of`).
+
 What Sigint does not keep here, by design: who was told, who acknowledged, tickets. Those belong downstream (see
 *The boundary*); the sinks hand each opened, escalated and closed event over to them.
 """
@@ -76,13 +79,14 @@ class EventRecord:
     name: str | None = None  # the asset's display name
     consequence_of: str | None = None  # the event at the root of the chain this one is a knock-on of
     root_entity: str | None = None  # the Lattice id that event is about
+    same_as: str | None = None  # the event that is this same alarm, seen another way
     sent: bool = True  # False: a provisional monitor's event or a trial's, kept but not sent to the sinks
     stale_since: str | None = None  # while open: its site has been quiet since then, so nobody knows if it still holds
 
     time_to_threshold_s: float | None = None  # a forecast's, as of the last run that extended it
     reading: dict[str, Any] | None = None  # a limit's: the newest reading past it, as of the last run that extended it
     # the mode that held it back and since when; the modes its alarm is for (``only``), and when it went on (``spans``), each
-    # with those modes, to judge it again by; ``until`` once it was told
+    # with those modes, to judge it again by; when it opened ``again``, if it had closed; ``until`` once it was told
     suppressed: dict[str, Any] | None = None
     conditions: list[dict[str, Any]] | None = None  # of joined conditions, each as it was when the whole was last seen true
     close_reason: str | None = None  # why it closed, when that isn't because the readings cleared: REMOVED
@@ -102,6 +106,7 @@ class EventRecord:
         assert self.suppressed is not None
         self.sent = self.sent or not self.suppressed.pop("silent", False)
         self.suppressed.pop("spans", None)
+        self.suppressed.pop("again", None)
         self.suppressed["until"] = now
 
     @property
@@ -138,7 +143,8 @@ class EventRecord:
                      details={"asset": self.asset, "monitor": self.monitor, "tags": self.tags, "label": self.label,
                               "entities": [self.entity] if self.entity else [], "name": self.name or self.asset,
                               "peak_time": self.peak_time, "consequence_of": self.consequence_of,
-                              "root_entity": self.root_entity, "time_to_threshold_s": self.time_to_threshold_s,
+                              "root_entity": self.root_entity, "same_as": self.same_as,
+                              "time_to_threshold_s": self.time_to_threshold_s,
                               "reading": self.reading, "conditions": self.conditions,
                               "close_reason": self.close_reason})
 
@@ -206,6 +212,17 @@ def root_of(rec: EventRecord, events: list[EventRecord], upstream: list[str],
     if cause.consequence_of == rec.id:
         return None
     return (cause.consequence_of, cause.root_entity) if cause.consequence_of else (cause.id, cause.entity)
+
+
+def twin_of(rec: EventRecord, events: list[EventRecord], same: Callable[[EventRecord], bool],
+            since: Any = None) -> EventRecord | None:
+    """The first event that is the same alarm as ``rec``, seen another way: on the same asset, at the same time, and ``same``
+    says that one alarm record lists both monitors. One nobody was told about doesn't count, nor one a person called false.
+    ``since`` is when an event that had closed began again: what came and went before that isn't at the same time."""
+    start, end = _ts(rec.start if since is None else since), _ts(rec.end)
+    twins = [e for e in events if e.id != rec.id and e.asset == rec.asset and e.monitor != rec.monitor and e.sent and not e.held
+             and e.label != "false" and (rec.open or _ts(e.start) <= end) and (e.open or _ts(e.end) >= start) and same(e)]
+    return min(twins, key=lambda e: (e.first_seen, _ts(e.start), e.id), default=None)
 
 
 class EventLog:
@@ -346,8 +363,9 @@ class EventLog:
                         if rec.held:
                             why = self._held_by(rec, start, end, notify, was_open)
                             if why is not None:  # and so nobody hears what became of it
-                                rec.suppressed = why
+                                rec.suppressed = why | ({} if was_open else {"again": str(start)})
                             else:
+                                self._mark_twin(rec, every, None if was_open else start)
                                 rec.suppressed = {**(rec.suppressed or {}), "silent": not notify}
                                 rec.told(_now())
                                 out += [("open", rec)] if still else [("open", rec), ("close", rec)]
@@ -356,7 +374,10 @@ class EventLog:
                         if still and not was_open:
                             rec.suppressed = self._held_by(rec, start, end, notify)
                             if rec.suppressed is None:
+                                self._mark_twin(rec, every, start)  # the other may have opened while this one was closed
                                 out.append(("open", rec))  # whoever was told it closed has to hear that it is back
+                            else:
+                                rec.suppressed["again"] = str(start)
                         elif severity_rank(rec.severity) > severity_rank(before):
                             out.append(("escalate", rec))
                         if was_open and not still:
@@ -378,6 +399,7 @@ class EventLog:
                                           reading=_continued(reading, None, start) if still else None)
                         if (root := root_of(rec, every, upstream or [], self._raised, paired)) is not None:
                             rec.consequence_of, rec.root_entity = root
+                        self._mark_twin(rec, every)
                         if not still and over_t is not None and end < over_t:
                             rec.sent = False
                         elif (why := self._held_by(rec, start, end, notify)) is not None:
@@ -464,7 +486,8 @@ class EventLog:
                 spans[-1] = [min(spans[-1][0], span[0], key=_ts), max(spans[-1][1], span[1], key=_ts), only]
             else:
                 spans = [*spans[-_SPANS + 1:], [*span, only]]
-        return why | ({"spans": spans} if spans else {}) | ({} if notify else {"silent": True})
+        kept = {k: v for k, v in (("spans", spans), ("again", was.get("again"))) if v}
+        return why | kept | ({} if notify else {"silent": True})
 
     def releasable(self) -> list[EventRecord]:
         """The events that were held back and shouldn't be: open ones whose alarm applies now, because the mode changed or the
@@ -491,6 +514,7 @@ class EventLog:
                 rec = self.get(r.id)  # a person may have labeled it meanwhile
                 if rec is None:
                     continue
+                self._mark_twin(rec, self.all())  # the other may have been held back too, and told just before
                 rec.told(_now())
                 self.put(rec)
             out.append(rec)
@@ -569,6 +593,29 @@ class EventLog:
             books = (getattr(s, "book", None) for s in self.sinks)
             self._book = next((b for b in books if b is not None), None) or alarm_book(self.url)
         return self._book
+
+    def _mark_twin(self, rec: EventRecord, events: list[EventRecord], since: Any = None) -> None:
+        """Mark an event that is about to be told as the same alarm as one that was. What set that one off set this one
+        off, whatever has failed upstream since. One that opens again (``since``) is judged afresh."""
+        if rec.same_as is not None:
+            if rec.consequence_of == rec.same_as:  # else both were set off by something further upstream, and still are
+                rec.consequence_of = rec.root_entity = None
+            rec.same_as = None
+        if rec.held:
+            since = since or (rec.suppressed or {}).get("again")
+
+        def same(e: EventRecord) -> bool:
+            record = self.record_of(rec)  # read only when there is something to compare
+            return record is not None and record.same_alarm(rec.monitor, e.monitor) and self.record_of(e) is record
+
+        twin = twin_of(rec, events, same, since)
+        if twin is None or twin.same_as == rec.id:
+            return
+        rec.same_as = twin.id
+        if twin.consequence_of == rec.id:  # one that opens again can be what set the other off: it isn't set off by itself
+            return
+        rec.consequence_of, rec.root_entity = ((twin.consequence_of, twin.root_entity) if twin.consequence_of
+                                               else (twin.id, twin.entity))
 
     def _raised(self, rec: EventRecord) -> bool:
         """Whether an event has an alarm record of class ``alarm`` or ``notice``. One without a record is class

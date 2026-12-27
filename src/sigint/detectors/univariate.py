@@ -391,7 +391,7 @@ class Flatline(BaseDetector):
             near = 2 * v.index.to_series().diff().median()
             for i, (a, b) in enumerate(spans):
                 run = first.searchsorted(a, side="right") - 1  # the value it had as the span began
-                if run >= 0 and run < len(first) - 1 and abs(last[run] - b) <= near:
+                if run >= 0 and run < len(first) - 1 and last[run] - near <= b <= first[run + 1] + near:
                     begins[i] = min(begins[i], first[run])
         return [(a, b) for a, (_, b) in zip(begins, spans)]
 

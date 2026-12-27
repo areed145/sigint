@@ -404,6 +404,15 @@ def test_a_tag_that_often_rests_does_not_learn_its_labeled_freeze() -> None:
     assert limit(Monitor(name, store=store)) == pytest.approx(before)
 
 
+def test_a_freeze_that_ended_in_silence_is_not_learned() -> None:
+    """The alert goes on until the next reading."""
+    past = held(month(), "a", [200], 8)
+    past.loc[T0 + pd.Timedelta(hours=208) : T0 + pd.Timedelta(hours=210), "a"] = np.nan
+    mon = Monitor("m", stuck(LEARN))
+    mon.label(T0 + pd.Timedelta(hours=206), T0 + pd.Timedelta(hours=210), "true")
+    assert limit(mon.fit(past)) == pytest.approx(1 / 6)
+
+
 def test_a_freeze_of_half_the_history_is_left_out_as_far_as_it_was_labeled() -> None:
     past = held(month()[: T0 + pd.Timedelta("3D")], "a", [20], 37)
     mon = Monitor("m", stuck(LEARN))
@@ -415,6 +424,7 @@ def test_the_last_label_of_an_event_counts_and_one_without_a_time_does_not() -> 
     past = held(month(), "a", [200], 8)
     mon = Monitor("m", stuck(LEARN))
     mon.label("some day", "None", "true")
+    mon.label(T0, "NaT", "true")
     for label in ("true", "false"):
         mon.label(T0 + pd.Timedelta(hours=201), T0 + pd.Timedelta(hours=208), label)
     assert limit(mon.fit(past)) > 6

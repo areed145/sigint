@@ -558,8 +558,12 @@ class Monitor:
         for lab in last.values():
             if lab.get("label") == "true" and isinstance(raw.index, pd.DatetimeIndex):
                 try:
-                    spans.append((_like(pd.Timestamp(lab["start"]), raw.index), _like(pd.Timestamp(lab["end"]), raw.index)))
+                    a, b = pd.Timestamp(lab["start"]), pd.Timestamp(lab["end"])
                 except (TypeError, ValueError):
+                    a = b = pd.NaT
+                if pd.notna(a) and pd.notna(b):
+                    spans.append((_like(a, raw.index), _like(b, raw.index)))
+                else:
                     log.warning("%s: a label from %s to %s has no time that can be read", self.series_id, lab["start"],
                                 lab["end"])
         if not spans:

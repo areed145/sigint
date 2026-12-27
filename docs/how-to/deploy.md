@@ -58,7 +58,7 @@ claude mcp add sigint -- sigint mcp
 ```
 
 Over HTTP it takes `SIGINT_API_KEY` and `SIGINT_ACCESS` as `sigint serve` does, so give it the same ones. A request without a good
-token is answered 401, and an agent can read and analyze but not change a monitor. With neither set, whoever reaches the port can
+token is answered 401, and an agent with a token of its own can read and analyze but not change a monitor. With neither set, whoever reaches the port can
 change any monitor, and the log says so when `--host` isn't this machine. See [Know who is calling](sign-in.md).
 
 ```bash

@@ -16,12 +16,16 @@ from test_callers import CALLERS, SIGN_IN, bear, provider, signed  # noqa: E402
 
 from sigint.service.callers import Access, Door  # noqa: E402
 from sigint.service.core import MonitorService  # noqa: E402
-from sigint.service.mcp_server import build_server, http_app  # noqa: E402
+from sigint.service.mcp_server import build_server, http_app, main  # noqa: E402
 
 NEW = {"series_id": "p1", "pipeline": {"detector": "robust_z"}}
 SPAN = {"series_id": "p1", "start": "2026-01-01", "end": "2026-01-02"}
 CHANGES = {"create_monitor": NEW | {"replace": True}, "process_monitor": {"series_id": "p1", "data": {"records": []}},
            "label_event": SPAN | {"label": "false"}, "add_maintenance_window": SPAN, "delete_monitor": {"series_id": "p1"}}
+READS = ["list_detectors", "profile_data", "detect_anomalies", "monitor_info", "forecast_setpoint", "assess_control_loop",
+         "discover_process", "infer_running_condition", "qc_tag_mapping", "virtual_well_tests", "remaining_life",
+         "analyze_alarm_floods", "deferment_accounting", "instrument_air", "batch_compare", "entity_health", "alarm_system_kpis",
+         "list_asset_templates", "monitor_drift", "shadow_report", "list_monitors"]
 HELLO = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}
 
 
@@ -91,14 +95,27 @@ def test_an_agent_reads_and_changes_no_monitor(serve):
 
 
 def test_every_tool_that_changes_a_monitor_asks(serve):
-    """A new tool has to be sorted into one or the other."""
+    """A new tool belongs in ``READS`` or ``CHANGES``, and the test above tries each of ``CHANGES``."""
     import anyio
 
-    names = {t.name for t in anyio.run(build_server(serve.svc).list_tools)}
-    changes = {n for n in names if n.split("_")[0] not in (
-        "list", "profile", "detect", "monitor", "forecast", "assess", "discover", "infer", "qc", "virtual", "remaining",
-        "analyze", "deferment", "instrument", "batch", "entity", "alarm", "shadow")}  # fmt: skip
-    assert changes == set(CHANGES)
+    names = [t.name for t in anyio.run(build_server(serve.svc).list_tools)]
+    assert sorted(names) == sorted([*READS, *CHANGES])
+
+
+@pytest.mark.parametrize("transport, path", [("streamable-http", "/mcp"), ("sse", "/sse")])
+def test_the_command_asks_over_both_transports(serve, monkeypatch, tmp_path, transport, path):
+    import uvicorn
+
+    access = tmp_path / "access.yaml"
+    access.write_text("callers: [{name: 'agent:seer', token: s33r}]")
+    monkeypatch.setenv("SIGINT_ACCESS", str(access))
+    monkeypatch.setenv("SIGINT_STATE_URL", "memory://")
+    ran: list[Any] = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: ran.append(app))
+    main(transport)
+    with TestClient(ran[0], base_url="http://127.0.0.1:8001") as http:
+        assert http.get(path).status_code == http.post("/messages/", json={}).status_code == 401
+        assert http.post("/messages/", json={}, headers=bear("s33r")).status_code in (400, 404)  # let in, with no session
 
 
 def test_each_call_is_judged_by_its_own_token(serve):

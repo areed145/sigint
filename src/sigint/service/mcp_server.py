@@ -25,14 +25,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-try:
-    from mcp.server.mcpserver import Context  # mcp >= 2
-    from mcp.server.mcpserver import MCPServer as Server
-    from mcp.server.mcpserver.exceptions import ToolError
-except ImportError:  # pragma: no cover - mcp 1.x
-    from mcp.server.fastmcp import Context  # type: ignore
-    from mcp.server.fastmcp import FastMCP as Server  # type: ignore
-    from mcp.server.fastmcp.exceptions import ToolError  # type: ignore
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from . import core
 from .callers import Access, Denied, Door, NoKeys, SignInError, bearer
@@ -95,7 +89,7 @@ def _may_change(ctx: Context) -> None:
 
 def build_server(service: core.MonitorService | None = None):
     svc = service or core.MonitorService()
-    mcp = Server(name="sigint", instructions=INSTRUCTIONS)
+    mcp = MCPServer(name="sigint", instructions=INSTRUCTIONS)
 
     @mcp.tool()
     def list_detectors() -> list[dict[str, Any]]:

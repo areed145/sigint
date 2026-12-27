@@ -67,3 +67,22 @@ the new excursion is still going, the event opens again under the same id, and t
 !!! tip "Write results next to the data"
     With ADX or Fabric, write scores and events back to an Eventhouse table. Dashboards, Activator rules and agents
     can then query them beside the raw tags.
+
+## How many alarms are too many
+
+An alarm asks somebody to do something. Too many of them, too many at once, or some that are always on teach people not to look.
+`GET /ops/measures?days=7&site=` works that out from the event log, for up to 90 days. Only alerts of class `alarm` that were sent count,
+judged by the alarm record that covers them now.
+
+| Field | Says |
+|---|---|
+| `alarms`, `per_day`, `by_priority` | How many there were. A `knock_ons` alarm was caused by another one, and `false` is how many a person called false |
+| `most_in_10min` | The most that began within any 10 minutes |
+| `floods`, `in_flood_pct` | More than 10 in 10 minutes is a flood, as ISA-18.2 has it: how often that happened, and its share of the time |
+| `on_now`, `standing`, `longest_standing` | Alarms that are on now, and those that have been for over a day, longest first. One is `stale` when its site went quiet, so nobody knows whether it still holds |
+| `most_frequent`, `repeating` | What goes off most. One is `repeating` when it went off 3 times or more within a day |
+| `held` | How many nobody was told of, because of the site's [mode](ops-os.md) |
+
+An alarm counts from when it began, or from when it was told if a mode held it back first. One that comes back within an hour goes
+on as the same alarm. Sigint doesn't say what a good number is: that is for the site's own alarm philosophy.
+[Dispatch](https://areed145.github.io/dispatch/) says how soon people answered.

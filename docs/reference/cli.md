@@ -125,6 +125,7 @@ sigint ops view health --width 120                      # any console panel, as 
 | `events [--open] [--severity] [--asset] [--label] [--since] [--limit]`, `event ID`, `explain ID` | Events, one event, and why it fired |
 | `label ID true\|false\|known\|consequential\|clear [--note]` | Tell Sigint what was real (`consequential`: real, but caused by another alarm) |
 | `health [--check]`, `runs [-n]` | Runner health and the run log |
+| `measures [--days] [--site]` | How many alarms there were, how many at once, and which never clear or keep coming back ([more](../explanation/alerts.md#how-many-alarms-are-too-many)) |
 | `sinks [test]` | List the sinks, or send a test alert through each |
 | `tune TARGET [-i N]`, `threshold ID MONITOR VALUE` | Back-test a monitor (or a detector on `file:PATH`), save a threshold |
 | `onboard SOURCE [--hierarchy] [--since] [--only] [--dry-run]` | Find, plan and fit assets |

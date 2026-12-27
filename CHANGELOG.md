@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/measures` and `sigint ops measures` say how many alarms the last days had, how many came at once, and which never clear or
+  keep coming back (#145).
 - `GET /ops/modes/things?entity=` gives the modes that an alarm on one thing goes by, its own or those of the nearest thing it is part
   of, so that a screen can offer them (#139).
 - `GET /ops/alarms` and `GET /ops/site-alarms` name the `tag` an alarm watches, and a site's joined conditions have `readings` with

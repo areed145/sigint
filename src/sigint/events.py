@@ -244,8 +244,9 @@ class _Brief:
 class _Index:
     """What this process last saw of every event, so that a run reads only the records that can matter to it (#172).
 
-    It is never the answer, only what to read. Another process may have written since, but all it can do to an event that
-    is no more its monitor's last is label it, so the last one of each monitor is always read again (:meth:`last_of`)."""
+    It is never the answer, only what to read. Another process may have written since. It can carry on the last event of a
+    monitor, so that one is always read again (:meth:`last_of`), and once more when a newer one turns up. To the ones before
+    it, all that can happen is a label or a release."""
 
     def __init__(self) -> None:
         self.lock = threading.RLock()  # held while a record is written and noted, or read and noted
@@ -386,7 +387,11 @@ class EventLog:
         keys = set(self.store.keys())
         for i in ix.briefs.keys() - keys:
             ix.forget(i)
-        self._read(keys - ix.briefs.keys())
+        if new := keys - ix.briefs.keys():
+            last = ix.last_of(ix.briefs)
+            grown = {(r.asset, r.monitor) for r in self._read(new)}
+            # each monitor's last one until then may have been carried on before the new one began
+            self._read(i for i in last if (ix.briefs[i].asset, ix.briefs[i].monitor) in grown)
         return ix.briefs
 
     def _read(self, event_ids: Iterable[str]) -> list[EventRecord]:
@@ -807,7 +812,7 @@ class EventLog:
                 oldest = sorted(briefs, key=lambda i: (briefs[i].end, i))[: len(briefs) - self.keep]
                 known = {i: briefs[i].end for i in oldest}
                 for r in self._read(oldest):
-                    if briefs[r.id].end == known[r.id]:  # else another process has carried it on
+                    if not briefs[r.id].end > known[r.id]:  # else another process has carried it on
                         self.store.delete(r.id)
                         self._index.forget(r.id)
                         self._settle_mark(r.id, False)

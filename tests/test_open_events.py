@@ -257,10 +257,13 @@ def test_a_run_sees_what_another_process_did_since() -> None:
 
 
 @pytest.mark.usefixtures("every_alarm_counts")
-def test_a_cause_that_another_process_carried_on_is_found() -> None:
+@pytest.mark.parametrize("then", [False, True])
+def test_a_cause_that_another_process_carried_on_is_found(then: bool) -> None:
     log, other = pair()
     cause = ran(log, 1, 2, through=2.5)[0][1]  # over by then
-    ran(other, 2.6, 6)
+    ran(other, 2.6, 6, through=6.5)
+    if then:  # and its monitor has found something else since
+        ran(other, 10, 11)
     assert ran(log, 5, 7, asset="P-2", upstream=["P-1"])[0][1].consequence_of == cause.id
 
 
@@ -274,9 +277,32 @@ def test_an_event_that_another_process_carried_on_is_not_the_oldest() -> None:
     assert kept.id in log.store.keys() and old.id not in log.store.keys()
 
 
-def test_what_another_process_held_back_is_told() -> None:
+def test_an_event_without_a_time_does_not_stop_the_dropping() -> None:
+    log = EventLog(MemoryStore(), keep=1)
+    odd = rec(1)
+    odd.end = "NaT"
+    log.put(odd)
+    ran(log, 3, 4)
+    ran(log, 8, 9)
+    assert len(log.store.keys()) == 1
+
+
+@pytest.mark.parametrize("then", [False, True])
+def test_what_another_process_held_back_is_told(then: bool) -> None:
+    class Mistaken:
+        """A mode that turns out not to have been on."""
+
+        def __call__(self, rec: EventRecord, start: Any, end: Any) -> dict[str, Any]:
+            return {"mode": "maintenance"}
+
+        def wrongly(self, rec: EventRecord) -> bool:
+            return True
+
     log, other = pair()
-    ran(log, 1, 2, through=2.5)
-    other.hold = lambda rec, start, end: {"mode": "maintenance"}
+    first = ran(log, 1, 2, through=2.5)[0][1]
+    other.hold = log.hold = Mistaken()
     ran(other, 2.6, 6)
-    assert [r.held for r in log.releasable()] == [True]
+    ran(other, 6, 7, through=7.5)
+    if then:
+        ran(other, 10, 11, through=11.5)
+    assert first.id in ids(log.releasable())

@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from sigint.assets import AssetRegistry, onboard
 from sigint.pipeline import Pipeline
 from sigint.state import MemoryStore, Monitor
 
@@ -368,3 +369,96 @@ def test_a_coarse_reading_that_moves_all_the_time_is_no_switch() -> None:
     coarse = month().assign(a=rng.integers(20, 23, 24 * 30 * 60 + 1).astype(float))
     pipe = stuck({**LEARN, "min_duration": "2h"}).fit(coarse)
     assert flagged(pipe, held(coarse[: T0 + pd.Timedelta("2D")], "a", [10], 3)) == {"a": 3.0}
+
+
+def limit(mon: Monitor) -> float:
+    """Hours that tag ``a`` may hold still."""
+    return float(mon.pipeline.detector.learned_["a"]["seconds"]) / 3600
+
+
+@pytest.mark.parametrize(("found_after", "unit"), [(0, "ns"), (1 / 6, "s"), (2, "us"), (6, "ns")])
+def test_a_trial_model_does_not_learn_a_labeled_freeze(found_after: float, unit: Any) -> None:
+    """Nor the time it took to find it, which comes before the alert that was labeled."""
+    past = held(month(), "a", [200], 8).tz_convert("America/Chicago")
+    past.index = pd.DatetimeIndex(past.index).as_unit(unit)
+    mon = Monitor("m", stuck(LEARN)).fit(past)
+    assert limit(mon) > 6
+    mon.label(T0 + pd.Timedelta(hours=200 + found_after, milliseconds=1), T0 + pd.Timedelta(hours=208), "true")
+    mon.start_shadow(past)
+    mon.promote_shadow()
+    assert limit(mon) == pytest.approx(1 / 6)
+    assert limit(Monitor("m", stuck(LEARN), store=mon.store).fit(past)) == pytest.approx(1 / 6)
+
+
+def test_a_tag_that_often_rests_does_not_learn_its_labeled_freeze() -> None:
+    """Its limit is longer than the fixed time, so it is found later than that."""
+    past = held(held(month(), "a", [24 * d for d in range(20)], 3), "a", [600], 20)
+    registry, store = AssetRegistry(MemoryStore()), MemoryStore()
+    onboard(past[: T0 + pd.Timedelta(hours=590)], registry, store, asset_id="P-1", template="")
+    name = next(m.monitor_id for m in registry.get("P-1").monitors if m.detector == "flatline")
+    mon = Monitor(name, store=store)
+    before = limit(mon)
+    assert 8 < before < 10
+    mon.label(T0 + pd.Timedelta(hours=600 + before), T0 + pd.Timedelta(hours=620), "true")
+    onboard(past, registry, store, asset_id="P-1", template="", refit=True)
+    assert limit(Monitor(name, store=store)) == pytest.approx(before)
+
+
+def test_a_freeze_that_ended_in_silence_is_not_learned() -> None:
+    """The alert goes on until the next reading."""
+    past = held(month(), "a", [200], 8)
+    past.loc[T0 + pd.Timedelta(hours=208) : T0 + pd.Timedelta(hours=210), "a"] = np.nan
+    mon = Monitor("m", stuck(LEARN))
+    mon.label(T0 + pd.Timedelta(hours=206), T0 + pd.Timedelta(hours=210), "true")
+    assert limit(mon.fit(past)) == pytest.approx(1 / 6)
+
+
+def test_a_freeze_of_half_the_history_is_left_out_as_far_as_it_was_labeled() -> None:
+    past = held(month()[: T0 + pd.Timedelta("3D")], "a", [20], 37)
+    mon = Monitor("m", stuck(LEARN))
+    mon.label(T0 + pd.Timedelta(hours=26), T0 + pd.Timedelta(hours=57), "true")
+    assert limit(mon.fit(past)) < 24
+
+
+def test_the_last_label_of_an_event_counts_and_one_without_a_time_does_not() -> None:
+    past = held(month(), "a", [200], 8)
+    mon = Monitor("m", stuck(LEARN))
+    mon.label("some day", "None", "true")
+    mon.label(T0, "NaT", "true")
+    for label in ("true", "false"):
+        mon.label(T0 + pd.Timedelta(hours=201), T0 + pd.Timedelta(hours=208), label)
+    assert limit(mon.fit(past)) > 6
+
+
+def test_a_setpoint_beside_a_labeled_freeze_does_not_take_its_history_away() -> None:
+    past = held(held(month(), "a", [200], 8), "b", [100], 300, 70.0)
+    mon = Monitor("m", stuck(LEARN)).fit(past)
+    mon.label(T0 + pd.Timedelta(hours=206), T0 + pd.Timedelta(hours=208), "true")
+    mon.start_shadow(past)
+    left = mon._without_faults(past, mon.pipeline)
+    assert len(past) - len(left) == pytest.approx(8 * 60, abs=2)
+
+
+def test_onboarding_again_does_not_learn_a_labeled_freeze() -> None:
+    past = held(month(), "a", [200], 8)
+    registry, store = AssetRegistry(MemoryStore()), MemoryStore()
+    onboard(past, registry, store, asset_id="P-1", template="")
+    name = next(m.monitor_id for m in registry.get("P-1").monitors if m.detector == "flatline")
+    mon = Monitor(name, store=store)
+    assert limit(mon) > 2
+    mon.label(T0 + pd.Timedelta(hours=202), T0 + pd.Timedelta(hours=208), "true", "bad transmitter", peak=4.0)
+    onboard(past, registry, store, asset_id="P-1", template="", refit=True)
+    mon = Monitor(name, store=store)
+    assert limit(mon) == pytest.approx(1 / 6)
+    assert [(lab["note"], lab["peak"]) for lab in mon.state["labels"]] == [("bad transmitter", None)]
+
+
+def test_onboarding_again_works_when_the_old_state_cannot_be_read(caplog: pytest.LogCaptureFixture) -> None:
+    registry, store = AssetRegistry(MemoryStore()), MemoryStore()
+    onboard(readings(48), registry, store, asset_id="P-1", template="")
+    ids = [m.monitor_id for m in registry.get("P-1").monitors]
+    for name in ids:
+        store.put(name, b"not a state")
+    onboard(readings(48), registry, store, asset_id="P-1", template="", refit=True)
+    assert {m.status for m in registry.get("P-1").monitors} == {"fitted"}
+    assert ids[0] in caplog.text

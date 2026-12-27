@@ -99,6 +99,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A fault that a person labeled `true` is no longer learned as normal by a shadow, or when the asset is onboarded again (#179).
+  Onboarding again keeps each monitor's labels. For a stuck sensor, the time it was already stuck before the alert is left out too.
 - A stuck-sensor check (`flatline`) finds a sensor that froze, also when it is read often (#174). A monitor keeps 500 readings between runs, and the
   check looked no further back: read every 30 s, a sensor that had to be still for 6 hours was never found. Monitors already saved are helped too.
 - The health routes, which ask for no key, name only the kind of error when runs fail or an asset can't be read from Lattice (#111). They

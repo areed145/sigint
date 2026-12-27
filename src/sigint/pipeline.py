@@ -322,6 +322,12 @@ class Pipeline:
             held[c] = held[c].where(held[c].isna(), float(kept.iloc[0] if len(kept) else run.iloc[-1]))
         return held if len(held) else None
 
+    def stuck_from(self, df: pd.DataFrame, spans: list[tuple[Any, Any]]) -> list[tuple[Any, Any]]:
+        """``spans`` of preprocessed ``df`` in which something was wrong, each from when the value that was stuck got there,
+        if the detector finds stuck values. As they are if not."""
+        find = getattr(self.detector, "stuck_from", None)
+        return spans if find is None or self.detrend else find(df[self.columns] if self.columns else df, spans)
+
     def join_held(self, df: pd.DataFrame, held: pd.DataFrame | None) -> pd.DataFrame:
         """``df`` with what :meth:`held_since` returned put back in its place. A reading that came late can be from before it."""
         if held is None or not len(df) or not hasattr(self.detector, "held_since"):

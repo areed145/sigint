@@ -397,6 +397,18 @@ def migrate_store(store: StateStore) -> dict[str, str]:
     return out
 
 
+def kept_labels(store: StateStore, series_id: str) -> list[dict[str, Any]]:
+    """The labels people gave the monitor saved as ``series_id``, for a new one that takes its place. Without the peak
+    scores, which the old model gave. None when there is no such monitor or its state can't be read."""
+    raw = store.get(series_id)
+    try:
+        labels = serialization.loads(raw).get("labels", []) if raw is not None else []
+    except Exception as e:  # fitting again is the way out of a state that can't be read
+        log.warning("the labels of monitor %s are lost: its saved state can't be read: %s", series_id, e)
+        return []
+    return [{**lab, "peak": None} for lab in labels]
+
+
 class Monitor:
     """Stateful, resumable anomaly monitoring of one series id.
 
@@ -523,16 +535,7 @@ class Monitor:
         mark to the end of ``X`` (streaming state has already consumed it)."""
         raw = X.to_frame(X.name or "value") if isinstance(X, pd.Series) else X
         raw = raw.sort_index()
-        train = raw
-        real = [lab for lab in self.state.get("labels", []) if lab.get("label") == "true"]
-        if real and isinstance(raw.index, pd.DatetimeIndex):  # never learn a confirmed fault as normal
-            drop = np.zeros(len(raw), dtype=bool)
-            for lab in real:
-                a, b = _like(pd.Timestamp(lab["start"]), raw.index), _like(pd.Timestamp(lab["end"]), raw.index)
-                drop |= np.asarray((raw.index >= a) & (raw.index <= b))
-            if drop.any() and (~drop).sum() >= 0.5 * len(raw):
-                train = raw[~drop]
-        self.pipeline.fit(train)
+        self.pipeline.fit(self._without_faults(raw, self.pipeline))
         df = self.pipeline.preprocess(raw)
         if len(df):
             if self.pipeline.resample:
@@ -545,6 +548,36 @@ class Monitor:
         self.state["recent"] = None
         self.save()
         return self
+
+    def _without_faults(self, raw: pd.DataFrame, pipeline: Pipeline) -> pd.DataFrame:
+        """``raw`` without what was labeled a real problem, so a model never learns a confirmed fault as normal. A stuck
+        sensor is only found once its value has held for a while, so for that check the time from when the value got there
+        is left out too (:meth:`Pipeline.stuck_from`). Nothing is left out when less than half would be left."""
+        last = {lab["start"]: lab for lab in self.state.get("labels", [])}  # who labels an event again changes their mind
+        spans = []
+        for lab in last.values():
+            if lab.get("label") == "true" and isinstance(raw.index, pd.DatetimeIndex):
+                try:
+                    a, b = pd.Timestamp(lab["start"]), pd.Timestamp(lab["end"])
+                except (TypeError, ValueError):
+                    a = b = pd.NaT
+                if pd.notna(a) and pd.notna(b):
+                    spans.append((_like(a, raw.index), _like(b, raw.index)))
+                else:
+                    log.warning("%s: a label from %s to %s has no time that can be read", self.series_id, lab["start"],
+                                lab["end"])
+        if not spans:
+            return raw
+        for windows in (pipeline.stuck_from(pipeline.preprocess(raw), spans), spans):
+            drop = np.zeros(len(raw), dtype=bool)
+            for a, b in windows:
+                drop |= np.asarray((raw.index >= a) & (raw.index <= b))
+            if not drop.any():
+                return raw
+            if (~drop).sum() >= 0.5 * len(raw):
+                return raw[~drop]
+        log.warning("%s: learned from the labeled faults too, as they are more than half of the history", self.series_id)
+        return raw
 
     # ------------------------------------------------------------------ feedback, maintenance, drift
     def add_maintenance(self, start: Any, end: Any, note: str = "") -> None:
@@ -830,7 +863,7 @@ class Monitor:
                 and "detector" in cfg else Pipeline(detector=cfg)
             raw = history.to_frame(history.name or "value") if isinstance(history, pd.Series) else history
             raw = raw.sort_index()
-            cand.fit(raw)
+            cand.fit(self._without_faults(raw, cand))
             self.state["shadow"] = {"pipeline": cand, "drift": _drift_reference(cand, cand.preprocess(raw)),
                                     "started": time.time(), "note": note,
                                     "fitted_through": str(raw.index.max()), "first": None, "last": None,

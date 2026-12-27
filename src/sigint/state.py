@@ -550,25 +550,30 @@ class Monitor:
         return self
 
     def _without_faults(self, raw: pd.DataFrame, pipeline: Pipeline) -> pd.DataFrame:
-        """``raw`` without what was labeled a real problem, so a model never learns a confirmed fault as normal. All of
-        it when less than half would be left. A stuck sensor is only found once its value has held for a while, so for
-        that check the time from when the value got there is left out too."""
-        from .utils import is_time_window
-
-        real = [lab for lab in self.state.get("labels", []) if lab.get("label") == "true"]
-        if not real or not isinstance(raw.index, pd.DatetimeIndex):
+        """``raw`` without what was labeled a real problem, so a model never learns a confirmed fault as normal. A stuck
+        sensor is only found once its value has held for a while, so for that check the time from when the value got there
+        is left out too (:meth:`Pipeline.stuck_from`). Nothing is left out when less than half would be left."""
+        last = {lab["start"]: lab for lab in self.state.get("labels", [])}  # who labels an event again changes their mind
+        spans = []
+        for lab in last.values():
+            if lab.get("label") == "true" and isinstance(raw.index, pd.DatetimeIndex):
+                try:
+                    spans.append((_like(pd.Timestamp(lab["start"]), raw.index), _like(pd.Timestamp(lab["end"]), raw.index)))
+                except (TypeError, ValueError):
+                    log.warning("%s: a label from %s to %s has no time that can be read", self.series_id, lab["start"],
+                                lab["end"])
+        if not spans:
             return raw
-        drop = np.zeros(len(raw), dtype=bool)
-        df, reach = pipeline.preprocess(raw), pd.Timedelta(0)
-        if is_time_window(held := getattr(pipeline.detector, "min_duration", None)) and len(df) > 1:
-            reach = pd.Timedelta(held) + 2 * df.index.to_series().diff().median()
-        for lab in real:
-            a, b = _like(pd.Timestamp(lab["start"]), raw.index), _like(pd.Timestamp(lab["end"]), raw.index)
-            began = pipeline.held_since(df[df.index <= a], a) if a >= raw.index[0] else None
-            if began is not None:
-                a = min([a, *began.index[began.index >= a - reach]])
-            drop |= np.asarray((raw.index >= a) & (raw.index <= b))
-        return raw[~drop] if drop.any() and (~drop).sum() >= 0.5 * len(raw) else raw
+        for windows in (pipeline.stuck_from(pipeline.preprocess(raw), spans), spans):
+            drop = np.zeros(len(raw), dtype=bool)
+            for a, b in windows:
+                drop |= np.asarray((raw.index >= a) & (raw.index <= b))
+            if not drop.any():
+                return raw
+            if (~drop).sum() >= 0.5 * len(raw):
+                return raw[~drop]
+        log.warning("%s: learned from the labeled faults too, as they are more than half of the history", self.series_id)
+        return raw
 
     # ------------------------------------------------------------------ feedback, maintenance, drift
     def add_maintenance(self, start: Any, end: Any, note: str = "") -> None:

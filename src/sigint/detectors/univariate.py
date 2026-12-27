@@ -377,6 +377,24 @@ class Flatline(BaseDetector):
                 began[c] = v.iloc[[np.flatnonzero(self._changed(v.to_numpy(dtype=float)))[-1]]]
         return pd.DataFrame(began) if began else X.iloc[:0]
 
+    def stuck_from(self, X: pd.DataFrame, spans: list[tuple[Any, Any]]) -> list[tuple[Any, Any]]:
+        """``spans`` in which a sensor was stuck, each from when its value got there: a stuck value is only found once it has
+        held for a while. It is the one that moved again as the span ended, which tells it from a setpoint."""
+        begins = [a for a, _ in spans]
+        for c in X.columns:
+            v = X[c].dropna()
+            if len(v) < 2:
+                continue
+            v.index = v.index.as_unit("ns")  # a label can be finer than the history
+            began = np.flatnonzero(self._changed(v.to_numpy(dtype=float)))
+            first, last = v.index[began], v.index[np.append(began[1:], len(v)) - 1]
+            near = 2 * v.index.to_series().diff().median()
+            for i, (a, b) in enumerate(spans):
+                run = first.searchsorted(a, side="right") - 1  # the value it had as the span began
+                if run >= 0 and run < len(first) - 1 and abs(last[run] - b) <= near:
+                    begins[i] = min(begins[i], first[run])
+        return [(a, b) for a, (_, b) in zip(begins, spans)]
+
     def _score_series(self, s: pd.Series) -> pd.Series:
         v = s.dropna()
         if v.empty:

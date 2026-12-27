@@ -59,7 +59,16 @@ def test_a_flood_is_more_than_ten_in_ten_minutes():
     assert (m["most_in_10min"], m["floods"], m["in_flood_pct"]) == (10, 0, 0)
     m = of(*ten, event("65min", asset="b"))
     assert (m["most_in_10min"], m["floods"]) == (11, 1)
-    assert m["in_flood_pct"] == pytest.approx(100 * 9 / (7 * 24 * 60), abs=0.001)  # from its first alarm to its last
+    assert m["in_flood_pct"] == pytest.approx(100 * 10 / (7 * 24 * 60), abs=0.001)
+    at_once = of(*(event("60min", asset=f"a{i}") for i in range(40)))  # as when the power goes
+    assert (at_once["most_in_10min"], at_once["floods"], at_once["in_flood_pct"]) == (40, 1, m["in_flood_pct"])
+    an_hour = of(*(event(f"{60 + i // 2}min", asset=f"a{i}") for i in range(121)))
+    assert an_hour["in_flood_pct"] == pytest.approx(100 * 60 / (7 * 24 * 60), abs=0.001)  # from its first alarm to its last
+
+
+def test_a_persons_word_on_what_caused_an_alarm_wins():
+    m = of(event("1h", label="consequential"), event("2h", label="true", consequence_of="x"), event("3h", consequence_of="x"))
+    assert m["knock_ons"] == 2
 
 
 def test_what_never_clears_and_what_keeps_coming_back():

@@ -78,11 +78,11 @@ judged by the alarm record that covers them now.
 |---|---|
 | `alarms`, `per_day`, `by_priority` | How many there were. A `knock_ons` alarm was caused by another one, and `false` is how many a person called false |
 | `most_in_10min` | The most that began within any 10 minutes |
-| `floods`, `in_flood_pct` | More than 10 in 10 minutes is a flood, as ISA-18.2 has it: how often that happened, and its share of the time |
+| `floods`, `in_flood_pct` | More than 10 in 10 minutes is a flood, as ISA-18.2 has it: how often that happened, and its share of the time. One lasts from its first alarm to its last, and 10 minutes at the least |
 | `on_now`, `standing`, `longest_standing` | Alarms that are on now, and those that have been for over a day, longest first. One is `stale` when its site went quiet, so nobody knows whether it still holds |
 | `most_frequent`, `repeating` | What goes off most. One is `repeating` when it went off 3 times or more within a day |
-| `held` | How many nobody was told of, because of the site's [mode](ops-os.md) |
+| `held` | How many are held back, or were when they last began, because of the site's [mode](ops-os.md) |
 
 An alarm counts from when it began, or from when it was told if a mode held it back first. One that comes back within an hour goes
-on as the same alarm. Sigint doesn't say what a good number is: that is for the site's own alarm philosophy.
+on as the same alarm. The event log keeps the last 20,000 events of any class, so on a busy site the oldest of 90 days may be gone. Sigint doesn't say what a good number is: that is for the site's own alarm philosophy.
 [Dispatch](https://areed145.github.io/dispatch/) says how soon people answered.

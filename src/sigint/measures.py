@@ -20,6 +20,7 @@ from .events import EventRecord, _family, _ts
 MOST_DAYS = 90
 STANDING = pd.Timedelta("1D")  # one that has been on for longer than this tells nobody anything new
 AGAIN, WITHIN = 3, pd.Timedelta("1D")  # one that goes off this often in that long comes and goes
+FLOOD = pd.Timedelta("10min")  # the least that one lasts
 MOST = 10  # rows in a list
 
 
@@ -71,7 +72,8 @@ def measure(events: Iterable[EventRecord], classify: Callable[..., dict[str, Any
     # find_floods wants plain times; these are all UTC
     log = pd.DataFrame([(t.tz_localize(None), f"{e.asset}/{e.monitor}") for t, e, _ in alarms], columns=["timestamp", "tag"])
     floods, most = find_floods(log), find_floods(log, threshold=0)
-    in_flood = sum((f["end"] - f["start"] for _, f in floods.iterrows()), pd.Timedelta(0))
+    # a burst that is over in a second still takes somebody those ten minutes
+    in_flood = sum((max(f["end"] - f["start"], FLOOD) for _, f in floods.iterrows()), pd.Timedelta(0))
     n, priorities = len(alarms), Counter(says["priority"] for *_, says in alarms)
     return {
         "site": site,
@@ -80,13 +82,14 @@ def measure(events: Iterable[EventRecord], classify: Callable[..., dict[str, Any
         "until": until.isoformat(),
         "alarms": n,
         "per_day": round(n / days, 2),
-        "knock_ons": sum(e.consequence_of is not None for _, e, _ in alarms),
+        # a person's word for it wins over Sigint's
+        "knock_ons": sum(e.label == "consequential" or (not e.label and e.consequence_of is not None) for _, e, _ in alarms),
         "false": sum(e.label == "false" for _, e, _ in alarms),
         "held": held,
         "by_priority": {p: priorities[p] for p in PRIORITIES},
         "most_in_10min": int(most["peak_per_window"].max()) if n else 0,
         "floods": len(floods),
-        "in_flood_pct": round(100 * in_flood / (until - since), 3),
+        "in_flood_pct": round(min(100.0, 100 * in_flood / (until - since)), 3),
         "on_now": on_now,
         "standing": len(standing),
         "longest_standing": [row(e, says) | {"since": t.isoformat(), "stale": e.stale_since is not None}

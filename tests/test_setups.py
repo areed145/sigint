@@ -146,7 +146,9 @@ def test_the_files_records_come_first(state, tmp_path):
         {"records": [COLD, COLD]},
         {"records": [COLD | {"id": {"a": 1}}]},
         {"records": [COLD | {"match": "limits:temperature"}]},
-        {"records": [COLD | {"match": {"monitor": ["limits:temperature"]}}]},
+        {"records": [COLD | {"match": {"asset": ["freezer"]}}]},  # only a monitor may be a list: ways to see one alarm
+        {"records": [COLD | {"match": {"monitor": []}}]},
+        {"records": [COLD | {"match": {"monitor": ["limits:temperature", 5]}}]},
         {"records": [COLD | {"summary": "{asset"}]},
         {"records": [COLD | {"summary": "{asset.x}"}]},
         {"records": [COLD | {"summary": 5}]},

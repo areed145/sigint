@@ -21,7 +21,8 @@ dead letter on Relay (``relay.dlq.<site>.sigint.<site>.alert.*``), next to those
 
 An alert that is a knock-on of another carries ``consequence_of`` (the id of the first alert in the chain),
 ``root_entity`` (what that one is about) and ``root_correlation`` (its chain of messages). It is still published: what
-to do with it is up to whoever reads it.
+to do with it is up to whoever reads it. One that is the same alarm as another, seen another way, also carries ``same_as``, the
+id of that one.
 
 Dispatch's triage comes back the other way: ``work.<site>.case.triaged`` names the alert it started from, and the
 decision's label (``true``, ``false``, ``consequential``) is put on the event, so the alarm's thresholds and KPIs learn
@@ -114,6 +115,8 @@ def alert_payload(a: Alert, book: AlarmBook) -> tuple[str, dict[str, Any], list[
         data["consequence_of"] = d["consequence_of"]
         if d.get("root_entity"):
             data["root_entity"] = d["root_entity"]
+    if d.get("same_as"):
+        data["same_as"] = d["same_as"]
     if a.transition == "close":
         reason = d.get("close_reason") or "cleared"
         data = {"alert_id": a.id, "monitor": monitor, "asset": asset, "reason": reason, "ended": a.end, "class": rec["class"]}

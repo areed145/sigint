@@ -508,6 +508,39 @@ carries:
 
 `sigint ops alarms` counts a marked alarm that nobody labelled as `consequential`.
 
+## Alarms the control system raises
+
+A field's SCADA or DCS has alarms of its own. Sigint takes one in as a tag that is 1 while the alarm stands, read from the
+historian like any other. Give it to its thing in Lattice, and give its role a limit that `holds`:
+
+```yaml
+- select: {kind: compressor}
+  id: "{name}"
+  limits:
+    trip: {high: 0.5, holds: true}                # the control system's own alarm
+    speed: {low: 300, on_delay: 2min}             # and Sigint's, from the readings
+```
+
+From there it is an alert like the others: its record says whether anyone must act, a trip that it tells of is named by every well
+that follows, and it is held back by a mode. One without a record is a `log` entry, so nothing the control system raises pages anyone until
+a person has written down what to do about it.
+
+**When both see it, it is one alarm.** List both ways to see it in the `match` of one record:
+
+```yaml
+- id: compressor-trip
+  match: {monitor: ["limits:speed", "limits:trip"], asset: "glc-?"}
+```
+
+Of two that alert on one asset at the same time, the second carries `same_as`, the `alert_id` of the first, and names whatever that
+one is a knock-on of. Dispatch puts it in the first one's case, and `sigint ops alarms` counts the two as one. Only names listed side by
+side are the same alarm: a pattern such as `limits:*` that covers two sensors isn't. If a person called the first
+one false, the second stands on its own.
+
+Sigint sees the tag at its next run, so it is later than the control system's own screen by up to `--every`. It never
+acknowledges anything there. The decision is in Relay's
+[decision 20](https://areed145.github.io/relay/explanation/decisions/0020-a-control-systems-alarm-is-a-reading/).
+
 ## Alarm records
 
 Not every event deserves a page. Following ISA-18.2, each alarm Sigint can raise has a record in the master alarm

@@ -73,6 +73,7 @@ kinds:
           consequence_of: {type: string, description: The alert_id of the first alert in the chain this one is a knock-on of}
           root_entity: {type: string, description: The Lattice id that first alert is about}
           root_correlation: {type: string, description: The correlation of that first alert's messages}
+          same_as: {type: string, description: "The alert_id of the alert that is this same alarm, seen another way"}
       3:
         type: object
         required: [alert_id, monitor, severity, class, priority]
@@ -134,6 +135,7 @@ kinds:
           consequence_of: {type: string, description: The alert_id of the first alert in the chain this one is a knock-on of}
           root_entity: {type: string, description: The Lattice id that first alert is about}
           root_correlation: {type: string, description: The correlation of that first alert's messages}
+          same_as: {type: string, description: "The alert_id of the alert that is this same alarm, seen another way"}
       3:
         type: object
         required: [alert_id, monitor, severity, class, priority]

@@ -342,6 +342,17 @@ def test_short_stops_in_the_past_say_nothing_against_a_longer_one(times: int, mi
     assert flagged(pipe, held(new, "a", [70], 1)) == {"a": 1.0}  # and none of it is held against it while it runs
 
 
+@pytest.mark.parametrize(("times", "minutes"), [(1, 20), (1, 50), (3, 20), (10, 40)])
+def test_a_valve_that_rested_partway_may_rest_longer(times: int, minutes: int) -> None:
+    """Where it rests, it also moves through."""
+    pipe = stuck(LEARN).fit(held(month(), "a", [50 + 60 * k for k in range(times)], minutes / 60, 50.0))
+    new = month(2)[: T0 + pd.Timedelta("4D")]
+    for start, long in ((10, 1), (30, 2), (50, 3)):
+        new = held(new, "a", [start], long, 50.0)
+    assert flagged(pipe, new) == {}
+    assert flagged(pipe, held(new, "a", [60], 7, 50.0)) == {"a": 7.0}
+
+
 def test_equipment_that_does_not_read_the_same_each_time_it_is_off() -> None:
     past = month()
     for k in range(12):

@@ -291,8 +291,9 @@ class Flatline(BaseDetector):
     a setpoint, a slow coarse reading or one that is quiet at night, gets three times the longest it did, also when that
     is more than ``min_duration``, and one with only two values is a switch and never called stuck. ``min_duration`` still goes
     for a tag with less than a day of history, and for one that stood still just once, and not for that long. It is the
-    least for a tag with few changes, and for a reading outside what the tag gives while it moves, such as the 0 of
-    equipment that is off. A freeze in the history counts as holding still, unless it was labeled a real problem.
+    least for a tag that moves but has rested for ``shortest`` or longer, for one with few changes, and for a reading
+    outside what the tag gives while it moves, such as the 0 of equipment that is off. A freeze in the history counts as
+    holding still, so the next one is found later.
     What the history doesn't show is not known: a tag that rests for the first time, such as a control valve that always
     moved, is called stuck.
     """
@@ -346,7 +347,10 @@ class Flatline(BaseDetector):
         usual = may[inside | ~stands].max()
         if inside.sum() == 1 and held[inside].max() < fixed:  # quiet for once, or stuck: no reason to wait longer
             usual = min(usual, max(fixed, may[~stands].max()))
-        usual = max(usual, _LEARN_READINGS * step, pd.Timedelta(self.shortest).total_seconds())
+        shortest = pd.Timedelta(self.shortest).total_seconds()
+        usual = max(usual, _LEARN_READINGS * step, shortest)
+        if held[inside].max(initial=0.0) >= shortest:  # it can rest where it also moves, like a valve, and next time for longer
+            usual = max(usual, fixed)
         below, above = (may[stands & side].max(initial=0.0) for side in (value < low, value > high))
         return limits(usual, low, high, below, above)
 

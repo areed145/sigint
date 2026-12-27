@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
+import jsonschema
 import pytest
+import yaml
 
 from sigint.alarm_records import AlarmBook, AlarmRecord
 from sigint.alerts import Alert
-from sigint.relay_link import alert_payload
+from sigint.relay_link import alert_payload, kinds_path
 from sigint.setups import records_of
 
 LOW: dict[str, Any] = {"id": "low", "match": {"monitor": "limits:casing_p"}, "summary": "{name} is low", "response": "Look"}
@@ -39,17 +42,13 @@ def test_an_alert_whose_loss_nobody_said_has_none():
 
 
 def test_what_is_sent_fits_its_kind():
-    from relay import Envelope, Registry, Source
-
-    from sigint.relay_link import kinds_path
-
+    kinds = yaml.safe_load(Path(kinds_path(), "sigint.yaml").read_text())["kinds"]
+    [opened] = [k for k in kinds if k["kind"] == "sigint.alert.opened"]
+    schema = jsonschema.Draft202012Validator(opened["versions"][3])
     data = sent(book(value=90, unit="bbl/d"), "gl-07")
-    source = Source(service="sigint", site="northfield")
-    schemas = Registry.from_paths([kinds_path()])
-    schemas.check(Envelope(source=source, kind="sigint.alert.opened", schema=3, entities=["lt-1"], data=data))
-    with pytest.raises(ValueError):  # the schema knows it
-        wrong = data | {"loss": {"value": "90", "unit": "bbl/d"}}
-        schemas.check(Envelope(source=source, kind="sigint.alert.opened", schema=3, entities=["lt-1"], data=wrong))
+    schema.validate(data)
+    with pytest.raises(jsonschema.ValidationError):  # the schema knows it
+        schema.validate(data | {"loss": {"value": "90", "unit": "bbl/d"}})
 
 
 @pytest.mark.parametrize("loss", [
@@ -67,8 +66,6 @@ def test_a_site_counts_in_one_unit(tmp_path):
     rows = [LOW | {"loss": {"value": 90, "unit": "bbl/d"}}, LOW | {"id": "gas", "loss": {"value": 2, "unit": "MMscf/d"}}]
     with pytest.raises(ValueError, match="one unit"):
         records_of("northfield", {"records": rows})
-    import yaml
-
     (tmp_path / "alarms.yaml").write_text(yaml.safe_dump({"records": rows}))
     with pytest.raises(ValueError, match="one unit"):
         AlarmBook.load(str(tmp_path / "alarms.yaml"))

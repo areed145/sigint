@@ -486,6 +486,13 @@ one kind, such as a weather station with a temperature, a dew point and a feels-
 When Sigint first reads an asset it goes back a day or more, so it may find last night's cold spell or yesterday's open
 door. What had ended before the asset was watched is kept in the event log and not sent. What is still going is sent.
 
+## Which site an alert is about
+
+One Sigint can watch several sites. The subject of an alert, `sigint.<site>.alert.opened`, names the site where Sigint runs, and
+`data.site` names the site the alert is about, so that Dispatch pages the people of that one. It is the `site` of the asset's
+entry when that says one, else the site whose [setup](#a-sites-setup-over-the-api) brought the asset, else the one its tags begin
+with (`<site>/<ref>`), if that site has a setup. An alert that none of these says anything about has no `data.site`.
+
 ## Knock-on alarms
 
 One failure sets off others: a compressor trips, the header it feeds loses pressure, and every well on the header

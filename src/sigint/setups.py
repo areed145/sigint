@@ -256,13 +256,24 @@ def _extend(book: AlarmBook, setups: list[Setup], registry: AssetRegistry, chang
         a = registry.get(asset_id)
         return a.source.get("setup") if a is not None else None
 
+    sites = {s.site for s in setups if not s.site.startswith(ALARM)}
+
+    def site(asset_id: str, tags: list[str]) -> str | None:
+        """The asset's own site, else the one whose setup it came with, else the one its tags name (``<site>/<ref>``). That
+        one must have a setup, since other historians have a slash in their tags too."""
+        a = registry.get(asset_id)
+        if a is not None and (mine := a.source.get("site") or (own if (own := a.source.get("setup")) in sites else None)):
+            return str(mine)
+        named = {t.partition("/")[0] for t in tags if "/" in t}
+        return named.pop() if len(named) == 1 and named <= sites else None
+
     records = [r for r in book.records if r.setup is None]
     for s in setups:
         try:
             records += records_of(s.site, s.setup)
         except (TypeError, ValueError) as e:  # kept by another version: the other sites' alarms still have to go out
             log.error("the alarm records of %s are left out: %s", whose(s.site), e)
-    book.owner, book.records, book.words = owner, records, words_of(changes, owner)
+    book.owner, book.records, book.words, book.site = owner, records, words_of(changes, owner), site
     return book
 
 

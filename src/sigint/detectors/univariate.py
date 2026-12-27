@@ -286,19 +286,19 @@ class Flatline(BaseDetector):
         self.relative = relative
 
     def _changed(self, x: np.ndarray) -> np.ndarray:
-        """Where a value differs from the one before it, by more than an average of equal values can. The first always does."""
+        """Where a value differs from the one before it. The first always does."""
         tol = self.tolerance * (np.nanmedian(np.abs(x)) if self.relative else 1.0)
-        return np.concatenate([[True], np.abs(np.diff(x)) > np.maximum(tol, 1e-12 * np.abs(x[1:]))])
+        return np.concatenate([[True], np.abs(np.diff(x)) > tol])
 
     def held_since(self, X: pd.DataFrame) -> pd.DataFrame:
         """Per column, the first reading of the run it is in now, and nothing else: with these a monitor can tell how long
         a value has held without keeping every reading since."""
-        out = {}
+        out = X.iloc[:0]
         for c in X.columns:
-            v = pd.to_numeric(X[c], errors="coerce").dropna()
+            v = X[c].dropna()
             if len(v):
-                out[c] = v.iloc[[np.flatnonzero(self._changed(v.to_numpy(dtype=float)))[-1]]]
-        return pd.DataFrame(out)
+                out = out.combine_first(v.iloc[[np.flatnonzero(self._changed(v.to_numpy(dtype=float)))[-1]]].to_frame())
+        return out
 
     def _score_series(self, s: pd.Series) -> pd.Series:
         v = s.dropna()

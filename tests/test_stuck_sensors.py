@@ -42,9 +42,17 @@ def hours(t: pd.Timestamp) -> float:
     return (t - T0) / pd.Timedelta("1h")
 
 
-@pytest.mark.parametrize("kw", [{}, {"columns": ["a", "b"]}, {"resample": {"freq": "1min"}}])
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {},
+        {"columns": ["a"]},
+        {"resample": {"freq": "1min", "method": "last"}},
+        {"resample": {"freq": "1min", "method": "interpolate", "max_gap": "10min"}},
+    ],
+)
 def test_a_run_longer_than_the_context_is_found(kw: dict[str, Any]) -> None:
-    data = readings(14, a=(2, 12))
+    data = readings(14, a=(2, 12), **({"b": (1, 14)} if kw.get("columns") else {}))  # one that isn't asked about
     mon = Monitor("m", stuck(**kw), store=MemoryStore(), reset=True)
     when = found(mon, data)
     assert 8 <= hours(when[0]) <= 8.4
@@ -57,8 +65,8 @@ def test_what_is_kept_does_not_grow_with_the_run() -> None:
     data = readings(20, a=(2, 20), b=(3, 20))
     for t in pd.date_range(T0, data.index[-1], freq="1h"):
         mon.process(data[t : t + pd.Timedelta("1h")])
-        sizes.append(len(mon.state["tail"]))
-    assert max(sizes) <= 500 + 2
+        sizes.append((len(mon.state["tail"]), 0 if mon.state["held"] is None else len(mon.state["held"])))
+    assert max(t for t, _ in sizes) <= 500 and max(h for _, h in sizes) == 2
 
 
 def test_a_monitor_saved_before_is_helped_too() -> None:
@@ -98,3 +106,40 @@ def test_bad_values_and_gaps_do_not_end_a_run() -> None:
     data.iloc[600:620, 0] = "Bad"
     data = data.drop(data.index[900:1000])
     assert 8 <= hours(found(Monitor("m", stuck(), store=MemoryStore(), reset=True), data)[0]) <= 8.4
+
+
+@pytest.mark.parametrize("bad", ["Bad", np.nan])
+@pytest.mark.parametrize("fitted", [True, False])
+def test_only_bad_values_so_far(bad: Any, fitted: bool) -> None:
+    data = readings(20, a=(8, 18)).astype(object)
+    data.iloc[:700] = bad
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    if fitted:
+        mon.fit(data.iloc[:600])
+        data = data.iloc[600:]
+    assert 14 <= hours(found(mon, data)[0]) <= 14.4
+
+
+@pytest.mark.parametrize("every", [0, 2880])
+def test_a_tag_that_is_silent_or_slow_is_not_waited_for(every: int) -> None:
+    """Its last reading is far behind the others. One it no longer keeps readings of holds nothing back."""
+    data = readings(40)
+    slow = data["b"].copy()
+    data["b"] = np.nan
+    data.iloc[[5] if not every else range(0, len(data), every), 1] = slow.iloc[0]
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    waited = []
+    for t in pd.date_range(T0 + pd.Timedelta("30min"), data.index[-1], freq="30min"):
+        if mon.process(data[t - pd.Timedelta("30min") : t]).details["waiting_on"]:
+            waited.append(hours(t))
+    assert not [t for t in waited if 6 < t < 24 or 30 < t]
+
+
+def test_a_shadow_sees_as_far_back() -> None:
+    data = readings(14, a=(2, 12))
+    mon = Monitor("m", stuck(), store=MemoryStore(), reset=True)
+    mon.process(data[: T0 + pd.Timedelta("1h")])
+    mon.start_shadow(data[: T0 + pd.Timedelta("1h")])
+    assert found(mon, data[T0 + pd.Timedelta("1h") :])
+    shadow = mon.state["shadow"]
+    assert shadow["flagged"] == shadow["live_flagged"] > 0 and "error" not in shadow

@@ -94,7 +94,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A stuck-sensor check (`flatline`) finds a sensor that froze, however often it is read (#174). A monitor keeps 500 readings between runs, and the
+- A stuck-sensor check (`flatline`) finds a sensor that froze, also when it is read often (#174). A monitor keeps 500 readings between runs, and the
   check looked no further back: read every 30 s, a sensor that had to be still for 6 hours was never found. Monitors already saved are helped too.
 - Asking which alerts are open doesn't read every event Sigint has kept (#165). The ids of the open ones are kept beside the events (`events_open`),
   and put right from the events whenever those are all read, so a state store from before needs nothing done to it.

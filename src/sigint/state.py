@@ -540,6 +540,7 @@ class Monitor:
                 df = df[df.index + pd.Timedelta(self.pipeline.resample["freq"]) <= last_raw]
             self.state["watermark"] = df.index[-1] if len(df) else None
         self.state["tail"] = self._trim(raw, self.state["watermark"])
+        self._keep_held(df)
         self.state["drift"] = _drift_reference(self.pipeline, df)
         self.state["recent"] = None
         self.save()
@@ -716,6 +717,7 @@ class Monitor:
         if p.resample:  # only emit complete grid cells
             last_raw = raw.dropna(how="all").index.max()
             df = df[df.index + pd.Timedelta(p.resample["freq"]) <= last_raw]
+        whole = p.join_held(df, st.get("held"), wm)
         emit = df.index > wm if wm is not None else pd.Series(True, index=df.index).to_numpy()
         settle = st.get("settle")
         if settle is not None and len(df):
@@ -742,7 +744,7 @@ class Monitor:
         elif isinstance(det, StreamingDetector):
             res = p.detect_preprocessed(df.loc[emit_idx])  # state continues, no replay
         else:
-            full = p.detect_preprocessed(df)  # context from the tail, report only new points
+            full = p.detect_preprocessed(whole)  # context from the tail, report only new points
             res = DetectionResult(scores=full.scores.loc[emit_idx], flags=full.flags.loc[emit_idx],
                                   threshold=full.threshold)
             if "explain" in full.details and hasattr(full.details["explain"], "loc"):
@@ -776,8 +778,9 @@ class Monitor:
         res.details["late_points"] = n_late
         res.details["waiting_on"] = waiting
         if st.get("shadow") is not None and len(emit_idx):
-            res.details["shadow"] = self._shadow_step(raw, emit_idx, res)
+            res.details["shadow"] = self._shadow_step(raw, emit_idx, res, wm)
         st["tail"] = self._trim(raw, st["watermark"])
+        self._keep_held(whole)
         if owe is not None and (o := owe(res)) is not None:
             st["owed"] = [*self.owed, o]
         self.save()
@@ -835,13 +838,13 @@ class Monitor:
             self.save()
             return self.shadow_report()
 
-    def _shadow_step(self, raw: pd.DataFrame, emit_idx: pd.Index, live: DetectionResult) -> dict[str, Any]:
+    def _shadow_step(self, raw: pd.DataFrame, emit_idx: pd.Index, live: DetectionResult, wm: Any) -> dict[str, Any]:
         from .utils import to_events
 
         sh = self.state["shadow"]
         cand: Pipeline = sh["pipeline"]
         try:
-            cdf = cand.preprocess(raw)
+            cdf = cand.join_held(cand.preprocess(raw), self.state.get("held"), wm)
             lo, hi = emit_idx[0], emit_idx[-1]
             if isinstance(cand.detector, StreamingDetector):
                 r = cand.detect_preprocessed(cdf.loc[lo:hi])
@@ -1013,6 +1016,12 @@ class Monitor:
             start = min(start, pd.Timestamp(runs["start"].iloc[-1]))
         self.state["ev_carry"] = both.loc[start:].iloc[-max_carry:]
 
+    def _keep_held(self, df: pd.DataFrame) -> None:
+        """Keep when each value that hasn't changed since before the tail got there, for a detector that asks. Apart from the
+        tail, so that a tag that stopped sending isn't waited for."""
+        tail, wm = self.state["tail"], self.state["watermark"]
+        self.state["held"] = None if wm is None or not len(tail) else self.pipeline.held_since(df[df.index <= wm], tail.index[0])
+
     def _trim(self, raw: pd.DataFrame, wm: Any) -> pd.DataFrame:
         lb = self.state["lookback"]
         if wm is None:
@@ -1024,8 +1033,6 @@ class Monitor:
         else:
             ctx = upto[upto.index > upto.index.max() - pd.Timedelta(lb)] if len(upto) else upto
         parts = [ctx, keep_after]
-        if len(ctx) and (held := self.pipeline.held_since(upto, ctx.index[0])) is not None:
-            parts.insert(0, held)
         if self.pipeline.resample:
             # raw points around the next (not yet complete) grid cell
             parts.append(raw[raw.index >= wm - pd.Timedelta(self.pipeline.resample["freq"])])

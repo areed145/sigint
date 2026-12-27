@@ -880,7 +880,8 @@ class Historian:
         return pd.DataFrame({t: np.full(len(idx), self.value) for t in tags}, index=idx)
 
 
-def _silence(tmp_path, source: Historian, fake: GraphLattice | None = None) -> tuple[Any, list[tuple[str, str]], Any]:
+def _silence(tmp_path, source: Historian, fake: GraphLattice | None = None, **reads: str
+             ) -> tuple[Any, list[tuple[str, str]], Any]:
     from sigint.runner import Runner
 
     got: list[tuple[str, str]] = []
@@ -895,7 +896,7 @@ def _silence(tmp_path, source: Historian, fake: GraphLattice | None = None) -> t
     a.watched_since = pd.Timestamp("2026-12-20", tz="UTC").timestamp()
     la.registry.put(a)
     log = EventLog(make_store(f"sqlite:///{tmp_path}/s.db", namespace="events"), sinks=[Sink()])
-    r = Runner(la.registry, la.store, source, events=log, retries=0)
+    r = Runner(la.registry, la.store, source, events=log, retries=0, **reads)  # type: ignore[arg-type]
 
     def run(*hours: float) -> list[tuple[str, str]]:
         got.clear()
@@ -1757,6 +1758,50 @@ def test_a_cold_night_before_it_was_watched_is_not_sent(tmp_path):
     night = pd.to_datetime(["2026-12-19 20:00", "2026-12-19 21:00", "2026-12-19 22:00"], utc=True)
     src.read = lambda tags, start, end: pd.DataFrame({t: [50.0, 50.0, 68.0] for t in tags}, index=night)  # type: ignore
     assert run(0.5) == [] and [e.sent for e in log.all()] == [False]
+
+
+def _cold_spell(tmp_path, since: str, until: str, upto: str = "2026-12-20 00:20") -> tuple[Any, Any]:
+    """A house of ten days, cold from ``since`` until ``until``. It is watched from the 20th, and read two days at a time."""
+    run, _, log = _silence(tmp_path, src := Historian(), first_lookback="10D", max_window="2D", max_lookback="10D")
+    at = pd.date_range("2026-12-10", upto, freq="10min", tz="UTC")
+    cold = (at >= pd.Timestamp(since, tz="UTC")) & (at < pd.Timestamp(until, tz="UTC"))
+
+    def read(tags: list[str], start: Any, end: Any) -> pd.DataFrame:
+        got = (at >= start) & (at <= end)
+        return pd.DataFrame({t: [50.0 if c else 68.0 for c in cold[got]] for t in tags}, index=at[got])
+
+    src.read = read  # type: ignore[method-assign]
+    return run, log
+
+
+def test_trouble_that_a_read_of_the_past_cuts_in_two_is_not_sent_either(tmp_path):
+    run, log = _cold_spell(tmp_path, "2026-12-15 20:00", "2026-12-16 04:00")  # the pieces of the first read end at 00:20
+    assert run(0.34) == []
+    assert [(e.sent, e.open, e.held) for e in log.all() if e.monitor == "limits:temperature"] == [(False, False, False)]
+    assert run(0.4) == []
+
+
+def test_old_trouble_that_a_read_of_the_past_cuts_twice_is_not_sent(tmp_path):
+    run, log = _cold_spell(tmp_path, "2026-12-13 20:00", "2026-12-18 04:00")
+    assert run(0.34) == [] and [e.sent for e in log.all()] == [False]
+
+
+def test_old_trouble_that_is_still_on_is_sent_once(tmp_path):
+    run, log = _cold_spell(tmp_path, "2026-12-15 20:00", "2027-01-01")
+    assert run(0.34) == [("open", "limits:temperature")] and run(0.4) == []
+    [e] = [e for e in log.all() if e.monitor == "limits:temperature"]
+    assert e.sent and e.open and e.start.startswith("2026-12-15 20:00")
+
+
+def test_old_trouble_that_ended_since_it_was_watched_is_sent(tmp_path):
+    run, _ = _cold_spell(tmp_path, "2026-12-15 20:00", "2026-12-20 00:10")
+    assert run(0.34) == [("open", "limits:temperature"), ("close", "limits:temperature")]
+
+
+def test_trouble_that_a_sensor_ended_its_readings_with_is_sent(tmp_path):
+    run, log = _cold_spell(tmp_path, "2026-12-15 20:00", "2027-01-01", upto="2026-12-16 00:20")  # and nothing since
+    assert ("open", "limits:temperature") in run(0.34)
+    assert run(0.4) == [] and [(e.sent, e.open) for e in log.all() if e.monitor == "limits:temperature"] == [(True, True)]
 
 
 def test_one_sensor_of_a_device_that_has_several(tmp_path):

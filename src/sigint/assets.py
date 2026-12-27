@@ -659,11 +659,12 @@ def align_tz(data: pd.DataFrame, tz: str | None) -> pd.DataFrame:
 
 def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
               registry: AssetRegistry | None = None, events: Any = None, over_before: Any = None,
-              judge_held: bool = True) -> dict[str, Any]:
+              judge_held: bool = True, more: bool = False) -> dict[str, Any]:
     """Feed ``data`` to one asset's fitted monitors, record the run on the asset and return a summary row.
 
     With ``events`` (an :class:`~sigint.events.EventLog`) each monitor's events are added to the log. One that
-    was over before ``over_before`` is kept but not sent. ``judge_held=False`` leaves the limits that ``hold`` to the
+    was over before ``over_before`` is kept but not sent; ``more`` says that newer data follows.
+    ``judge_held=False`` leaves the limits that ``hold`` to the
     caller, who has more to read before :func:`check_held` can tell what lasted."""
     from .templates import AssetMonitor
 
@@ -712,7 +713,7 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
             if X.empty:
                 continue
         try:
-            res = mon.process(X, owe=partial(_owe, a, m, mon, X, events, present, raw, pairs.get(m.name), over_before)
+            res = mon.process(X, owe=partial(_owe, a, m, mon, X, events, present, raw, pairs.get(m.name), over_before, more)
                               if events is not None else None)
             if events is not None:
                 mon.settle_owed(events.commit, events.send)
@@ -739,7 +740,7 @@ def run_asset(a: Asset, data: pd.DataFrame, monitor_store: StateStore,
 
 
 def _owe(a: Asset, m: MonitorEntry, mon: Monitor, X: pd.DataFrame, events: Any, present: list[str], raw: pd.DataFrame,
-         paired: str | None, over_before: Any, res: Any) -> str | None:
+         paired: str | None, over_before: Any, more: bool, res: Any) -> str | None:
     """What a monitor's result changes in the event log, saved with the monitor until the log has it."""
     if not len(res.scores):
         return None
@@ -748,7 +749,7 @@ def _owe(a: Asset, m: MonitorEntry, mon: Monitor, X: pd.DataFrame, events: Any, 
                          through=through, notify=not (a.trial or res.details.get("provisional")), entity=a.entity,
                          asset_name=a.name, upstream=a.upstream, paired=paired,
                          time_to_threshold=getattr(mon.pipeline.detector, "time_to_threshold", None),
-                         over_before=over_before, reading=_past_limit(a, m, X, through), plan=True)
+                         over_before=over_before, more=more, reading=_past_limit(a, m, X, through), plan=True)
 
 
 def settle_owed(a: Asset, monitor_store: StateStore, events: Any) -> dict[str, str]:

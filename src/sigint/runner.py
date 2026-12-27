@@ -450,7 +450,8 @@ class Runner:
             if data is None or data.empty or not data.notna().any().any():
                 continue
             data = _utc(data).dropna(how="all")
-            r = run_asset(a, data, self.store, events=self.events, over_before=watched, judge_held=False)
+            r = run_asset(a, data, self.store, events=self.events, over_before=watched, judge_held=False,
+                          more=end < windows[-1][1])
             if said := [t for t in held if t in data.columns]:
                 heard.append(data[said])
             row["ran"] = max(row["ran"], r["ran"])  # monitors run, not monitor-windows

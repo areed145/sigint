@@ -83,6 +83,7 @@ class EventRecord:
     root_entity: str | None = None  # the Lattice id that event is about
     same_as: str | None = None  # the event that is this same alarm, seen another way
     sent: bool = True  # False: a provisional monitor's event or a trial's, kept but not sent to the sinks
+    catching_up: bool = False  # on where a read of the past was cut, before anyone watched: told only if it lasted
     stale_since: str | None = None  # while open: its site has been quiet since then, so nobody knows if it still holds
 
     time_to_threshold_s: float | None = None  # a forecast's, as of the last run that extended it
@@ -490,13 +491,14 @@ class EventLog:
                upstream: list[str] | None = None,
                time_to_threshold: float | None = None, paired: str | None = None,
                over_before: Any = None, heard: Any = None,
-               reading: dict[str, Any] | None = None, plan: bool = False) -> Any:
+               reading: dict[str, Any] | None = None, more: bool = False, plan: bool = False) -> Any:
         """Add one monitor's events from one run. ``through`` is the last timestamp scored: an event that reaches
         it is left open. ``upstream`` is the Lattice ids whose failure reaches this asset: an event that opens while
         one of them is alerting is marked as its consequence (:func:`root_of`). ``time_to_threshold`` is a forecast's
         seconds left at ``through``, kept on the event while it is open. ``paired`` is the asset's other monitor of the
         same threshold, a limit's forecast or a forecast's limit. A new event that ended before ``over_before`` (when
-        the asset was first watched) is kept but not sent: nobody has to hear of what was over by then. ``heard`` is the
+        the asset was first watched) is kept but not sent: nobody has to hear of what was over by then. With
+        ``more`` of the past still to read, one that is on at ``through`` before then waits to be told. ``heard`` is the
         last reading, for an event that is carried on past it: only a newer one ends its staleness. ``reading`` is a limit's
         newest reading, when that is past it, kept on the event while it is open. Returns the transitions,
         ``("open" | "escalate" | "close", record)``, already sent to the sinks (unless ``notify`` is False: a
@@ -520,6 +522,7 @@ class EventLog:
                     peak = 0.0 if not np.isfinite(peak) else peak
                     seen = e["conditions"] if isinstance(e.get("conditions"), list) else None
                     still = through_t is not None and end >= through_t
+                    old = over_t is not None and end < over_t and (more or not still)
                     if last is not None and (last.open or start - _ts(last.end) <= self.merge_gap) \
                             and start >= _ts(last.start):
                         rec, before = last, last.severity
@@ -536,6 +539,19 @@ class EventLog:
                         rec.reading = _continued(reading, rec.reading if was_open else None, start) if still else None
                         if rec.stale_since and (end if heard is None else _ts(heard)) > _ts(rec.stale_since):
                             rec.stale_since = None  # newer readings arrived, whatever the site's Relay says
+                        waited, rec.catching_up = rec.catching_up, False
+                        if old and notify and not rec.sent and not rec.held:  # nobody was told, and it still isn't news
+                            rec.catching_up = still
+                            changed[rec.id] = rec
+                            continue
+                        if waited:
+                            rec.suppressed = self._held_by(rec, _ts(rec.start), end, notify)
+                            if rec.suppressed is None:
+                                self._mark_twin(rec, every)
+                                out += [("open", rec)] if still else [("open", rec), ("close", rec)]
+                                rec.sent = notify
+                            changed[rec.id] = rec
+                            continue
                         if rec.held:
                             why = self._held_by(rec, start, end, notify, was_open)
                             if why is not None:  # and so nobody hears what became of it
@@ -576,10 +592,12 @@ class EventLog:
                         if (root := root_of(rec, every, upstream or [], self._raised, paired)) is not None:
                             rec.consequence_of, rec.root_entity = root
                         self._mark_twin(rec, every)
-                        if not still and over_t is not None and end < over_t:
+                        if old and not still:
                             rec.sent = False
                         elif (why := self._held_by(rec, start, end, notify)) is not None:
                             rec.suppressed, rec.sent = why, False
+                        elif old:
+                            rec.catching_up, rec.sent = notify, False
                         else:
                             out.append(("open", rec))
                             if not still:
@@ -590,8 +608,9 @@ class EventLog:
                     last = rec
                 if not rows and last is not None and last.open and through_t is not None:
                     last.open, last.stale_since, last.reading = False, None, None  # a whole run without flags closes it
+                    waited, last.catching_up = last.catching_up, False
                     changed[last.id] = last
-                    if not last.held:
+                    if not last.held and not waited:
                         out.append(("close", last))
                 if plan:
                     return json.dumps({"records": [r.to_dict() for r in changed.values()],
@@ -670,12 +689,13 @@ class EventLog:
 
     def releasable(self) -> list[EventRecord]:
         """The events that were held back and shouldn't be: open ones whose alarm applies now, because the mode changed or the
-        alarm did, and any that went on in a mode it does apply in, which wasn't known then."""
+        alarm did, and any that went on in a mode it does apply in, which wasn't known then. And those still on when all there
+        is of the past was read."""
         with self._index.lock:
             briefs = self._fresh_index()
             last = self._index.last_of(briefs)
             recs = self._read([i for i, b in briefs.items() if b.held or b.open or i in last])
-        return [r for r in recs if r.held and (self._applies_now(r) or self._wrongly_held(r))]
+        return [r for r in recs if (r.catching_up and r.open) or (r.held and (self._applies_now(r) or self._wrongly_held(r)))]
 
     def _applies_now(self, r: EventRecord) -> bool:
         return r.open and (self.hold is None or self.hold(r, None, None) is None)
@@ -699,7 +719,12 @@ class EventLog:
                     continue
                 # the other may have been held back too, and told just before
                 self._mark_twin(rec, self._relevant(rec.asset, rec.monitor, [], _ts(rec.start)))
-                rec.told(_now())
+                if rec.catching_up:
+                    rec.catching_up = False
+                    rec.suppressed = self._held_by(rec, _ts(rec.start), _ts(rec.end), True)
+                    rec.sent = rec.suppressed is None
+                else:
+                    rec.told(_now())
                 self.put(rec)
             out.append(rec)
             if rec.sent:

@@ -63,8 +63,9 @@ def sink(broker, tmp_path):
 
 def _alert(i: str, tr: str = "open", **kw: Any) -> Alert:
     base: dict[str, Any] = {"id": i, "asset": "kitchen", "detection": "limits:temperature", "transition": tr,
-                            "severity": "warning", "start": "2026-12-20 00:00:00", "end": None, "peak_score": 1.5, "threshold": 0.5,
-                            "message": "cold", "details": {"asset": "kitchen", "monitor": "limits:temperature", "entities": ["lt-1"]}}
+                            "severity": "warning", "start": "2026-12-20 00:00:00", "end": None, "peak_score": 1.5,
+                            "threshold": 0.5, "message": "cold",
+                            "details": {"asset": "kitchen", "monitor": "limits:temperature", "entities": ["lt-1"]}}
     return Alert(**base | kw)
 
 

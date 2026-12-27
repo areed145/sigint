@@ -100,6 +100,33 @@ def test_one_that_opens_again_does_not_name_what_came_and_went_meanwhile():
     assert again.open and (again.same_as, again.consequence_of) == (None, None)  # a low well of its own
 
 
+def test_one_that_opens_again_alone_loses_its_mark():
+    x = Log()
+    trip, speed = x.see("unit", "trip", 5, 10), x.see("unit", "speed", 5, 10)
+    assert speed.same_as == trip.id
+    x.see("unit", "trip", 5, 10, through=30)
+    x.see("unit", "speed", 5, 10, through=30)
+    again = x.see("unit", "speed", 40, 45)
+    assert again.open and (again.same_as, again.consequence_of, again.root_entity) == (None, None, None)
+
+
+@pytest.mark.parametrize("told_by", ["a run", "a release"])
+def test_one_that_opens_again_while_held_does_not_name_what_came_and_went(told_by):
+    x = Log()
+    x.see("well", "casing_p", 0, 2, through=5)
+    x.see("well", "low_alarm", 20, 22, through=30)
+    x.log.hold = lambda e, s, t: {"mode": "workover", "since": str(T0)}
+    low = x.see("well", "casing_p", 40, 45)
+    assert low.held
+    x.log.hold = None
+    if told_by == "a run":
+        low = x.see("well", "casing_p", 45, 50)
+    else:
+        x.log.release("well")
+        low = x.log.get(low.id)
+    assert low.open and not low.held and low.same_as is None and "again" not in low.suppressed
+
+
 def test_a_pattern_that_covers_two_sensors_does_not_make_them_one_alarm():
     x = Log([OTHER])
     x.see("unit", "fridge", 0, 10)

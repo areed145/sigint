@@ -86,7 +86,7 @@ class EventRecord:
     time_to_threshold_s: float | None = None  # a forecast's, as of the last run that extended it
     reading: dict[str, Any] | None = None  # a limit's: the newest reading past it, as of the last run that extended it
     # the mode that held it back and since when; the modes its alarm is for (``only``), and when it went on (``spans``), each
-    # with those modes, to judge it again by; ``until`` once it was told
+    # with those modes, to judge it again by; when it opened ``again``, if it had closed; ``until`` once it was told
     suppressed: dict[str, Any] | None = None
     conditions: list[dict[str, Any]] | None = None  # of joined conditions, each as it was when the whole was last seen true
     close_reason: str | None = None  # why it closed, when that isn't because the readings cleared: REMOVED
@@ -106,6 +106,7 @@ class EventRecord:
         assert self.suppressed is not None
         self.sent = self.sent or not self.suppressed.pop("silent", False)
         self.suppressed.pop("spans", None)
+        self.suppressed.pop("again", None)
         self.suppressed["until"] = now
 
     @property
@@ -362,11 +363,11 @@ class EventLog:
                         if rec.held:
                             why = self._held_by(rec, start, end, notify, was_open)
                             if why is not None:  # and so nobody hears what became of it
-                                rec.suppressed = why
+                                rec.suppressed = why | ({} if was_open else {"again": str(start)})
                             else:
+                                self._mark_twin(rec, every, None if was_open else start)
                                 rec.suppressed = {**(rec.suppressed or {}), "silent": not notify}
                                 rec.told(_now())
-                                self._mark_twin(rec, every)
                                 out += [("open", rec)] if still else [("open", rec), ("close", rec)]
                             changed[rec.id] = rec
                             continue
@@ -375,6 +376,8 @@ class EventLog:
                             if rec.suppressed is None:
                                 self._mark_twin(rec, every, start)  # the other may have opened while this one was closed
                                 out.append(("open", rec))  # whoever was told it closed has to hear that it is back
+                            else:
+                                rec.suppressed["again"] = str(start)
                         elif severity_rank(rec.severity) > severity_rank(before):
                             out.append(("escalate", rec))
                         if was_open and not still:
@@ -483,7 +486,8 @@ class EventLog:
                 spans[-1] = [min(spans[-1][0], span[0], key=_ts), max(spans[-1][1], span[1], key=_ts), only]
             else:
                 spans = [*spans[-_SPANS + 1:], [*span, only]]
-        return why | ({"spans": spans} if spans else {}) | ({} if notify else {"silent": True})
+        kept = {k: v for k, v in (("spans", spans), ("again", was.get("again"))) if v}
+        return why | kept | ({} if notify else {"silent": True})
 
     def releasable(self) -> list[EventRecord]:
         """The events that were held back and shouldn't be: open ones whose alarm applies now, because the mode changed or the
@@ -510,8 +514,8 @@ class EventLog:
                 rec = self.get(r.id)  # a person may have labeled it meanwhile
                 if rec is None:
                     continue
-                rec.told(_now())
                 self._mark_twin(rec, self.all())  # the other may have been held back too, and told just before
+                rec.told(_now())
                 self.put(rec)
             out.append(rec)
             if rec.sent:
@@ -592,7 +596,12 @@ class EventLog:
 
     def _mark_twin(self, rec: EventRecord, events: list[EventRecord], since: Any = None) -> None:
         """Mark an event that is about to be told as the same alarm as one that was. What set that one off set this one
-        off, whatever has failed upstream since."""
+        off, whatever has failed upstream since. One that opens again (``since``) is judged afresh."""
+        if rec.same_as is not None:
+            rec.same_as = rec.consequence_of = rec.root_entity = None
+        if rec.held:
+            since = since or (rec.suppressed or {}).get("again")
+
         def same(e: EventRecord) -> bool:
             record = self.record_of(rec)  # read only when there is something to compare
             return record is not None and record.same_alarm(rec.monitor, e.monitor) and self.record_of(e) is record

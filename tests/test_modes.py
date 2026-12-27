@@ -756,6 +756,54 @@ def test_what_a_thing_is_part_of_comes_from_every_hierarchy_nearest_first():
     assert la.within("lt-gl-12", got) == []  # a Lattice from before hierarchies
 
 
+def test_the_modes_an_alarm_on_a_sensor_would_go_by_are_the_nearest_things(state, monkeypatch):
+    from urllib.error import HTTPError, URLError
+
+    from fastapi.testclient import TestClient
+
+    from sigint.headless import build
+
+    monkeypatch.delenv("SIGINT_API_KEY", raising=False)
+    names = {"lt-c": "Casing", "lt-gl12": "GL-12", "lt-field": "Field"}
+    paths = {"lt-c": ["lt-field", "lt-gl12", "lt-c"], "lt-gl12": ["lt-field", "lt-gl12"], "lt-field": ["lt-field"]}
+
+    def lattice(url: str) -> Any:
+        if url.endswith("/hierarchies"):
+            return {"hierarchies": [{"name": "places"}]}
+        eid = next((e for e in names if e in url), None)
+        if eid is None:
+            raise HTTPError(url, 404, "no", None, None)  # type: ignore[arg-type]
+        if "/hierarchies/" in url:
+            return {"paths": [[{"id": e, "name": names[e]} for e in paths[eid]]]}
+        if "/neighbors" in url:
+            return {"entities": [], "relations": []}
+        return {"id": eid, "name": names[eid], "attributes": {}, "members": []}
+
+    h = build(state)
+    h.ops.setups.fetch = lattice
+    c = TestClient(h.app)
+    assert c.get("/ops/modes/things?entity=lt-c").json() == []
+    h.ops.setups.modes.now = lambda: T
+    h.ops.setups.modes.put(_well("producing", names=["day", "night", "producing"], entity="lt-field"))
+    h.ops.setups.modes.put(_well("workover"))
+    got = c.get("/ops/modes/things?entity=lt-c").json()
+    assert [(m["entity"], m["name"], m["mode"], m["modes"]) for m in got] == [
+        ("lt-gl12", "GL-12", "workover", ["producing", "workover"])
+    ]
+    assert c.get("/ops/modes/things?entity=lt-gl12").json() == got  # its own comes first
+    assert [m["name"] for m in c.get("/ops/modes/things?entity=lt-field").json()] == ["Field"]
+    assert len(c.get("/ops/modes/things").json()) == 2
+    h.ops.setups.modes.put(_well("on", names=[], entity="lt-c"))  # nothing to offer: it doesn't say its names
+    assert c.get("/ops/modes/things?entity=lt-c").json() == got
+    assert c.get("/ops/modes/things?entity=lt-none").status_code == 404
+
+    def away(url: str) -> Any:
+        raise URLError("away")
+
+    h.ops.setups.fetch = away
+    assert c.get("/ops/modes/things?entity=lt-c").status_code >= 500
+
+
 def test_what_another_thing_was_part_of_is_not_kept(state):
     from test_setups import _down
 

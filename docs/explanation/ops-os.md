@@ -561,7 +561,7 @@ it (`relay.<hub>.entity_mode.changed`). An alarm goes by the nearest mode: its o
 Lattice's hierarchies, else its site's. A mode that hasn't all the names a record lists is passed over unless it is
 one of them now, so a list of `[away]` still
 goes by the house, whatever mode a room in it has. `suppressed` then says whose mode it was, as `entity` and `of`, and
-`GET /ops/modes/things` lists them. Sigint reads what things are part of at each sync, and keeps it while Lattice is away.
+`GET /ops/modes/things` lists them, and with `?entity=` gives the nearest to one thing. Sigint reads what things are part of at each sync, and keeps it while Lattice is away.
 
 - **Of two things as near, neither silences what the other doesn't.** A well on two routes is held back only when both routes' modes do,
   if both have the names. The well's own mode, or one nearer, goes first.

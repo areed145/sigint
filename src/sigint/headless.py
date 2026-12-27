@@ -46,10 +46,23 @@ class Headless:
     ops: Any = None
     error: str | None = None
     lattice: Any = None  # a LatticeAssets, when assets come from Lattice (Ops OS)
+    settle: float = 2.0  # seconds from the first word of a change in Lattice to reading it: a thing goes with its parts
+    _changed: threading.Event = field(default_factory=threading.Event)
+    _maybe: threading.Event = field(default_factory=threading.Event)
+    pause: float = 60.0  # seconds between reads for what is only new in Lattice: an asset can stay gone for good
+    _syncing: threading.Lock = field(default_factory=threading.Lock)
 
     def sync_assets(self, due_only: bool = False) -> list[dict] | None:
         """Bring the Lattice assets in, the file's, each setup's and each alarm's (no-op without them). Never
         raises: the scheduler keeps the last good set."""
+        if not self._syncing.acquire(blocking=not due_only):  # they are being read now, and a run doesn't wait for that
+            return None
+        try:
+            return self._sync(due_only)
+        finally:
+            self._syncing.release()
+
+    def _sync(self, due_only: bool) -> list[dict] | None:
         if self.ops is not None:
             from .single_alarms import whose
 
@@ -70,6 +83,35 @@ class Headless:
             logging.getLogger("sigint.lattice").warning("lattice asset sync failed: %s", e)
             self.lattice.last_sync = time.time()
             return None
+
+    def reread(self, sure: bool = True) -> None:
+        """Something was retired in Lattice, or is back: read the assets again soon. Unless ``sure``, something else changed
+        there, and they are read only if one of them misses what it watches. Returns at once."""
+        (self._changed if sure else self._maybe).set()
+
+    def _misses(self) -> bool:
+        return any(a.dropped or a.lost for a in self.runner.registry.all())
+
+    def _reread(self) -> None:
+        """Read the assets again each time :meth:`reread` asks, and close the alerts of what is gone: whoever retired a thing
+        shouldn't hear of it for as long as ``refresh`` is."""
+        last = float("-inf")
+        while not self.stop.is_set():
+            sure = self._changed.wait(1.0)
+            if not sure and not (self._maybe.is_set() and time.monotonic() - last >= self.pause):
+                continue
+            self.stop.wait(self.settle)
+            sure = sure or self._changed.is_set()  # one was retired meanwhile
+            self._changed.clear()  # before reading: what changes from here on is read again
+            self._maybe.clear()
+            try:
+                if not sure and not self._misses():
+                    continue
+                last = last if sure else time.monotonic()
+                self.sync_assets()
+                self.runner.close_unwatched()
+            except Exception as e:  # the state store is busy: the next scheduled run does it
+                logging.getLogger("sigint.lattice").warning("the assets couldn't be read again: %s", e)
 
     def start(self, max_runs: int | None = None, on_run: Any = None) -> None:
         """Start the scheduler in a background thread (no-op without a source)."""
@@ -96,6 +138,7 @@ class Headless:
 
         self.thread = threading.Thread(target=body, name="sigint-scheduler", daemon=True)
         self.thread.start()
+        threading.Thread(target=self._reread, name="sigint-reread", daemon=True).start()
 
     def close(self) -> None:
         self.stop.set()
@@ -176,6 +219,7 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
         listen_for_labels(h.runner.events.sinks, h.ops)
         watch_sites(h.runner.events, h.runner.registry)
         watch_modes(h.runner)
+        watch_things(h.runner.events.sinks, h.reread)
     app.state.headless = h
     app.state.ops = h.ops
     app.include_router(ops_router(h.ops))
@@ -305,6 +349,38 @@ def watch_modes(runner: Any, again: float = 30.0) -> int:
                     log.info("not hearing of %s, will try again: %s", what, e)
                     threading.Thread(target=keep_trying, args=(s, watch, what, again), name="sigint-modes", daemon=True).start()
             n += heard == 2
+    return n
+
+
+def watch_things(sinks: Any, changed: Any, again: float = 30.0) -> int:
+    """Call ``changed()`` when Lattice says on Relay that a thing was retired or is back (relay#381). Where that can't be heard
+    yet it is tried ``again``; until then the assets are read every ``refresh``, as they are anyway. Returns how many
+    sinks it is heard from at once."""
+    from .relay_link import RelaySink
+
+    log = logging.getLogger("sigint.lattice")
+
+    def keep_trying(sink: Any) -> None:
+        wait = again
+        while not sink.stopped.wait(wait):
+            try:
+                sink.watch_things(changed)
+                log.info("hearing of what is retired in Lattice now")
+                changed(True)  # it may have missed one
+                return
+            except Exception as e:
+                log.debug("still not hearing of what is retired in Lattice: %s", e)
+                wait = min(wait * 2, 600.0)
+
+    n = 0
+    for s in sinks or []:
+        if isinstance(s, RelaySink):
+            try:
+                s.watch_things(changed)
+                n += 1
+            except Exception as e:  # Relay is down at start, or carries nothing of Lattice's
+                log.info("not hearing of what is retired in Lattice, will try again: %s", e)
+                threading.Thread(target=keep_trying, args=(s,), name="sigint-things", daemon=True).start()
     return n
 
 

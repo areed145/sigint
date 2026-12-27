@@ -55,7 +55,9 @@ marks with ``impact``), read at sync and kept, so an alarm can be marked as the 
 Lattice is out of reach (:func:`sigint.events.root_of`).
 
 Sync is idempotent: an asset whose tags and limits are unchanged keeps its monitors' state; a change refits them.
-Assets Lattice no longer knows are paused, never deleted, so their history stays.
+Assets Lattice no longer knows are paused, never deleted, so their history stays, and their open alerts close with the reason
+``retired``. When Lattice says on Relay that something was retired, or is back, ``sigint serve`` reads the assets again within
+seconds and not at the next ``refresh`` (relay#381).
 
     sigint lattice-sync assets.yaml            # once, and print what changed
     sigint serve --source ... --lattice-assets assets.yaml    # at start, then every ``refresh``
@@ -335,6 +337,37 @@ class LatticeAssets:
         hits = self._api("/lookup", ref=ref).get("entities") or []
         return hits[0] if len(hits) == 1 else None
 
+    def gone(self, entity_id: str) -> bool:
+        """Whether Lattice says that it retired an id. One it never had isn't gone: that is another Lattice, or one restored
+        from before, and pausing for it would end every alarm at once. Nor is one it can't be asked about."""
+        return self._whether(entity_id) == "retired"
+
+    def _whether(self, entity_id: str) -> str | None:
+        """``there``, ``retired``, or ``unknown`` for an id that Lattice never had. None when it can't be asked."""
+        try:
+            self._api(f"/entities/{urllib.parse.quote(entity_id)}")  # one that was merged is what it was merged into
+            return "there"
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                why = e.read().decode(errors="replace")
+                if f"{entity_id} was retired" in why:
+                    return "retired"
+                return "unknown" if f"no entity {entity_id}" in why else None
+            log.warning("Lattice didn't say whether %s is still there: %s", entity_id, e)
+        except Exception as e:
+            log.warning("Lattice didn't say whether %s is still there: %s", entity_id, e)
+        return None
+
+    def _lost(self, old: Asset | None, roles: list[str]) -> list[str]:
+        """Of the roles that have no sensor now, those whose sensor Lattice no longer has, not only elsewhere."""
+        if old is None:
+            return []
+
+        def gone(tag: str) -> bool:  # when Lattice can't say, the asset stays as it was until the next sync
+            return not self._api("/lookup", ref=f"{self.cfg.tag_scheme}={tag}")["entities"]
+
+        return [r for r in roles if r in old.lost or (r in old.tags and gone(old.tags[r]))]
+
     def _tag(self, full: dict[str, Any]) -> str | None:
         """The name the historian uses for an entity, if it has one."""
         ids = (x for m in full.get("members") or [] for x in m.get("identifiers") or [])
@@ -544,6 +577,10 @@ class LatticeAssets:
                     seen.add(row["asset"])
                     listed.add(row["entity"])
                 except Exception as e:  # one asset that can't be read must not stop the rest
+                    if isinstance(e, urllib.error.HTTPError) and e.code == 404 and self.gone(str(eid)):
+                        note = "Lattice no longer has it"
+                        rows.append({"entity": str(eid) if sel else ref, "result": "not found", "note": note})
+                        continue
                     busy = isinstance(e, TimeoutError) and str(e).startswith(BUSY)
                     rows.append(
                         {
@@ -560,10 +597,23 @@ class LatticeAssets:
                     elif sel:  # it may have moved here from another site's select, which hasn't let go of it
                         retry = True
         whole = not failed and not self.again  # every entry was read and applied, so what is missing is gone
+        asked = {ref_of(s) for s in self.cfg.assets}
+        read = {t for i in seen if (x := self.registry.get(i)) is not None for t in x.tags.values()}
         for a in self.registry.all():  # Lattice dropped it, or it left the config: pause, keep its history
             if self._mine(a) and a.id not in seen and not a.dropped and whole:
-                self.registry.set_status(a.id, "paused", dropped=True)
-                rows.append({"asset": a.id, "entity": a.entity, "result": "paused", "note": "no longer in Lattice or the config"})
+                state = self._whether(str(a.entity)) if a.entity else None
+                if a.entity and state in (None, "unknown") and a.source.get("ref") in asked \
+                        and not (a.tags and set(a.tags.values()) <= read):
+                    # Lattice was rebuilt and may not have it yet, or can't be asked. Unless others read all of its tags now
+                    why = "never had it: was it rebuilt, or restored from before?" if state else "didn't say whether it is gone"
+                    note = f"still watched, though Lattice has nothing that fits. It {why}"
+                    rows.append({"asset": a.id, "entity": a.entity, "result": "error", "note": note})
+                    failed = True
+                    continue
+                retired = state == "retired"
+                self.registry.set_status(a.id, "paused", dropped=True, retired=retired)
+                note = "retired in Lattice" if retired else "no longer in Lattice or the config"
+                rows.append({"asset": a.id, "entity": a.entity, "result": "paused", "note": note})
         self.tries = self.tries + 1 if failed else 0
         self.waits = self.waits + 1 if retry else 0
         self.last_sync, self.last = time.time(), rows
@@ -753,6 +803,7 @@ class LatticeAssets:
         asset_id, eid, tags = a.id, str(a.entity), a.tags
         old = self.registry.get(asset_id)
         a.watched_since = time.time()
+        a.lost = self._lost(old, [*missing, *unread])
         if old is not None:
             if old.tags == tags:
                 a.watched_since = old.watched_since

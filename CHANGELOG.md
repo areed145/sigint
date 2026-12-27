@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- What is retired in Lattice stops being watched within seconds (areed145/relay#381). `sigint serve` reads its assets again when Relay
+  says a thing is retired or back, and the open alerts of an asset or sensor that is retired close with `reason: retired`. An asset named by its
+  Lattice id is paused too when that id is retired; before, it was watched on.
 - An alarm record can say what is lost while its alarm stands: `loss`, a number and a unit that the site chooses, with `each` for the assets
   that aren't like the rest (areed145/relay#350). `sigint.alert.opened` carries it. It never changes the priority.
 - One alarm that is seen two ways, by a limit here and by the site's control system, is one alarm (areed145/relay#347). List both under

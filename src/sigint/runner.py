@@ -446,7 +446,7 @@ class Runner:
         row["cursor"] = a.cursor
         latest = self.registry.get(a.id)  # keep a status change made while this asset was running
         if latest is not None:
-            a.status, a.dropped, a.held = latest.status, latest.dropped, latest.held
+            a.status, a.dropped, a.retired, a.held = latest.status, latest.dropped, latest.retired, latest.held
             set_to = {m.monitor_id: m.threshold for m in latest.monitors}
             for m in a.monitors:  # nor does a run change these
                 m.threshold = set_to.get(m.monitor_id, m.threshold)
@@ -537,7 +537,7 @@ class Runner:
         Never raises for a single asset's failure."""
         t0 = time.perf_counter()
         now = _aware(now) if now is not None else pd.Timestamp.now(tz="UTC")
-        self._close_unwatched(ids)
+        self.close_unwatched(ids)
         todo = [[a.id for a in level] for level in upstream_first(
             [a for a in self.registry.all() if (ids is None or a.id in ids) and runnable(a, self.include_review)])]
         rows: list[dict[str, Any]] = []
@@ -562,7 +562,7 @@ class Runner:
         self._log(rep)
         return rep
 
-    def _close_unwatched(self, ids: list[str] | None = None) -> None:
+    def close_unwatched(self, ids: list[str] | None = None) -> None:
         """Close the open events of monitors that are gone: removed from their asset, or with it, or on an asset that
         left Lattice or the config. One that a person paused keeps its events. Done here, not where a monitor is
         removed, because the runner has the sinks, and whatever removed it (a sync, the API, the console, another
@@ -575,8 +575,10 @@ class Runner:
                     if not ok:  # it is running elsewhere, maybe with the monitor still there: next run
                         continue
                     a = self.registry.get(asset_id)
-                    for r in self.events.close_unwatched(asset_id, a.watching() if a is not None else set()):
-                        log.info("closed %s: %s no longer has the monitor %s", r.id, r.asset, r.monitor)
+                    watching, gone = (a.watching(), a.was_retired) if a is not None else (set(), lambda monitor: False)
+                    for r in self.events.close_unwatched(asset_id, watching, gone):
+                        why = f"lost what {r.monitor} watched" if gone(r.monitor) else f"no longer has the monitor {r.monitor}"
+                        log.info("closed %s: %s %s", r.id, r.asset, why)
         except Exception as e:  # never fail the run for it
             log.warning("could not close the events of removed monitors: %s", e)
 

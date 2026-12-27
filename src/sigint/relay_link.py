@@ -35,6 +35,9 @@ was true when the site was last heard, not what is true now.
 It also says which operating mode a site is in (``relay.<hub>.mode.changed``), and an alarm that doesn't apply in it is kept and
 not sent (:mod:`sigint.modes`).
 
+Lattice says there when a thing was retired (``lattice.<site>.entity.retired``), and when one is back. Sigint then reads its
+assets from Lattice again, so that it stops watching what is gone and closes its alerts (relay#381).
+
 As a sink URL (``--sink`` or ``SIGINT_SINKS``)::
 
     relay+nats://hub:4222?site=lake                   # user and password from SIGINT_NATS_USER / SIGINT_NATS_PASSWORD
@@ -67,6 +70,7 @@ MAX_BYTES = 1_000_000  # NATS takes 1 MiB with the headers, and drops the connec
 TRIAGED = "work.*.case.triaged"
 SITES = "relay.*.site.*"
 MODES = "relay.*.mode.changed"
+THINGS = "lattice.*.entity.*"
 THING_MODES = "relay.*.entity_mode.changed"
 
 
@@ -501,6 +505,19 @@ class RelaySink:
     def watch_thing_modes(self, changed: Callable[[dict[str, Any]], Any]) -> None:
         """The same with each ``relay.entity_mode.changed``. Apart, since a hub from before relay#344 has none."""
         self._watch_modes(THING_MODES, "thing-modes", changed)
+
+    def watch_things(self, changed: Callable[[bool], Any]) -> None:
+        """Call ``changed(True)`` when Lattice retires a thing or has a retired one back, and ``changed(False)`` when it says
+        that one is new, merged or split. That matters only to who misses something, such as a sensor's replacement."""
+
+        async def on(env: Any) -> None:
+            data = env.data if isinstance(env.data, dict) else {}
+            if env.kind == "lattice.entity.retired" or (env.kind == "lattice.entity.minted" and data.get("returned")):
+                changed(True)
+            else:
+                changed(False)
+
+        self.link.run(self.link.consume(THINGS, f"sigint-things-{self.link.site}", on))
 
     def _watch_modes(self, subject: str, name: str, changed: Callable[[dict[str, Any]], Any]) -> None:
         async def on(env: Any) -> None:

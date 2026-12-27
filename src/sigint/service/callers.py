@@ -13,14 +13,11 @@ key, everything is open and names are taken as given.
 
 from __future__ import annotations
 
-import hmac
 import http.client
 import json
 import logging
 import os
 import re
-import threading
-import time
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -31,14 +28,9 @@ from typing import Annotated, Any
 from fastapi import Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ..id_token import BlockingProvider, ProviderDown, SignInError, roles_in, same
+
 log = logging.getLogger("sigint.service")
-
-ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]
-LEEWAY = 30.0  # seconds that two clocks may differ
-FRESH = 3600.0  # how old the provider's keys may get, so one it has withdrawn stops working
-REFETCH = 60.0  # between two reads of them, so a token naming an unknown key can't make every request wait for one
-RETRY = 5.0  # the same after a read that failed
-
 
 class ActorKind(StrEnum):
     PERSON = "person"
@@ -59,14 +51,6 @@ class May(StrEnum):
 
 class Denied(PermissionError):
     """Someone let in asked for what they may not do."""
-
-
-class SignInError(ValueError):
-    """A token that doesn't prove who someone is."""
-
-
-class NoKeys(ConnectionError):
-    """The provider can't be asked for its keys, so nobody can say whether a sign-in is good."""
 
 
 class _Model(BaseModel):
@@ -197,74 +181,25 @@ def _get(url: str, timeout: float) -> Any:
 
 
 class SignIn:
-    """Checks people's tokens against their provider's published keys, which it fetches once and keeps."""
+    """Who a person's token says they are, and what that lets them do here."""
 
     def __init__(self, cfg: SignInConfig, get: Callable[[str, float], Any] = _get) -> None:
+        self.cfg, self._read = cfg, get
+        self.provider = BlockingProvider(cfg.issuer, cfg.audience, cfg.name_claim, self._get)
+
+    def _get(self, url: str) -> Any:
         try:
-            import jwt
-        except ImportError as e:
-            raise ValueError("sign_in needs PyJWT: pip install 'sigint-ops[service]'") from e
-        self.cfg, self._get, self._jwt = cfg, get, jwt
-        self._keys: dict[str | None, Any] = {}
-        self._read = self._next = float("-inf")
-        self._failed = False
-        self._lock = threading.Lock()
-
-    def _fetch(self) -> None:
-        base = self.cfg.issuer.rstrip("/")
-        doc = self._get(f"{base}/.well-known/openid-configuration", self.cfg.timeout)
-        if str(doc.get("issuer", "")).rstrip("/") != base:
-            raise ValueError(f"it calls itself {doc.get('issuer')!r}")
-        keys: dict[str | None, Any] = {}
-        for raw in self._get(doc["jwks_uri"], self.cfg.timeout)["keys"]:
-            try:
-                keys[raw.get("kid")] = self._jwt.PyJWK(raw)
-            except self._jwt.PyJWTError:  # a kind of key this library doesn't know; the others still work
-                log.info("skipped the sign-in key %s", raw.get("kid"))
-        self._keys = keys
-
-    def _key(self, kid: str | None) -> Any:
-        # A key already here never waits for a provider that is slow or down.
-        if (key := self._keys.get(kid)) and (self._lock.locked() or time.monotonic() - self._read < FRESH):
-            return key
-        with self._lock:
-            now = time.monotonic()
-            if now >= self._next and (kid not in self._keys or now - self._read >= FRESH):
-                try:
-                    self._fetch()
-                    self._read = time.monotonic()
-                    self._next, self._failed = self._read + REFETCH, False
-                except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError) as e:
-                    self._next, self._failed = time.monotonic() + RETRY, True
-                    log.warning("can't read the sign-in keys of %s: %s", self.cfg.issuer, e)
-        if key := self._keys.get(kid):
-            return key
-        if self._failed:
-            raise NoKeys(f"can't check a sign-in: {self.cfg.issuer} did not give its keys")
-        raise SignInError("it is signed with a key the provider doesn't have")
+            return self._read(url, self.cfg.timeout)
+        except http.client.HTTPException as e:
+            raise ConnectionError(str(e)) from e
 
     def person(self, token: str) -> Actor:
         try:
-            key = self._key(self._jwt.get_unverified_header(token).get("kid"))
-            claims = self._jwt.decode(token, key, algorithms=ALGORITHMS, audience=self.cfg.audience, leeway=LEEWAY,
-                                      options={"require": ["exp", "iat", "iss", "aud", "sub"], "verify_iss": False})
-        except self._jwt.PyJWTError as e:
-            raise SignInError(str(e)) from e
-        if str(claims["iss"]).rstrip("/") != self.cfg.issuer.rstrip("/"):
-            raise SignInError("another provider issued it")
-        # A token an app got for itself, not for a person, names no one.
-        name = claims.get(self.cfg.name_claim)
-        if not isinstance(name, str) or not name.strip():
-            raise SignInError(f"it has no {self.cfg.name_claim}, so it isn't a person's")
-        if ActorKind.of(name) is not ActorKind.PERSON:
-            raise SignInError(f"{name!r} is not a name a person can have here")
-        groups = claims.get(self.cfg.roles_claim) or []
-        roles = {r for g in (groups if isinstance(groups, list) else [groups]) for r in self.cfg.roles.get(str(g), [str(g)])}
-        return Actor(name.strip(), frozenset(May if roles & set(self.cfg.setup) else [May.WORK]))
-
-
-def same(given: str | None, key: str | None) -> bool:
-    return bool(given and key) and hmac.compare_digest(str(given).encode(), str(key).encode())
+            name, claims = self.provider.person(token)
+        except ProviderDown as e:
+            raise ProviderDown(f"can't check a sign-in: {e}") from e
+        roles = set(roles_in(claims, self.cfg.roles_claim, self.cfg.roles))
+        return Actor(name, frozenset(May if roles & set(self.cfg.setup) else [May.WORK]))
 
 
 class Door:
@@ -315,7 +250,7 @@ def asking(request: Request, x_api_key: str | None = Header(default=None),
         who = door.who(x_api_key, bearer(authorization))
     except SignInError as e:
         raise HTTPException(401, f"this sign-in was not accepted: {e}") from e
-    except NoKeys as e:
+    except ProviderDown as e:
         raise HTTPException(503, str(e)) from e
     if who is None:
         raise HTTPException(401, "invalid or missing X-API-Key")

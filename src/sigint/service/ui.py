@@ -138,11 +138,11 @@ def mount_ui(app: FastAPI, ops: Any = None, prefix: str = "/ui") -> None:
         return ops.scheduler() or {}
 
     def let_in(request: Request, *given: str | None) -> bool:
-        from .callers import NoKeys, SignInError
+        from ..id_token import ProviderDown, SignInError
 
         try:
             return request.app.state.door.who(*given) is not None
-        except (SignInError, NoKeys):
+        except (SignInError, ProviderDown):
             return False
 
     def guard(request: Request, sigint_ui_key: str | None = Cookie(default=None)) -> None:

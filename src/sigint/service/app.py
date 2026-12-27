@@ -32,9 +32,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import __version__
+from ..id_token import ProviderDown, SignInError
 from . import core
 from .api_docs import API_DESCRIPTION, TAGS, route
-from .callers import Access, Actor, Denied, Door, May, NoKeys, SignInError, asking, bearer
+from .callers import Access, Actor, Denied, Door, May, asking, bearer
 
 log = logging.getLogger("sigint.service")
 _LOOPBACK = {"127.0.0.1", "localhost", "::1", ""}
@@ -70,7 +71,7 @@ def ws_key_ok(ws: WebSocket) -> tuple[bool, str | None]:
     def good(*given: str | None) -> bool:
         try:
             who = door.who(*given)
-        except (SignInError, NoKeys):
+        except (SignInError, ProviderDown):
             return False
         return who is not None and May.WORK in who.may and not who.is_agent
 

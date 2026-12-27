@@ -85,6 +85,7 @@ STABILITY: dict[str, tuple[str, str]] = {
     "service.api_docs": (BETA, "REST endpoint descriptions"),
     "service.app": (BETA, "REST API may change"),
     "service.callers": (BETA, "who a request is from; the same rules as Dispatch and Helm"),
+    "id_token": (BETA, "whether a person's sign-in is good; a copy of the file that every piece shares"),
     "service.core": (BETA, "REST/MCP shared layer"),
     "service.mcp_server": (BETA, "MCP tool set may change"),
     "cli": (BETA, "`sigint` opens the console; `sigint serve` and `sigint mcp` run headless"),

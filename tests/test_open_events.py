@@ -267,6 +267,30 @@ def test_a_cause_that_another_process_carried_on_is_found(then: bool) -> None:
     assert ran(log, 5, 7, asset="P-2", upstream=["P-1"])[0][1].consequence_of == cause.id
 
 
+@pytest.mark.usefixtures("every_alarm_counts")
+@pytest.mark.parametrize("first", ["label", "stale", "owed", "error"])
+def test_a_cause_is_found_when_this_process_first_wrote_the_newer_one(first: str) -> None:
+    log, other = pair()
+    cause = ran(log, 1, 2, through=2.5)[0][1]
+    ran(other, 2.6, 8, through=8.5)
+    if first == "owed":  # the other process died before it saved what it found
+        begins, ends = T0 + pd.Timedelta("10h"), T0 + pd.Timedelta("11h")
+        found = pd.DataFrame([{"start": begins, "end": ends, "peak_score": 2.0}])
+        log.commit(other.record("P-1", "limits:t", found, 1.0, through=ends, entity="P-1", plan=True))
+    else:
+        newer = ran(other, 10, 11)[0][1]
+    if first == "label":
+        log.set_label(newer.id, "known")
+    if first == "stale":
+        assert log.set_stale("2026-01-02", lambda r: True) == [newer.id]
+    if first == "error":
+        read, log.store.get = log.store.get, lambda key: 1 / 0 if key == cause.id else read(key)  # type: ignore
+        with pytest.raises(ZeroDivisionError):
+            ran(log, 6, 7, asset="P-2", upstream=["P-1"])
+        log.store.get = read  # type: ignore[method-assign]
+    assert ran(log, 6, 7, asset="P-2", upstream=["P-1"])[0][1].consequence_of == cause.id
+
+
 def test_an_event_that_another_process_carried_on_is_not_the_oldest() -> None:
     log, other = pair()
     kept = ran(log, 1, 2, asset="P-1")[0][1]

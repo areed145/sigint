@@ -253,6 +253,10 @@ class _Index:
         self.briefs: dict[str, _Brief] | None = None  # none until every record was read once
         self._of: dict[str, dict[str, set[str]]] = {"asset": {}, "entity": {}}
 
+    def clear(self) -> None:
+        """Know that there is nothing yet."""
+        self.briefs, self._of = {}, {"asset": {}, "entity": {}}
+
     def note(self, rec: EventRecord) -> None:
         if self.briefs is None:
             return
@@ -380,7 +384,8 @@ class EventLog:
         ix = self._index
         if ix.briefs is None:
             recs = self.all()
-            ix.briefs = {}
+            ix.clear()
+            assert ix.briefs is not None
             for r in recs:
                 ix.note(r)
             return ix.briefs
@@ -388,10 +393,14 @@ class EventLog:
         for i in ix.briefs.keys() - keys:
             ix.forget(i)
         if new := keys - ix.briefs.keys():
-            last = ix.last_of(ix.briefs)
-            grown = {(r.asset, r.monitor) for r in self._read(new)}
-            # each monitor's last one until then may have been carried on before the new one began
-            self._read(i for i in last if (ix.briefs[i].asset, ix.briefs[i].monitor) in grown)
+            last = {i: (ix.briefs[i].asset, ix.briefs[i].monitor) for i in ix.last_of(ix.briefs)}
+            try:
+                grown = {(r.asset, r.monitor) for r in self._read(new)}
+                # each monitor's last one until then may have been carried on before the new one began
+                self._read(i for i, whose in last.items() if whose in grown)
+            except Exception:
+                ix.briefs = None  # or the next one to ask takes the new ones as known: it reads them all instead
+                raise
         return ix.briefs
 
     def _read(self, event_ids: Iterable[str]) -> list[EventRecord]:
@@ -430,7 +439,8 @@ class EventLog:
             self._settle_mark(rec.id, True)
         with self._index.lock:
             self.store.put(rec.id, json.dumps(rec.to_dict(), default=str).encode())
-            self._index.note(rec)
+            if rec.id in (self._index.briefs or {}):  # else it may be another process's, for _fresh_index to find
+                self._index.note(rec)
         self._settle_mark(rec.id, rec.open)
 
     def _mark(self, event_id: str) -> None:

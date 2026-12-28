@@ -287,16 +287,23 @@ def build_server(service: core.MonitorService | None = None, ops: Any = None):
         return svc.list()
 
     @mcp.tool()
+    def list_projects() -> list[dict[str, Any]]:
+        """The projects Sigint watches something of: the namespace in Lattice (name), its sites, whether it is an exercise
+        (not real), and how many alerts are open there, critical ones as urgent."""
+        return _asked(operations().projects)
+
+    @mcp.tool()
     def list_events(open_only: bool = False, severity: str | None = None, asset: list[str] | None = None,
                     label: str | None = None, since: str | None = None, monitor: str | None = None,
-                    limit: int = 100) -> dict[str, Any]:
+                    limit: int = 100, project: str | None = None) -> dict[str, Any]:
         """Events (alerts), newest first: when, on what, how bad, and the alarm's own record. open_only: what is wrong now.
+        project: only one's, by a name from list_projects.
         since: a time or a span such as '7D'. asset: ids to keep. label: 'true', 'false' or 'known'.
         Gives {"events": [...], "more": bool}: ``more`` says that older ones match too, beyond ``limit``."""
         if limit < 1:
             raise ToolError("limit is 1 or more")
         recs = _asked(operations().events, open_only=open_only, severity=severity, asset=asset, label=label, since=since,
-                      monitor=monitor, limit=limit + 1)
+                      monitor=monitor, limit=limit + 1, project=project)
         return {"events": [r.to_dict() for r in recs[:limit]], "more": len(recs) > limit}
 
     @mcp.tool()

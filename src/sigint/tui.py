@@ -48,7 +48,7 @@ from textual.widgets import DataTable, Footer, Header, Static, TabbedContent, Ta
 
 from .console import ACCENT, ACCENT_SOFT, BAD, CANVAS, DIM, GOOD, INK, LINE, NARROW, PANEL, THEME, WARN
 from .panels import looks, needs
-from .switcher import Switching
+from .projects import Picking
 
 # The shared areed145 dark tokens as a Textual theme, so Textual's own parts (the footer's keys, the tab underline,
 # inputs, buttons and scrollbars) match the rest of the screen.
@@ -163,6 +163,7 @@ HELP = f"""[b {ACCENT}]Keys[/]
   [b]↑ ↓ PgUp PgDn[/] move in the list
   [b]enter[/]        jump to the detail pane (tab or esc to come back)
   [b]r[/]            refresh now
+  [b]N[/]            another project, or all of them, when there are several
   [b]0[/]            go to another piece of Ops OS, when it is set up
   [b]n[/]            onboard assets: source, review, fit
   [b]p[/]            start / stop the scheduler (runs in this console)
@@ -261,8 +262,9 @@ class SplashScreen(ModalScreen):
         self._close()
 
 
-class SigintTUI(Switching):
+class SigintTUI(Picking):
     TITLE = "sigint"
+    OPEN_SAYS = ("alert is open", "alerts are open")
     ENABLE_COMMAND_PALETTE = False
     CSS = f"""
     Screen {{ background: {CANVAS}; }}
@@ -354,15 +356,18 @@ class SigintTUI(Switching):
         yield Header(icon="")
         with TabbedContent(initial=self.first_tab, id="tabs"):
             with TabPane("1 Home", id="home"):
+                yield Static(classes="choices")
                 with VerticalScroll(id="home-scroll"):
                     yield Static(id="needs")
                     yield Panel(id="home-panel")
             with TabPane("2 Alerts", id="alerts"):
+                yield Static(classes="choices")
                 with Vertical():
                     yield DataTable(id="alerts-table", cursor_type="row", zebra_stripes=False)
                     with VerticalScroll(classes="detail", id="alert-scroll"):
                         yield Panel(id="alert-detail")
             with TabPane("3 Assets", id="assets"):
+                yield Static(classes="choices")
                 with Vertical():
                     yield DataTable(id="assets-table", cursor_type="row")
                     with VerticalScroll(classes="detail", id="asset-scroll"):
@@ -397,6 +402,7 @@ class SigintTUI(Switching):
 
     def on_resize(self, event) -> None:
         self._lay_out(event.size.width)
+        self.call_after_refresh(self.draw_choices)
 
     def _lay_out(self, width: int) -> None:
         """The lists' columns for this width, with the same rows on the same place when that changes them."""
@@ -490,6 +496,7 @@ class SigintTUI(Switching):
                 if not self.loaded:
                     self.ops.info()
                 self.server_sched = self.ops.scheduler()
+            self.projects_read(self.ops.projects())
             self._load_alerts()
             self._load_assets()
             self._read_opened()
@@ -505,6 +512,10 @@ class SigintTUI(Switching):
         self._draw_needs()
         self._draw_home()
         self._status()
+
+    def project_changed(self) -> None:
+        self.events, self.assets = [], []  # the other project's: no row of it is held
+        self.action_refresh()
 
     def _reread(self, load: Callable[[], None]) -> bool:
         """Read one list again after a key; whether that worked. When it didn't, the list stays and the status line says why."""
@@ -522,7 +533,7 @@ class SigintTUI(Switching):
         return True
 
     def _read_opened(self) -> None:
-        self.opened = self.ops.events(open_only=True)  # whatever the Alerts tab is filtered to
+        self.opened = self.ops.events(open_only=True, **self.of_project)  # whatever the Alerts tab is filtered to
 
     def _draw_needs(self) -> None:
         self.needs = needs(self.health, self.opened, self._sched_error())
@@ -542,7 +553,7 @@ class SigintTUI(Switching):
         t = self.query_one("#alerts-table", DataTable)
         keep = t.cursor_row
         held = self.events[keep].id if 0 <= keep < len(self.events) else None
-        self.events = self.ops.events(open_only=self.open_only, severity=self.min_sev)
+        self.events = self.ops.events(open_only=self.open_only, severity=self.min_sev, **self.of_project)
         self.filtered = self.open_only, self.min_sev
         self._event_rows()
         if self.events:  # on the same alert wherever it is now, since t, f, k and u act on it
@@ -551,7 +562,8 @@ class SigintTUI(Switching):
             self._show_event(self.events[t.cursor_row])
         else:
             self.query_one("#alert-detail", Panel).show(
-                lambda w: Text("Nothing in the event log yet. Events appear here once the scheduler has run: press p "
+                lambda w: Text("No events here." if self.of_project or self.open_only or self.min_sev else
+                               "Nothing in the event log yet. Events appear here once the scheduler has run: press p "
                                "here, or run `sigint serve --source ...` headless.", DIM))
 
     def _event_rows(self) -> None:
@@ -579,8 +591,8 @@ class SigintTUI(Switching):
         t = self.query_one("#assets-table", DataTable)
         row = t.cursor_row
         held = self.assets[row].id if 0 <= row < len(self.assets) else None
-        by_id = {a.id: a for a in self.ops.assets()}
-        self.health = self.ops.health()
+        by_id = {a.id: a for a in self.ops.assets(**self.of_project)}
+        self.health = self.ops.health(**self.of_project)
         health = [h for h in worst_first(self.health["assets"]) if h["asset"] in by_id]
         self.asset_health = {h["asset"]: h for h in health}
         ids = [*self.asset_health, *(i for i in by_id if i not in self.asset_health)]
@@ -610,7 +622,7 @@ class SigintTUI(Switching):
         self.refresh_bindings()
 
     def _draw_home(self) -> None:
-        self.query_one("#home-panel", Panel).fetch(self.ops, "home")
+        self.query_one("#home-panel", Panel).fetch(self.ops, "home", **self.of_project)
 
     # ------------------------------------------------------------------ onboarding and scheduling
     def action_onboard(self) -> None:

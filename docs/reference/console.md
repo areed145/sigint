@@ -55,6 +55,15 @@ on; `?` shows them all. `[` and `]` go to the tab before and after. A column wit
 
 ![The console: home](../assets/cli/console-home.svg)
 
+## One project at a time
+
+One Sigint can watch several projects, such as two homes and an oilfield: each is a namespace in Lattice and the sites whose things are in
+it. Then a line at the top of Home, Alerts and Assets says which one is shown, and `N`, or a tap on its name, picks another or all of them. The console
+opens on this Sigint's own project each time. While another is shown, the line also says how many alerts are open in the others, and a tap goes there.
+It leaves out a project whose site's setup says `exercise: true`, because nothing there is real. Runs are of the one scheduler, for every project.
+
+An asset is in the project whose namespace it was read from. One that didn't come from Lattice is in this Sigint's own.
+
 ## Where events come from
 
 Every scheduled run, from the console's scheduler or from `sigint serve --source`, keeps each monitor's events in an

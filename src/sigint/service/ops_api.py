@@ -54,6 +54,9 @@ class FitBody(BaseModel):
     templates: dict[str, str] | None = None
 
 
+Project = Annotated[str | None, Query(min_length=1, description="Only of this project, as GET /ops/projects names it")]
+
+
 class SetupBody(BaseModel):
     """What one site adds: the assets to watch, as in the assets file, and their alarm records, as in the records file."""
 
@@ -65,6 +68,7 @@ class SetupBody(BaseModel):
     refresh: str = Field("1h", description="How often its assets are read from Lattice again")
     historian: str | None = Field(None, description="Which of the historians in this Sigint's file (SIGINT_HISTORIANS) its "
                                                     "readings are in; the one of --source when left out")
+    exercise: bool = Field(False, description="The project isn't real: a console showing another one doesn't call for it")
     assets: list[dict[str, Any]] = Field(default_factory=list)
     records: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -184,9 +188,14 @@ def ops_router(ops: Ops) -> APIRouter:
     def info():
         return jsonable(ops.info())
 
-    @r.get("/assets", summary="Every registered asset: tags, monitors, methods, discovery, QC, last run")
-    def assets():
-        return [a.to_dict() for a in ops.assets()]
+    @r.get("/projects", summary="The projects it watches something of (a namespace in Lattice and its sites), with how many "
+                                "alerts are open in each")
+    def projects():
+        return ops.projects()
+
+    @r.get("/assets", summary="Every registered asset, or one project's: tags, monitors, methods, discovery, QC, last run")
+    def assets(project: Project = None):
+        return [a.to_dict() for a in ops.assets(project)]
 
     @r.get("/assets/{asset_id}", summary="One asset")
     def asset(asset_id: str):
@@ -215,9 +224,9 @@ def ops_router(ops: Ops) -> APIRouter:
     @r.get("/events", summary="Events, newest first, filtered")
     def events(open: bool = False, severity: str | None = None, asset: Annotated[list[str] | None, Query()] = None,
                label: str | None = None, since: str | None = None, monitor: str | None = None,
-               limit: Annotated[int | None, Query(ge=1)] = None):
+               limit: Annotated[int | None, Query(ge=1)] = None, project: Project = None):
         recs = guard(ops.events, open_only=open, severity=severity, asset=asset, label=label, since=since,
-                     monitor=monitor, limit=limit)
+                     monitor=monitor, limit=limit, project=project)
         return [e.to_dict() for e in recs]
 
     @r.get("/events/{event_id}", summary="One event (the first 4+ characters of its id are enough)")
@@ -341,8 +350,8 @@ def ops_router(ops: Ops) -> APIRouter:
         return jsonable(ops.runs(n))
 
     @r.get("/health", summary="Runner health: scheduler, and per asset the last pull, lag, state and events")
-    def health(stale_after: str = "6h"):
-        h = guard(ops.health, stale_after)
+    def health(stale_after: str = "6h", project: Project = None):
+        h = guard(ops.health, stale_after, project)
         return jsonable(h)
 
     @r.get("/measures", summary="How many alarms there were, how many at once, and which never clear or keep coming back")
@@ -417,11 +426,12 @@ def ops_router(ops: Ops) -> APIRouter:
     def view(who: Reader, name: str, width: Annotated[int, Query(ge=40, le=400)] = 120, id: str | None = None,
              target: str | None = None, tab: str | None = None, mode: str | None = None, scores: bool | None = None,
              detector: int | None = None, window: int | None = None, tune: int | None = None,
-             height: int | None = None, keys: bool | None = None, assets: bool | None = None):
+             height: int | None = None, keys: bool | None = None, assets: bool | None = None,
+             project: Project = None):
         no_file(who, target)
         p = {k: v for k, v in {"id": id, "target": target, "tab": tab, "mode": mode, "scores": scores,
                                "detector": detector, "window": window, "tune": tune, "height": height,
-                               "keys": keys, "assets": assets}.items() if v is not None}
+                               "keys": keys, "assets": assets, "project": project}.items() if v is not None}
         return ansi(guard(ops.view, name, width, **p), width)
 
     return r

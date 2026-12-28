@@ -409,6 +409,7 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `POST` | `/ops/events/{event_id}/label` | Mark an event real (true), a false alarm (false), expected (known) or clear the label |
 | `GET` | `/ops/events/{event_id}/explain` | Why an event fired: what moved, score breakdown, similar events |
 | `GET` | `/ops/events/{event_id}/story` | The readings that belong beside an alert, on one time axis: why each is there, when it moved, and one sentence on what moved first |
+| `GET` | `/ops/projects` | The projects it watches something of: each a namespace in Lattice (`name`) and its `sites`, whether it is an `exercise`, whether it is this Sigint's `own`, and how many alerts there want a person (`open`), critical ones as `urgent`. `/ops/assets`, `/ops/events` and `/ops/health` take `?project=` |
 | `GET` | `/ops/setups` | What each site adds: its assets and alarm records |
 | `GET` | `/ops/setups/{site}` | What one site adds, and what became of its assets when Lattice was last read |
 | `PUT` | `/ops/setups/{site}` | Set a site up: replace its assets and alarm records, and read the assets from Lattice (dry_run only checks) |

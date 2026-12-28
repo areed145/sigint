@@ -234,16 +234,16 @@ def _answers(base: str) -> bool:
         return False
 
 
-def http_fetch(token: str | None = None, timeout: float = 15.0) -> Fetch:
-    """GET a Lattice URL as JSON. Each asset waiting out the timeout of a Lattice that is cut off would keep every alarm
-    from being looked at for minutes, at start and at each sync (relay#355)."""
+def http_fetch(token: str | None = None, timeout: float = 15.0, what: str = "Lattice") -> Fetch:
+    """GET a URL of Lattice, or of ``what`` else it is, as JSON. Each asset waiting out the timeout of a Lattice that is cut
+    off would keep every alarm from being looked at for minutes, at start and at each sync (relay#355)."""
 
     def get(url: str) -> Any:
         base = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url))
         at, why = _away.get(base, (float("-inf"), ""))
         began = time.monotonic()
         if began - at < AWAY:
-            raise ConnectionError(f"Lattice couldn't be reached a moment ago: {why}")
+            raise ConnectionError(f"{what} couldn't be reached a moment ago: {why}")
         req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - the configured Lattice URL

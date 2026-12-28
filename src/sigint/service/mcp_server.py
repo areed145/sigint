@@ -12,7 +12,7 @@ forecast_setpoint, assess_control_loop, alarm_system_kpis, list_asset_templates,
 create_monitor, process_monitor, monitor_info, monitor_drift, label_event,
 add_maintenance_window, list_monitors, delete_monitor. What Sigint thinks is wrong, and what it was told to
 watch for, are read with the operations API's own answers: list_events, event_info, explain_event, list_alarms,
-alarm_info, list_site_alarms.
+alarm_info, list_site_alarms, list_document_limits.
 Data uses the same JSON payloads as the REST service (see ``service/core.py``).
 Over HTTP it lets in whom the REST service lets in, by ``SIGINT_API_KEY`` and ``SIGINT_ACCESS`` (see
 :mod:`sigint.service.callers`), and an agent may read, analyze and not change a monitor. Over stdio nobody is asked:
@@ -333,6 +333,12 @@ def build_server(service: core.MonitorService | None = None, ops: Any = None):
     def list_site_alarms() -> list[dict[str, Any]]:
         """The alarms that the assets file and each site's setup bring, as the site has them and as they are now."""
         return jsonable(_asked(operations().setups.site_alarms))
+
+    @mcp.tool()
+    def list_document_limits(project: str | None = None, state: str | None = None) -> dict[str, Any]:
+        """The limits that drawings and other documents give, each beside Sigint's own, with where the document says it. state is
+        differs, missing, drafted, turned_down or same. Only a person takes one or turns it down."""
+        return jsonable(_asked(operations().document_limits.all, project, state))
 
     @mcp.tool()
     def delete_monitor(series_id: str, *, ctx: Context) -> str:

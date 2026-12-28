@@ -426,6 +426,8 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `GET` | `/ops/site-alarms/{alarm_id}` | One of a site's alarms, with the version to send back when changing it |
 | `PUT` | `/ops/site-alarms/{alarm_id}?version=` | Turn one of a site's alarms off (`on: false`), or change its settings (version 0: nobody has; dry_run only checks). 409 when someone changed it since |
 | `DELETE` | `/ops/site-alarms/{alarm_id}?version=` | Take the change to one of a site's alarms back: it is as the site has it |
+| `GET` | `/ops/document-limits` | The limits that documents give (from Dossier), each beside Sigint's own: `items`, `total` and how many are in each of the `states`. `?state=` and `?project=` narrow it. See [Limits that documents give](../explanation/ops-os.md#limits-that-documents-give) |
+| `POST` | `/ops/document-limits/{limit_id}/answer` | Take a document's limit, or turn it down: `{take, value, alarm, why}`. A document never sets an alarm by itself |
 | `GET` | `/ops/modes` | Each site's operating mode, since when, and the names it has, as Relay last said it |
 | `GET` | `/ops/modes/things` | The same of each thing with a mode of its own, such as a well in workover: `entity` is its Lattice id. With `?entity=`, only of the thing whose mode an alarm on that one goes by, with its `name`: its own, or that of the nearest it is part of |
 | `GET` | `/ops/runs` | The run log, newest first |

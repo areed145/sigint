@@ -698,7 +698,10 @@ class EventLog:
         return [r for r in recs if (r.catching_up and r.open) or (r.held and (self._applies_now(r) or self._wrongly_held(r)))]
 
     def _applies_now(self, r: EventRecord) -> bool:
-        return r.open and (self.hold is None or self.hold(r, None, None) is None)
+        if not r.open or self.hold is None:
+            return r.open
+        old_news = getattr(self.hold, "old_news", None)
+        return self.hold(r, None, None) is None and not (old_news is not None and old_news(r))
 
     def _wrongly_held(self, r: EventRecord) -> bool:
         wrongly = getattr(self.hold, "wrongly", None)

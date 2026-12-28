@@ -312,6 +312,33 @@ def test_a_mode_nobody_vouches_for_any_more_lets_go(state):
     assert h.told.got == ["open"] and h.runner.modes.all()[0]["mode"] is None
 
 
+@pytest.mark.parametrize(("then", "told"), [(70, []), (90, ["open"])])
+def test_what_was_last_seen_long_before_the_mode_changed_waits_for_the_readings_since(state, then, told):
+    """#191: a well's planned work ended while its site was away. The mode came first, and the pressure had long been back."""
+    h = _House(state, AWAY | {"limit": {"high": 80, "holds": False}})  # as a well's pressure, which reports all the time
+    h.mode("home")
+    h.run(70)
+    h.run(90)
+    h.now += pd.Timedelta("9h")
+    h.mode("away", ago="8h")
+    h.runner.release()
+    assert h.told.got == []
+    h.run(then)
+    h.runner.release()
+    assert h.told.got == told
+
+
+def test_what_was_seen_a_while_ago_is_told_when_the_mode_changes(state):
+    """A sensor that says something only when it changes may have been silent for hours."""
+    h = _House(state, AWAY | {"limit": {"high": 80, "holds": False}})
+    h.mode("home")
+    h.run(70)
+    h.run(90)
+    h.now += pd.Timedelta("5h")
+    h.mode("away")
+    assert h.told.got == ["open"]
+
+
 def test_an_alarm_with_no_modes_or_another_sites_is_not_held_back(state):
     h = _House(state, ALARM)
     h.mode("home")

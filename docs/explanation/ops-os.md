@@ -323,6 +323,31 @@ day, and it is null when nothing was read. When the historian can't be read, `no
   does one that Lattice doesn't have. When the historian can't be read the `note` beside `things` says why, and what watches each still comes.
 - What is in a thing is asked of Lattice again after 10 minutes. The historian is read once for all of them.
 
+### Say whether things are back
+
+An alarm that clears says that its own cause is over, not that everything it took down is back: a pad has its power again, and its wells
+are still shut. `POST /ops/recovery` answers for up to 1000 things at once, by their Lattice ids. Dispatch asks it before it closes a case.
+
+```json
+{"entities": ["lt-01J...", "lt-02K...", "lt-03M..."], "since": "2026-12-26T14:36:00+00:00"}
+```
+
+```json
+{"at": "2026-12-26T16:00:00+00:00", "since": "2026-12-26T14:36:00+00:00", "unwatched": ["lt-03M..."], "things": [
+  {"entity": "lt-01J...", "name": "W-101", "state": "fine", "before": false, "readings": [...]},
+  {"entity": "lt-02K...", "name": "W-102", "state": "down", "before": false, "readings": [
+    {"tag": "W-102.tubing_p", "role": "tubing_p", "state": "down", "now": 600.0, "at": "2026-12-26T15:58:00+00:00",
+     "low": null, "high": 350, "before": false}]}]}
+```
+
+- `down`: a reading is past a limit of one of the thing's alarms now, whether or not anybody was told of it yet.
+- `silent`: nothing says that it is well. A limit's `silent_after` has passed, or a limit without `holds` has had no reading since the trouble
+  began, nor in the last half hour.
+- `before` says that it wasn't well an hour before `since` either, so the trouble didn't take it down.
+- A limit that doesn't apply in the operating mode a thing is in is left out, and so is an alarm that is off or on trial. Only plain limits
+  count, not a detector, a forecast or joined conditions. A thing with no limit that applies is in `unwatched`: nothing here can say how it is.
+- When the historian can't be read the answer is a `502`, since nobody can say then.
+
 ### Explain an alert
 
 `GET /ops/events/<id>/story` picks the readings that belong beside an alert, so a screen can draw them on one time axis. For a

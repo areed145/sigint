@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Sigint says which things are back after some trouble (areed145/relay#578): `POST /ops/recovery` takes Lattice ids and when it began, and answers for
+  each whether it is `down`, `silent` or `fine` by its own limits now, and whether it was so `before`. Dispatch asks it before it closes a case.
 - A site can have a historian of its own (areed145/relay#471). `--historians FILE` (`SIGINT_HISTORIANS`) names the others beside
   `--source`, each with a token of its own, and a setup's `historian` says which one the site's readings are in. Each is read in a thread
   of its own, so one that is slow or away leaves the other sites' alarms on time, and `GET /readyz?historian=<name>` asks about it. With

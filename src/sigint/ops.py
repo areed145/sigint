@@ -25,9 +25,12 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+
+if TYPE_CHECKING:
+    from .by_project import ByProject
 
 DETECTORS = ("robust_z", "ewma", "pca", "mahalanobis", "isolation_forest", "matrix_profile")
 WINDOWS = (None, "7D", "3D", "1D", "6h")
@@ -97,17 +100,33 @@ class Ops:
                 "source": no_password(self.source) if isinstance(self.source, str) else None,
                 "scheduler": self.scheduler()}
 
-    def assets(self) -> list:
-        return self.registry.all()
+    def _by_project(self) -> ByProject:
+        from .by_project import ByProject
+
+        return ByProject(self.registry, self.setups)
+
+    def projects(self) -> list[dict[str, Any]]:
+        """The projects this Sigint watches something of, each with its open alerts: this Sigint's own first."""
+        return self._by_project().listed(self.event_log.query(open_only=True))
+
+    def assets(self, project: str | None = None) -> list:
+        if not project:
+            return self.registry.all()
+        by = self._by_project()
+        return [a for a in by.assets.values() if by.of_asset(a) == project]
 
     def asset(self, asset_id: str):
         return self.registry.get(asset_id)
 
     def events(self, open_only: bool = False, severity: str | None = None, asset: str | list[str] | None = None,
                label: str | None = None, since: Any = None, monitor: str | None = None,
-               limit: int | None = None) -> list:
-        return self.event_log.query(asset=asset, since=since, severity=severity, label=label, open_only=open_only,
-                                    monitor=monitor, limit=limit)
+               limit: int | None = None, project: str | None = None) -> list:
+        recs = self.event_log.query(asset=asset, since=since, severity=severity, label=label, open_only=open_only,
+                                    monitor=monitor, limit=None if project else limit)
+        if project:
+            by = self._by_project()
+            recs = [r for r in recs if by.of_event(r) == project][:limit]
+        return recs
 
     def event(self, event_id: str):
         return self.event_log.get(event_id)
@@ -145,11 +164,18 @@ class Ops:
 
         return last_runs(self.url, n)
 
-    def health(self, stale_after: str = "6h") -> dict:
+    def health(self, stale_after: str = "6h", project: str | None = None) -> dict:
+        from collections import Counter
+
         from .incidents import health
 
         runs = self.runs(40 * (1 + len(self.historians)))
-        return health(self.registry, runs, self.event_log, now=self.now, stale_after=stale_after)
+        h = health(self.registry, runs, self.event_log, now=self.now, stale_after=stale_after)
+        if project:  # the runner is one for every project, so only the assets are fewer
+            ids = {a.id for a in self.assets(project)}
+            h["assets"] = [a for a in h["assets"] if a["asset"] in ids]
+            h["counts"] = dict(Counter(a["state"] for a in h["assets"]))
+        return h
 
     def measures(self, days: int = 7, site: str | None = None) -> dict[str, Any]:
         """How many alarms the last ``days`` had, how many came at once, and which never clear or keep coming back."""
@@ -437,10 +463,10 @@ class Ops:
             raise KeyError(f"no view {name!r}: {', '.join(VIEWS)}")
         return fn(int(width), **p)
 
-    def _view_home(self, w: int, keys: bool = True) -> Any:
+    def _view_home(self, w: int, keys: bool = True, project: str | None = None) -> Any:
         from .panels import home_view
 
-        return home_view(self.health(), self.event_log.all(), self.url, width=w, keys=_bool(keys))
+        return home_view(self.health(project=project), self.events(project=project), self.url, width=w, keys=_bool(keys))
 
     def _view_health(self, w: int, assets: bool = True) -> Any:
         from .panels import health_view
@@ -677,10 +703,16 @@ class RemoteOps:
         self._info = self._call("GET", "/info")
         return self._info
 
-    def assets(self) -> list:
+    def projects(self) -> list[dict[str, Any]]:
+        try:
+            return self._call("GET", "/projects")
+        except KeyError:
+            return []  # a Sigint from before it listed any
+
+    def assets(self, project: str | None = None) -> list:
         from .assets import Asset
 
-        return [Asset.from_dict(d) for d in self._call("GET", "/assets")]
+        return [Asset.from_dict(d) for d in self._call("GET", "/assets", {"project": project})]
 
     def asset(self, asset_id: str):
         from .assets import Asset
@@ -692,11 +724,11 @@ class RemoteOps:
 
     def events(self, open_only: bool = False, severity: str | None = None, asset: str | list[str] | None = None,
                label: str | None = None, since: Any = None, monitor: str | None = None,
-               limit: int | None = None) -> list:
+               limit: int | None = None, project: str | None = None) -> list:
         from .events import EventRecord
 
         rows = self._call("GET", "/events", {"open": open_only, "severity": severity, "asset": asset, "label": label,
-                                             "since": since, "monitor": monitor, "limit": limit})
+                                             "since": since, "monitor": monitor, "limit": limit, "project": project})
         return [EventRecord.from_dict(d) for d in rows]
 
     def event(self, event_id: str):
@@ -727,8 +759,8 @@ class RemoteOps:
     def runs(self, n: int = 50) -> list[dict]:
         return self._call("GET", "/runs", {"n": n})
 
-    def health(self, stale_after: str = "6h") -> dict:
-        return self._call("GET", "/health", {"stale_after": stale_after})
+    def health(self, stale_after: str = "6h", project: str | None = None) -> dict:
+        return self._call("GET", "/health", {"stale_after": stale_after, "project": project})
 
     def measures(self, days: int = 7, site: str | None = None) -> dict:
         return self._call("GET", "/measures", {"days": days, "site": site})

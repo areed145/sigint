@@ -77,6 +77,8 @@ def add_parser(sub: Any, fmt: Any, state_help: str, src_help: str, sink_help: st
     p.add_argument("--since", help="ISO time or a span such as 7D")
     p.add_argument("--monitor")
     p.add_argument("--limit", type=int)
+    p.add_argument("--project", help="only this project's, as `sigint ops projects` names it")
+    a.add_parser("projects", help="the projects it watches something of, with their open alerts")
     p = a.add_parser("event", help="one event (4+ characters of its id are enough)")
     p.add_argument("id")
     p = a.add_parser("explain", help="why an event fired: what moved, score breakdown, similar events")
@@ -188,8 +190,10 @@ def _act(ops: Any, a) -> tuple[Any, int]:
         return {"removed": a.id}, 0
     if act == "events":
         recs = ops.events(open_only=a.open, severity=a.severity, asset=a.asset, label=a.label, since=a.since,
-                          monitor=a.monitor, limit=a.limit)
+                          monitor=a.monitor, limit=a.limit, project=a.project)
         return [r.to_dict() for r in recs], 0
+    if act == "projects":
+        return ops.projects(), 0
     if act == "event":
         rec = ops.event(a.id)
         if rec is None:

@@ -230,6 +230,12 @@ def twin_of(rec: EventRecord, events: list[EventRecord], same: Callable[[EventRe
     return min(twins, key=lambda e: (e.first_seen, _ts(e.start), e.id), default=None)
 
 
+def wants_a_person(e: Any) -> bool:
+    """Whether an open event is one to look at: not one held back, nor one nobody is told of (a trial's), nor one a person has
+    said is no problem."""
+    return not e.held and e.sent and e.label not in ("false", "known")
+
+
 @dataclass(frozen=True)
 class _Brief:
     """What decides whether an event can matter to a run, without reading its record."""
@@ -698,7 +704,10 @@ class EventLog:
         return [r for r in recs if (r.catching_up and r.open) or (r.held and (self._applies_now(r) or self._wrongly_held(r)))]
 
     def _applies_now(self, r: EventRecord) -> bool:
-        return r.open and (self.hold is None or self.hold(r, None, None) is None)
+        if not r.open or self.hold is None:
+            return r.open
+        old_news = getattr(self.hold, "old_news", None)
+        return self.hold(r, None, None) is None and not (old_news is not None and old_news(r))
 
     def _wrongly_held(self, r: EventRecord) -> bool:
         wrongly = getattr(self.hold, "wrongly", None)

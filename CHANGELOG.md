@@ -9,6 +9,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - Sigint says which things are back after some trouble (areed145/relay#578): `POST /ops/recovery` takes Lattice ids and when it began, and answers for
   each whether it is `down`, `silent` or `fine` by its own limits now, and whether it was so `before`. Dispatch asks it before it closes a case.
+- One project at a time (areed145/relay#551). Where one Sigint watches several, `N` in the console picks one, or all of them, from a line at the top of Home,
+  Alerts and Assets. It opens on this Sigint's own, and says when another that is real has an alert open. `GET /ops/projects`, `sigint ops projects` and
+  the MCP tool `list_projects` list them, and `project` narrows assets, events and health. A setup can say that its site is an `exercise`.
 - A site can have a historian of its own (areed145/relay#471). `--historians FILE` (`SIGINT_HISTORIANS`) names the others beside
   `--source`, each with a token of its own, and a setup's `historian` says which one the site's readings are in. Each is read in a thread
   of its own, so one that is slow or away leaves the other sites' alarms on time, and `GET /readyz?historian=<name>` asks about it. With
@@ -107,6 +110,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An alert that a mode held back isn't told any more when the mode changes and nothing was read since it was last seen, longer ago than
+  `--stale-after` (#191). After a lost link the word of the mode comes before the readings of that time, and it paged about planned work that
+  was long done. The run that reads them tells, if it still goes on. While the mode isn't known it is told, as before.
 - Trouble that was over before anyone watched an asset isn't sent any more when one of the pieces that the past is read in ends in the
   middle of it (#187). It opened a case about something from weeks ago. What was still on when the watch began is sent, as before.
 - The automatic review of a pull request waits for the agents it starts, and no longer ends with nothing reviewed (areed145/relay#427).

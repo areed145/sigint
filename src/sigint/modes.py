@@ -45,6 +45,7 @@ log = logging.getLogger("sigint.modes")
 GOOD_FOR = pd.Timedelta("2D")  # a mode Relay has not said for this long isn't known any more
 UNKNOWN = "the mode of {} isn't known, so it applies in every mode"
 KEEP = 200  # changes of mode, per site
+STALE = pd.Timedelta("6h")  # what was last seen longer ago isn't taken as still so when a mode lets go of it
 
 
 def _t(v: Any) -> pd.Timestamp:
@@ -243,8 +244,8 @@ class Holding:
     """What holds back what an event did: its alarm record's modes (``only``), against those it goes by in the ``span`` it was
     judged for. Given to :class:`~sigint.events.EventLog`."""
 
-    def __init__(self, modes: Modes, registry: Any, record_of: Any) -> None:
-        self.modes, self.registry, self.record_of = modes, registry, record_of
+    def __init__(self, modes: Modes, registry: Any, record_of: Any, stale_after: pd.Timedelta = STALE) -> None:
+        self.modes, self.registry, self.record_of, self.stale_after = modes, registry, record_of, stale_after
 
     def __call__(self, event: Any, start: Any = None, end: Any = None) -> dict[str, Any] | None:
         try:
@@ -264,6 +265,16 @@ class Holding:
 
     def _things(self, event: Any) -> Things:
         return things_of(self.registry.get(event.asset))
+
+    def old_news(self, event: Any) -> bool:
+        """Whether ``event`` was last seen long ago, in a mode that held it back, and the mode that lets go of it began since.
+        After a lost link the word of the mode comes before the readings of that time, and it may be long over (#191). The run
+        that reads them tells, if it isn't. A mode that isn't known now is no reason to wait."""
+        end = _t(event.end)
+        if self.modes.now() - end <= self.stale_after or self(event, end, end) is None:
+            return False
+        rec = self.record_of(event)
+        return not self.modes.judged(rec.modes, self._site(event), None, None, self._things(event))[1]
 
     def wrongly(self, event: Any) -> bool:
         """Whether ``event`` was held back by a mode that turns out not to have been on all along."""

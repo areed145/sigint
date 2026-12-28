@@ -642,7 +642,8 @@ The mode is the site's own, such as a helper in Home Assistant, and Relay's hub 
 - **It is kept, and nobody is told.** The event has `suppressed`, with the `mode` that held it back and `since` when the site is
   in it, and the consoles say *held back*. `sigint ops alarms` counts those apart, as `suppressed`.
 - **What still goes on when the mode changes is told then**, with the time it began. A door that was opened at home and is open
-  when everyone has left is an alert at that moment.
+  when everyone has left is an alert at that moment. One last seen longer ago than `--stale-after` (6 hours) waits for a newer reading:
+  after a lost link the word of the mode comes first, and what it held back may be long over.
 - **It is judged by the mode it happened in**, not by the one when Sigint looks. Motion while everyone was away is told, though someone
   came home before the next run, or word of the mode came after it. An asset is read before it is let go, so what ended since the
   last run pages nobody, and a paused alarm stays quiet.

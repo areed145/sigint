@@ -21,6 +21,7 @@ from rich.text import Text
 
 from . import termplot as tp
 from .console import ACCENT, BAD, CHART, CONTACT, DIM, GOOD, INK, LINE, PANEL, WARN, _duration
+from .events import wants_a_person
 
 SEV_STYLE = {"critical": f"bold {CONTACT}", "warning": WARN, "info": ACCENT}
 SEV_MARK = {"critical": "●", "warning": "●", "info": "●"}
@@ -531,8 +532,7 @@ def needs(h: dict, open_events: list, scheduler_error: str = "") -> list[tuple[s
         bad.append(("runs", Text(f"the scheduler is failing: {scheduler_error}", BAD)))
     if s.get("missed"):
         bad.append(("runs", Text(f"the runner is late: {many(s['missed'], 'run', 'runs')} missed", BAD)))
-    # not one held back, nor one nobody is told of (a trial's), nor one a person has said is no problem
-    alerts = [e for e in open_events if not e.held and e.sent and e.label not in ("false", "known")]
+    alerts = [e for e in open_events if wants_a_person(e)]
     critical = sum(e.severity == "critical" for e in alerts)
     if critical:
         bad.append(("alerts", Text(many(critical, "critical alert is open", "critical alerts are open"), BAD)))

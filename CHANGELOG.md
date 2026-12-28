@@ -105,6 +105,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An alert that a mode held back isn't told any more when the mode changes and nothing was read since it was last seen, longer ago than
+  `--stale-after` (#191). After a lost link the word of the mode comes before the readings of that time, and it paged about planned work that
+  was long done. The run that reads them tells, if it still goes on. While the mode isn't known it is told, as before.
 - Trouble that was over before anyone watched an asset isn't sent any more when one of the pieces that the past is read in ends in the
   middle of it (#187). It opened a case about something from weeks ago. What was still on when the watch began is sent, as before.
 - The automatic review of a pull request waits for the agents it starts, and no longer ends with nothing reviewed (areed145/relay#427).

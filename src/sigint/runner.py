@@ -323,7 +323,7 @@ class Runner:
                 run_log=make_store(state_url, namespace="runs"), **kw)
         if r.events is not None and r.events.hold is None:
             r.modes = Modes.from_url(state_url)
-            r.events.hold = Holding(r.modes, r.registry, r.events.record_of)
+            r.events.hold = Holding(r.modes, r.registry, r.events.record_of, r.stale_after)
         return r
 
     def beside(self, lane: str, mine: Callable[[Asset], bool]) -> Runner:

@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- One project at a time (areed145/relay#551). Where one Sigint watches several, `N` in the console picks one, or all of them, from a line at the top of Home,
+  Alerts and Assets. It opens on this Sigint's own, and says when another that is real has an alert open. `GET /ops/projects`, `sigint ops projects` and
+  the MCP tool `list_projects` list them, and `project` narrows assets, events and health. A setup can say that its site is an `exercise`.
 - A site can have a historian of its own (areed145/relay#471). `--historians FILE` (`SIGINT_HISTORIANS`) names the others beside
   `--source`, each with a token of its own, and a setup's `historian` says which one the site's readings are in. Each is read in a thread
   of its own, so one that is slow or away leaves the other sites' alarms on time, and `GET /readyz?historian=<name>` asks about it. With

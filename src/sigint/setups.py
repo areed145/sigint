@@ -28,7 +28,7 @@ import threading
 import time
 import urllib.error
 import urllib.parse
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, fields
 from typing import Any
@@ -589,17 +589,20 @@ class Setups:
     def readings(self, entity: str, source: Any = None, now: Any = None, **where: str | None) -> dict[str, Any]:
         """What a thing in Lattice has to watch: each of its readings by the role an alarm names it by, with what it is now
         and was in the last day when the historian (``source``) can say. ``steps`` says it was only 0 or 1, as a door is.
+        ``series`` is the name its past goes by in :meth:`history`.
         ``where`` is where in Lattice to look (``namespace``, ``tag_scheme``, ``role_attribute``); what it leaves out is as
         the site's setup in that namespace has it, else as the assets file does. An alarm on it needs the same."""
         reader = self._looks({**where}, entity)
         eid, name, tags = self._one(reader, entity)
         blank = dict.fromkeys(("now", "at", "low", "high", "steps"))
-        rows = [{"role": role, "tag": tag, "unit": reader._units.get(tag), **blank} for role, tag in sorted(tags.items())]
+        series = self._series(name, reader.cfg.namespace, tags.values())
+        rows = [{"role": role, "tag": tag, "series": series[tag], "unit": reader._units.get(tag), **blank}
+                for role, tag in sorted(tags.items())]  # fmt: skip
         note = None
         try:
-            lately = _lately(source, sorted(set(tags.values())), now) if source is not None and tags else {}
+            lately = _lately(source, sorted(set(series.values())), now) if source is not None and tags else {}
             for row in rows:
-                row |= lately.get(row["tag"], {})
+                row |= lately.get(str(row["series"]), {})
                 row["steps"] = None if row["now"] is None else bool(row.pop("only", False)) and not row["unit"]
         except Exception as e:  # any source error: what there is to watch is still known
             note = f"the historian can't be read: {type(e).__name__}: {e}"[:300]
@@ -607,6 +610,17 @@ class Setups:
         return {"entity": eid, "name": name, "namespace": reader.cfg.namespace,
                 "tag_scheme": reader.cfg.tag_scheme, "role_attribute": reader.cfg.role_attribute,
                 "site": sites.pop() if len(sites) == 1 else None, "readings": rows, "note": note}  # fmt: skip
+
+    def _series(self, name: str, namespace: str, tags: Iterable[str]) -> dict[str, str]:
+        """What each tag of a thing is called when it is read. A site with a historian of its own can name its tags without the
+        site in front. Then only the thing's own name, or a namespace
+        with that one site, says which historian has them."""
+        here = {s.site: named_in(s.setup) for s in self.all() if (s.setup.get("namespace") or "home") == namespace}
+        front = name.partition("/")[0]
+        site = front if front in here else next(iter(here)) if len(here) == 1 else None
+        if not here.get(site or ""):
+            site = None  # the default historian has them, as Lattice names them
+        return {t: f"{site}/{t}" if site and "/" not in t else t for t in tags}
 
     def modes_near(self, entity: str, **where: str | None) -> list[dict[str, Any]]:
         """The modes an alarm on a thing in Lattice goes by before its site's: the thing's own, else those of the nearest it is

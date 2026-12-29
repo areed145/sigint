@@ -110,6 +110,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A reading of a site with a historian of its own no longer looks empty when no alarm watches it and its tag in Lattice has no site in front (#198).
+  `GET /ops/readings` reads it from that site's historian, and `series` has the name that `GET /ops/history` takes.
 - An alert that a mode held back isn't told any more when the mode changes and nothing was read since it was last seen, longer ago than
   `--stale-after` (#191). After a lost link the word of the mode comes before the readings of that time, and it paged about planned work that
   was long done. The run that reads them tells, if it still goes on. While the mode isn't known it is told, as before.

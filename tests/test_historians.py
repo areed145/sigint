@@ -23,8 +23,11 @@ def _lattice() -> GraphLattice:
     return GraphLattice(
         {"room": ("area", "lake/Bedroom", {}, {"ha_area": "lake/bedroom"}), "t1": _sensor("bedroom"),
          "d1": ("device", "D", {}, {}),
-         "well": ("device", "field/Well", {}, {"ha_device": "field/well"}), "t2": well},
-        [("located_in", "d1", "room"), ("part_of", "t1", "d1"), ("part_of", "t2", "well")])  # fmt: skip
+         "well": ("device", "field/Well", {}, {"ha_device": "field/well"}), "t2": well,
+         "gate": ("device", "field/G1", {}, {"ha_device": "field/g1"}),
+         "t3": ("entity", "field/G1.late", {"device_class": "late"}, {"ha_entity": "G1.late"})},
+        [("part_of", "t3", "gate"),
+         ("located_in", "d1", "room"), ("part_of", "t1", "d1"), ("part_of", "t2", "well")])  # fmt: skip
 
 
 HOUSE = {"assets": [{"place": "ha_area=lake/bedroom", "id": "bedroom", "limits": {"temperature": {"low": 60}}}]}
@@ -122,6 +125,19 @@ def test_a_chart_reads_each_tag_from_its_own_historian(serving):
     got = h.ops.historian().read(["lake/sensor.bedroom", "field/sensor.well"], NOW - pd.Timedelta("1h"), NOW)
     assert got.iloc[-1].to_dict() == {"lake/sensor.bedroom": 50.0, "field/sensor.well": 40.0}
     assert homes.asked == ["lake/sensor.bedroom"] and fields.asked == ["field/sensor.well"]
+
+
+def test_a_reading_that_names_no_site_is_read_from_its_things_own(serving):
+    """No alarm watches the gate, and its tag has no site in front, so only the gate's name says where it is (#198)."""
+    h, homes, fields = serving
+    (row,) = h.ops.readings("ha_device=field/g1")["readings"]
+    assert (row["tag"], row["now"], row["series"]) == ("G1.late", 40.0, "field/G1.late") and not homes.asked
+    (past,) = h.ops.history([row["series"]])["tags"]
+    assert past["now"] == 40.0 and not homes.asked
+    (well,) = h.ops.readings("ha_device=field/well")["readings"]
+    assert well["series"] == well["tag"] == "field/sensor.well"
+    (room,) = h.ops.readings("ha_entity=lake/sensor.bedroom")["readings"]
+    assert room["series"] == room["tag"] and room["now"] == 50.0
 
 
 def test_a_setup_can_only_name_a_historian_of_the_file(serving, tmp_path, monkeypatch):

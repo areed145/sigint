@@ -413,6 +413,8 @@ def watch_modes(runner: Any, again: float = 30.0, beside: list[Any] | None = Non
                 wait = min(wait * 2, 600.0)  # at a leaf nobody says them, and it never will
 
     n = 0
+    if runner.modes is not None:
+        runner.modes.asked = runner.modes.now()
     for s in (runner.events.sinks or []) if runner.modes is not None else []:
         if isinstance(s, RelaySink):
             heard = 0

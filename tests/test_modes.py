@@ -328,6 +328,50 @@ def test_what_was_last_seen_long_before_the_mode_changed_waits_for_the_readings_
     assert h.told.got == told
 
 
+def _off_for_days(state: str, again: str | None = None) -> _House:
+    """Its alarm was held back when the link was lost. A limit that holds takes the last reading for how things are."""
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(90)
+    h.now += pd.Timedelta("9D")
+    h.runner.modes.asked = h.now  # as watch_modes does at the start
+    if again:  # Relay first says what it last knew
+        h.runner.modes.put(_in(again, SINCE, said=h.now))
+    h.runner.run_once(now=h.now)
+    return h
+
+
+@pytest.mark.parametrize("again", [None, "home"])
+def test_word_of_a_mode_that_comes_days_late_waits_for_the_readings_since(state, again):
+    """#203: a well stood still in planned work when the site went away. Back again, its mode came minutes before its
+    readings, and it paged about a well that had made gas for a week."""
+    h = _off_for_days(state, again)
+    assert h.told.got == []
+    h.mode("away", ago="8D")
+    h.now += pd.Timedelta("1min")
+    h.runner.run_once(now=h.now)
+    assert h.told.got == []
+    h.now += pd.Timedelta("20min")
+    h.room.said[h.now] = 70.0
+    h.runner.run_once(now=h.now)
+    h.now += pd.Timedelta("1h")
+    h.runner.run_once(now=h.now)
+    assert h.told.got == [] and not h.runner.events.query(open_only=True)
+
+
+@pytest.mark.parametrize("late", [True, False])
+def test_a_sensor_that_has_nothing_new_to_say_is_told_a_little_later(state, late):
+    """A door that was left open says so once: whether the mode is said late or not at all, somebody has to hear of it."""
+    h = _off_for_days(state)
+    if late:
+        h.mode("away", ago="8D")
+    assert h.told.got == []
+    h.now += pd.Timedelta("31min")
+    h.runner.run_once(now=h.now)
+    assert h.told.got == ["open"]
+
+
 def test_what_was_seen_a_while_ago_is_told_when_the_mode_changes(state):
     """A sensor that says something only when it changes may have been silent for hours."""
     h = _House(state, AWAY | {"limit": {"high": 80, "holds": False}})
@@ -616,6 +660,7 @@ def test_modes_come_from_relay_also_when_it_is_down_at_the_start(state):
     sink.watch_modes = watch  # type: ignore[method-assign]
     h.runner.events.sinks.append(sink)
     assert watch_modes(h.runner, again=0.01) == 0
+    assert h.runner.modes.not_heard_yet()
     assert heard.wait(5)
     h.now, released = T + pd.Timedelta("1h"), []
     h.runner.release = lambda read: released.append(read)  # type: ignore[method-assign]

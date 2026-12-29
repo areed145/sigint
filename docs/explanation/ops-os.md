@@ -110,7 +110,8 @@ missing, such as a limit with no tag. `?dry_run=true` checks the setup and chang
   one site's `select` to another's goes with it.
 - **A setup's records judge only that site's own assets**, after the records file has had its say. The KPI targets stay
   in the records file.
-- **Where Lattice is stays with the node**: the assets file's `lattice`, else `LATTICE_URL` and `LATTICE_TOKEN`.
+- **Where Lattice is stays with the node**: the assets file's `lattice`, else `LATTICE_URL` and `LATTICE_TOKEN`. So does where Dossier is: `DOSSIER_URL` and
+  `DOSSIER_TOKEN`.
 - **Which historian its readings are in** is `historian`, one of those in the node's file
   ([a historian of its own](../how-to/connect-data-sources.md#a-historian-of-its-own-for-a-site)). Without it, that is `--source`.
 - `DELETE /ops/setups/<site>` takes a setup away: its records go and its assets are paused with their history.
@@ -188,6 +189,36 @@ curl -X PUT "http://sigint:8000/ops/site-alarms/lake-front-door:limits:door?vers
 
 Its record is shared with every asset it matches, so its class, response and time to respond stay the site's. Monitors that
 Sigint found by itself when it onboarded an asset aren't listed here: their asset can be paused.
+
+### Limits that documents give
+
+A drawing says that a tank alarms at 85 % and trips at 95 %, and Sigint alerts at 75 %. All three may be right, but somebody should see that
+they differ. [Dossier](https://areed145.github.io/relay/ops-os/) reads the first two. With `DOSSIER_URL` set, and `DOSSIER_TOKEN` where it has a
+token, `GET /ops/document-limits` lists each limit that a document gives, for the projects that this Sigint watches, with where the document
+says it (`cite`) and what Sigint has on that side of the reading (`own`):
+
+| `state` | Means |
+|---|---|
+| `differs` | Sigint watches this side of the reading at another value |
+| `missing` | Sigint has no limit there |
+| `same` | One of Sigint's is the same |
+| `turned_down` | A person said no to this value |
+| `drafted` | A person took it, and the alarm is a draft that nobody has finished |
+
+**A document never sets an alarm by itself.** A person answers:
+
+```bash
+curl -X POST "http://sigint:8000/ops/document-limits/lim_0a1b2c3d4e5f6a7b/answer?by=sam" -H "X-API-Key: $SIGINT_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"take": false, "value": 95, "why": "The control system trips there"}'
+```
+
+- **Taking one changes the alarm that Sigint has**, as changing it by hand would, and leaves its other settings. With several on that side, `alarm`
+  says which.
+- **Where Sigint has none, taking makes a draft.** It has the limit, and still needs somebody to say what to do about it.
+- **`value` is the one you saw.** When the document says another by now, the answer is refused with 409.
+- **An answer holds for that value.** A new version of the drawing with another one is asked again, with the last answer still beside it.
+- **Nothing is converted.** A limit in another unit than the tag's can only be turned down.
+- An agent can read the list and not answer. A caller needs `may: [setup]`.
 
 ### Several conditions in one alarm
 

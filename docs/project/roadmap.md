@@ -21,8 +21,7 @@ Built: alerts on Relay with Lattice ids ([relay#10](https://github.com/areed145/
 Next:
 
 1. **The first ten home alarms** ([relay#65](https://github.com/areed145/relay/issues/65)), each with a response and a tested path to a phone.
-2. **Shelving an alert** for a while, with Dispatch ([relay#54](https://github.com/areed145/relay/issues/54)).
-3. **A standard Ops OS piece** ([relay#83](https://github.com/areed145/relay/issues/83)).
+2. **A standard Ops OS piece** ([relay#83](https://github.com/areed145/relay/issues/83)).
 
 ## Next in Sigint
 

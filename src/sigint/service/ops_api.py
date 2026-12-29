@@ -158,6 +158,17 @@ class SiteAlarmBody(BaseModel):
     summary: str | None = Field(None, examples=["The kitchen is below 55 °F"], description="What a page starts with")
 
 
+class LimitAnswerBody(BaseModel):
+    """What a person says about a limit that a document gives."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    take: bool = Field(description="true: Sigint's alarm goes by it, or a draft is made where it has none. false: leave it")
+    value: float = Field(examples=[85], description="The document's value that you saw. 409 when it says another one now")
+    alarm: str | None = Field(None, description="Which alarm to change, when Sigint has several on that side of the reading")
+    why: str = Field("", max_length=500)
+
+
 By = Annotated[str | None, Query(description="Who is asking, when the token doesn't say")]
 
 
@@ -342,6 +353,18 @@ def ops_router(ops: Ops) -> APIRouter:
     @r.delete("/site-alarms/{alarm_id:path}", summary="Take the change to one of a site's alarms back: it is as the site has it")
     def restore_alarm(who: Installer, alarm_id: str, version: int, by: By = None):
         return guard(lambda: ops.setups.restore_alarm(alarm_id, version, by=who.named(by)))
+
+    @r.get("/document-limits", summary="The limits that documents give (from Dossier), each beside Sigint's own")
+    def document_limits(
+            project: Project = None,
+            state: Annotated[str | None, Query(pattern="^(differs|missing|drafted|turned_down|same)$", description="Only "
+                             "these: differs, missing (Sigint has none on that side), drafted, turned_down or same")] = None):
+        return guard(ops.document_limits.all, project, state)
+
+    @r.post("/document-limits/{limit_id}/answer", summary="Take a document's limit, or turn it down. A document never sets an "
+                                                          "alarm by itself")
+    def answer_limit(who: Installer, limit_id: str, body: LimitAnswerBody, by: By = None):
+        return guard(lambda: ops.document_limits.answer(limit_id, **body.model_dump(), by=who.named(by)))
 
     @r.get("/modes", summary="Each site's operating mode, since when, and the names it has, as Relay last said it")
     def modes():

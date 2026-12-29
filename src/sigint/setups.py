@@ -634,12 +634,18 @@ class Setups:
 
     def _looks(self, where: dict[str, str | None], entity: str) -> LatticeAssets:
         """What reads a thing that a person names. ``where`` is as in :meth:`readings`."""
-        given = {k: v for k, v in where.items() if v}
+        looks = self.looks_in(**where)
+        return self._reader(key_of("readings"), {**looks, "assets": [{"entity": entity, "id": "readings"}]})
+
+    def looks_in(self, namespace: str | None = None, **where: str | None) -> dict[str, str]:
+        """How a namespace in Lattice is read, as a site's setup there has it, else as the assets file does. ``where`` is as in
+        :meth:`readings`."""
+        given = {k: v for k, v in {"namespace": namespace, **where}.items() if v}
         looks = self._where() | given
         same = [s.setup for s in self.all() if (s.setup.get("namespace") or "home") == looks.get("namespace", "home")]
         if same and (self.lattice is None or looks["namespace"] != self.lattice.namespace):
             looks |= {k: str(same[0][k]) for k in ("tag_scheme", "role_attribute") if same[0].get(k) and k not in given}
-        return self._reader(key_of("readings"), {**looks, "assets": [{"entity": entity, "id": "readings"}]})
+        return looks
 
     def things(self, entities: list[str], events: list[EventRecord], source: Any = None, now: Any = None,
                **where: str | None) -> dict[str, Any]:  # fmt: skip

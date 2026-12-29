@@ -60,6 +60,7 @@ class Ops:
                  sinks: list[str] | None = None, sinks_file: str | None = None, now: Any = None,
                  scheduler: Any = None, historians: dict[str, Any] | None = None):
         from .assets import AssetRegistry
+        from .document_limits import DocumentLimits
         from .events import EventLog
         from .setups import Setups
         from .state import make_store
@@ -70,6 +71,7 @@ class Ops:
         self.registry, self.store = AssetRegistry.from_url(self.url), make_store(self.url)
         self.event_log = EventLog.from_url(self.url)
         self.setups = Setups(self.url, self.registry, self.store)
+        self.document_limits = DocumentLimits(self.setups, self.url)
         self.scheduler_status = scheduler
         if historians is None:
             from .historians import load

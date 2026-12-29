@@ -110,16 +110,16 @@ class Historians:
         return self.named[name]
 
     def read(self, tags: list[str], start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
-        return self._each(tags, lambda s, mine: s.read(mine, start, end))
+        return self.each(tags, lambda s, mine: s.read(mine, start, end))
 
     def last(self, tags: list[str], before: pd.Timestamp, after: pd.Timestamp | None = None) -> pd.DataFrame:
         def newest(source: DataSource, mine: list[str]) -> pd.DataFrame:
             last = getattr(source, "last", None)
             return no_readings(mine) if last is None else last(mine, before, after)
 
-        return self._each(tags, newest)
+        return self.each(tags, newest)
 
-    def _each(self, tags: list[str], read: Callable[[DataSource, list[str]], pd.DataFrame]) -> pd.DataFrame:
+    def each(self, tags: list[str], read: Callable[[DataSource, list[str]], pd.DataFrame]) -> pd.DataFrame:
         by: dict[str | None, list[str]] = {}
         for tag, name in self._where(tags):
             by.setdefault(name, []).append(tag)

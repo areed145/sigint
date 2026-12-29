@@ -68,7 +68,9 @@ def client(state, monkeypatch):  # noqa: F811
         ops = Ops(state)
         ops.setups = _setups(state)
         app.include_router(ops_router(ops))
-        return TestClient(app)
+        c = TestClient(app)
+        c.ops = ops
+        return c
 
     return make
 

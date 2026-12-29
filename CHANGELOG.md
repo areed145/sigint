@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A caller can be for exercises only (#201): `exercises: [site, ...]` with `may: [setup]` in the `SIGINT_ACCESS` file. It may set up, read and take away the
+  setups of those sites, each an `exercise` with a namespace and a historian of its own, and may do and read nothing else.
 - Sigint says which things are back after some trouble (areed145/relay#578): `POST /ops/recovery` takes Lattice ids and when it began, and answers for
   each whether it is `down`, `silent` or `fine` by its own limits now, and whether it was so `before`. Dispatch asks it before it closes a case.
 - One project at a time (areed145/relay#551). Where one Sigint watches several, `N` in the console picks one, or all of them, from a line at the top of Home,

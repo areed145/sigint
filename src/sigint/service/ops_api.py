@@ -32,6 +32,11 @@ class LabelBody(BaseModel):
     note: str = Field("", examples=["compressor wash"])
 
 
+class RecoveryBody(BaseModel):
+    entities: list[str] = Field(min_length=1, max_length=1000, description="Lattice ids, of what the trouble may have reached")
+    since: str = Field(examples=["2026-12-26T14:36:00+00:00"], description="When the trouble began")
+
+
 class PlanBody(BaseModel):
     source: str = Field(examples=["pi+https://pi.example/piwebapi"])
     hierarchy: str | None = Field(None, examples=["\\\\AFSRV\\Permian"])
@@ -294,6 +299,11 @@ def ops_router(ops: Ops) -> APIRouter:
     def things(entity: Annotated[list[str], Query(min_length=1, max_length=24, description="A Lattice reference or id")],
                namespace: str | None = None, tag_scheme: str | None = None, role_attribute: str | None = None):
         return guard(ops.things, entity, namespace=namespace, tag_scheme=tag_scheme, role_attribute=role_attribute)
+
+    @r.post("/recovery", summary="Which of the things that some trouble reached are back to how they were before: each one down, "
+                                 "silent or fine by its own limits. It changes nothing")
+    def recovery(body: RecoveryBody):
+        return guard(ops.recovery, body.entities, body.since)
 
     @r.get("/history", summary="The past of some tags (since, up to 31D) to chart, each with its last reading and the limits "
                                "that alarms have on it")

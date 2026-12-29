@@ -720,6 +720,12 @@ class Setups:
         found = self._things.find(self._looks(where, entities[0]), entities)
         return things.of(found, source, self.registry.all(), events, self._book(), self.modes, now)
 
+    def recovery(self, entities: list[str], since: Any, source: Any = None, now: Any = None) -> dict[str, Any]:
+        """Which things are back to how they were before some trouble (:mod:`sigint.recovery`)."""
+        from . import recovery
+
+        return recovery.of(entities, since, source, self.registry.all(), self._book(), self.modes, now)
+
     def history(self, tags: list[str], source: Any = None, since: str = "1D", until: Any = None, points: int = 300
                 ) -> dict[str, Any]:  # fmt: skip
         """Each tag's past, and the limits that alarms have on it (:mod:`sigint.history`)."""

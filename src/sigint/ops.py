@@ -239,6 +239,10 @@ class Ops:
         found = self.setups.things(entities, self.event_log.query(open_only=True), self.historian(), self.now, **where)
         return dict(jsonable(found))
 
+    def recovery(self, entities: list[str], since: str) -> dict[str, Any]:
+        """Which of the things that some trouble since then reached are back to how they were before."""
+        return dict(jsonable(self.setups.recovery(entities, since, self.historian(), self.now)))
+
     def historian(self) -> Any:
         """What to read from: ``source``, or with other historians the one that finds each site's own."""
         from .historians import Historians

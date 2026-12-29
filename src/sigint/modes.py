@@ -43,7 +43,7 @@ log = logging.getLogger("sigint.modes")
 
 
 GOOD_FOR = pd.Timedelta("2D")  # a mode Relay has not said for this long isn't known any more
-HEARS = pd.Timedelta("15min")  # for what comes after a gap: Relay's word of the modes, and then the readings since
+HEARS = pd.Timedelta("30min")  # for what comes after a gap: Relay's word of the modes, and then the readings since
 UNKNOWN = "the mode of {} isn't known, so it applies in every mode"
 KEEP = 200  # changes of mode, per site
 STALE = pd.Timedelta("6h")  # what was last seen longer ago isn't taken as still so when a mode lets go of it
@@ -81,14 +81,15 @@ class Modes:
         """Whether it has only just begun to listen, so that a mode which isn't known may still be said."""
         return self.asked is not None and self.now() - self.asked < HEARS
 
-    def behind(self, wanted: tuple[str, ...], site: str | None, things: Things | None = None) -> bool:
+    def behind(self, wanted: tuple[str, ...], site: str | None, things: Things | None = None, read: Any = None) -> bool:
         """Whether word of a mode came only just now, long after it began. After a lost link it comes before the readings of
-        that time, so what is known of the thing itself may be from before."""
+        that time, so what is known of the thing itself may be from before, unless it was ``read`` since the mode began."""
         now = self.now()
         near = [m for _, _, m in self._nearest(wanted, things, now, now)]
         for m in near or ([own] if site and (own := self.get(site)) is not None else []):
             if (heard := m.get("heard")) and now - _t(heard) < HEARS and _t(heard) - _t(m["since"]) > STALE:
-                return True
+                if read is None or _t(read) <= _t(m["since"]):
+                    return True
         return False
 
     @classmethod
@@ -293,10 +294,11 @@ class Holding:
         rec = self.record_of(event)
         return not self.modes.judged(rec.modes, self._site(event), None, None, self._things(event))[1]
 
-    def waits(self, event: Any) -> bool:
+    def waits(self, event: Any, read: Any = None) -> bool:
         """Whether an ``event`` that was held back stays so for now: the mode isn't known yet, or word of it came late and the
         readings since are still to come. A limit that ``holds`` would else judge by a reading from before the gap (#203).
-        For :data:`HEARS` at the most, since its tag may have had nothing new to say."""
+        For :data:`HEARS` at the most, since its tag may have had nothing new to say,
+        and not once it was ``read`` in that mode."""
         try:
             rec = self.record_of(event)
             if rec is None or not rec.modes:
@@ -304,7 +306,7 @@ class Holding:
             site, things = self._site(event), self._things(event)
             if self.modes.not_heard_yet() and self.modes.judged(rec.modes, site, None, None, things)[1]:
                 return True
-            return self.modes.behind(rec.modes, site, things)
+            return self.modes.behind(rec.modes, site, things, read)
         except Exception as e:  # nothing here may keep an alarm from going off
             log.warning("could not tell whether %s waits for its readings, so it doesn't: %s", event.id, e)
             return False

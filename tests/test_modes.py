@@ -352,7 +352,7 @@ def test_word_of_a_mode_that_comes_days_late_waits_for_the_readings_since(state,
     h.now += pd.Timedelta("1min")
     h.runner.run_once(now=h.now)
     assert h.told.got == []
-    h.now += pd.Timedelta("9min")
+    h.now += pd.Timedelta("20min")
     h.room.said[h.now] = 70.0
     h.runner.run_once(now=h.now)
     h.now += pd.Timedelta("1h")
@@ -367,7 +367,7 @@ def test_a_sensor_that_has_nothing_new_to_say_is_told_a_little_later(state, late
     if late:
         h.mode("away", ago="8D")
     assert h.told.got == []
-    h.now += pd.Timedelta("16min")
+    h.now += pd.Timedelta("31min")
     h.runner.run_once(now=h.now)
     assert h.told.got == ["open"]
 

@@ -674,9 +674,9 @@ class EventLog:
         self._emit([("close", r) for r in out if r.sent and not r.held])
         return out
 
-    def _waits(self, rec: EventRecord) -> bool:
+    def _waits(self, rec: EventRecord, read: Any = None) -> bool:
         waits = getattr(self.hold, "waits", None)
-        return rec.held and waits is not None and waits(rec)
+        return rec.held and waits is not None and waits(rec, read)
 
     def _held_by(self, rec: EventRecord, start: Any, end: Any, notify: bool, was_open: bool = False,
                  heard: Any = None) -> dict[str, Any] | None:
@@ -685,7 +685,8 @@ class EventLog:
         so that isn't among those times: the mode may turn out to have been another by then."""
         why = self.hold(rec, start, end) if self.hold is not None else None
         if why is None:
-            return dict(rec.suppressed or {}) if self._waits(rec) else None
+            read = None if rec.monitor.startswith("silent:") else end if heard is None else heard  # a silence ends at now
+            return dict(rec.suppressed or {}) if self._waits(rec, read) else None
         was = (rec.suppressed or {}) if rec.held else {}
         # each with the modes its alarm was for then: changing those tells nothing of the past, nor hides what is owed
         spans = [[s[0], s[1], s[2] if len(s) > 2 else was.get("only")] for s in was.get("spans") or []]

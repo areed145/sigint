@@ -114,8 +114,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- A Sigint that was off for over two days no longer tells of what a mode held back before it has heard the modes again (#203). It knew none any more, and
-  told of planned work that was long done. When Relay hasn't said the mode fifteen minutes after the start, it tells, as before.
+- An alarm that a mode held back isn't told any more when word of the mode comes after hours without any (#203). After a lost link the readings of that time
+  come later than the word, and a limit that `holds` was judged by its last reading from before, so it told of planned work that was long done. It now
+  waits up to fifteen minutes for the readings, and so does a Sigint that was off for so long that it knows no mode when it starts.
 - A reading of a site with a historian of its own no longer looks empty when no alarm watches it and its tag in Lattice has no site in front (#198).
   `GET /ops/readings` reads it from that site's historian, and `series` has the name that `GET /ops/history` takes.
 - An alert that a mode held back isn't told any more when the mode changes and nothing was read since it was last seen, longer ago than

@@ -551,7 +551,7 @@ class EventLog:
                             changed[rec.id] = rec
                             continue
                         if waited:
-                            rec.suppressed = self._held_by(rec, _ts(rec.start), end, notify)
+                            rec.suppressed = self._held_by(rec, _ts(rec.start), end, notify, heard=heard)
                             if rec.suppressed is None:
                                 self._mark_twin(rec, every)
                                 out += [("open", rec)] if still else [("open", rec), ("close", rec)]
@@ -559,7 +559,7 @@ class EventLog:
                             changed[rec.id] = rec
                             continue
                         if rec.held:
-                            why = self._held_by(rec, start, end, notify, was_open)
+                            why = self._held_by(rec, start, end, notify, was_open, heard)
                             if why is not None:  # and so nobody hears what became of it
                                 rec.suppressed = why | ({} if was_open else {"again": str(start)})
                             else:
@@ -570,7 +570,7 @@ class EventLog:
                             changed[rec.id] = rec
                             continue
                         if still and not was_open:
-                            rec.suppressed = self._held_by(rec, start, end, notify)
+                            rec.suppressed = self._held_by(rec, start, end, notify, heard=heard)
                             if rec.suppressed is None:
                                 self._mark_twin(rec, every, start)  # the other may have opened while this one was closed
                                 out.append(("open", rec))  # whoever was told it closed has to hear that it is back
@@ -600,7 +600,7 @@ class EventLog:
                         self._mark_twin(rec, every)
                         if old and not still:
                             rec.sent = False
-                        elif (why := self._held_by(rec, start, end, notify)) is not None:
+                        elif (why := self._held_by(rec, start, end, notify, heard=heard)) is not None:
                             rec.suppressed, rec.sent = why, False
                         elif old:
                             rec.catching_up, rec.sent = notify, False
@@ -674,17 +674,25 @@ class EventLog:
         self._emit([("close", r) for r in out if r.sent and not r.held])
         return out
 
-    def _held_by(self, rec: EventRecord, start: Any, end: Any, notify: bool, was_open: bool = False) -> dict[str, Any] | None:
+    def _waits(self, rec: EventRecord) -> bool:
+        waits = getattr(self.hold, "waits", None)
+        return rec.held and waits is not None and waits(rec)
+
+    def _held_by(self, rec: EventRecord, start: Any, end: Any, notify: bool, was_open: bool = False,
+                 heard: Any = None) -> dict[str, Any] | None:
         """What holds back what ``rec`` did from ``start`` to ``end``, with all the times it was held back since it was last
-        told. ``silent`` says nobody would have been told anyway."""
+        told. ``silent`` says nobody would have been told anyway. Past the reading that was last ``heard`` nothing is known,
+        so that isn't among those times: the mode may turn out to have been another by then."""
         why = self.hold(rec, start, end) if self.hold is not None else None
         if why is None:
-            return None
+            return dict(rec.suppressed or {}) if self._waits(rec) else None
         was = (rec.suppressed or {}) if rec.held else {}
         # each with the modes its alarm was for then: changing those tells nothing of the past, nor hides what is owed
         spans = [[s[0], s[1], s[2] if len(s) > 2 else was.get("only")] for s in was.get("spans") or []]
         if span := why.pop("span", None):
             only = why.get("only")
+            if heard is not None:
+                span = [span[0], min(span[1], max(span[0], _ts(heard).isoformat(), key=_ts), key=_ts)]
             began = _ts(span[0]) - (_SAME if was_open else pd.Timedelta(0))
             if spans and spans[-1][2] == only and began <= _ts(spans[-1][1]) and _ts(span[1]) >= _ts(spans[-1][0]):  # it went on
                 spans[-1] = [min(spans[-1][0], span[0], key=_ts), max(spans[-1][1], span[1], key=_ts), only]
@@ -701,7 +709,8 @@ class EventLog:
             briefs = self._fresh_index()
             last = self._index.last_of(briefs)
             recs = self._read([i for i, b in briefs.items() if b.held or b.open or i in last])
-        return [r for r in recs if (r.catching_up and r.open) or (r.held and (self._applies_now(r) or self._wrongly_held(r)))]
+        return [r for r in recs if (r.catching_up and r.open)
+                or (r.held and (self._applies_now(r) or self._wrongly_held(r)) and not self._waits(r))]
 
     def _applies_now(self, r: EventRecord) -> bool:
         if not r.open or self.hold is None:

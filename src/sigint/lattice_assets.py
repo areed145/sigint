@@ -75,7 +75,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -298,12 +298,14 @@ class LatticeAssets:
         setup: str | None = None,
         holder: Callable[[Asset], str | None] | None = None,
         changes: Callable[[str], Changes] | None = None,
+        practice: Callable[[str, Iterable[str], bool], list[str]] | None = None,
     ) -> None:
         self.cfg, self.registry, self.store = cfg, registry, monitor_store
         self.fetch = fetch or http_fetch(cfg.token)
         self.setup = setup  # the site whose setup these came with, or None for the assets file's
         self.holder = holder or self._holder  # who else an asset belongs to, in words, or None when it is free
         self.changes = changes or (lambda asset_id: {})  # what a person changed about an asset's alarms (sigint.site_alarms)
+        self.practice = practice  # for an exercise's setup: which tags aren't its own (sigint.setups.Setups._strange)
         self.wait = 20.0  # seconds a sync waits, in all, for assets that are being run
         self._until = 0.0
         self.again = False  # something was left to do, so the next sync is due before ``refresh``
@@ -682,6 +684,8 @@ class LatticeAssets:
     ) -> dict[str, Any]:
         """Register an asset as its entry has it, with what a person changed about its alarms. ``upstream`` and
         ``within`` are what is upstream of it and what it is part of, when that is known already; else Lattice is asked."""
+        if self.practice and self.setup and (strange := self.practice(self.setup, tags.values(), joined is not None)):
+            raise ValueError(f"{asset_id!r} is part of an exercise, and {', '.join(strange)} is another site's")
         name = str(ent.get("name") or eid).split("/", 1)[-1]
         limits = {str(r): dict(v or {}) for r, v in (spec.get("limits") or {}).items()}
         forecasts = {str(r): dict(v or {}) for r, v in (spec.get("forecast") or {}).items()}
@@ -707,6 +711,8 @@ class LatticeAssets:
             want["own"] = own
         if spec.get("site"):
             want["site"] = str(spec["site"])
+        elif self.practice:  # also once its setup is gone, when its tags would be asked
+            want["site"] = self.setup
         if self.setup is not None:
             want["setup"] = self.setup
         if spec.get("trial") and str(self.setup).startswith(ALARM):  # never a site's own asset: nobody would hear of it
@@ -718,6 +724,9 @@ class LatticeAssets:
             reasons.append(f"{NO_TAG} forecast(s) {', '.join(unread)} in Lattice")
         old = self.registry.get(asset_id)
         if old is not None and (had := self.holder(old)):
+            if self.practice:
+                log.warning("asset id %r of the exercise at %s is already in %s", asset_id, self.setup, had)
+                raise Claimed(f"asset id {asset_id!r} is taken already")
             raise Claimed(f"asset id {asset_id!r} is already in {had}")
         was = old if old is not None and old.entity == eid else None  # what was known of another thing says nothing
         if upstream is None:

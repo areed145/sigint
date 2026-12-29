@@ -323,16 +323,21 @@ class Setups:
         if setup.get("exercise") is not True or (old is not None and old.setup.get("exercise") is not True):
             raise PermissionError(f"this token is for exercises, and this setup of {site} isn't one's")
         own = self.lattice.namespace if self.lattice else os.environ.get("LATTICE_NAMESPACE", "home")
-        theirs = [s.setup for s in others if s.site not in only and not s.site.startswith(ALARM)]
-        elsewhere = {str(s.get("namespace") or "home") for s in theirs}
+        real = [s for s in others if s.site not in only or s.setup.get("exercise") is not True]
+        taken = {str(s.setup.get("namespace") or "home") for s in real if not s.site.startswith(ALARM)}
         space = str(setup.get("namespace") or "home")
-        if space in {"home", own, *elsewhere}:
+        if old is None or space != old.setup.get("namespace"):  # else an alarm that a person made is about this exercise
+            taken |= {str(s.setup.get("namespace") or "home") for s in real}
+        if space in {"home", own, *taken}:
             raise PermissionError(f"this token is for exercises, and {space} is another site's project")
         said = {str(a["site"]) for a in setup.get("assets") or [] if a.get("site")}  # the site its alerts are about
-        if away := sorted(said - set(only)):
-            raise PermissionError(f"this token is for the exercises at {', '.join(only)}, not for {', '.join(away)}")
-        if named_in(setup) is None:
+        if away := sorted(said - (set(only) - {s.site for s in real})):
+            raise PermissionError(f"this token is for exercises, and {', '.join(away)} isn't one it may speak for")
+        historian = named_in(setup)
+        if historian is None:
             raise PermissionError(f"this token is for exercises, so {site}'s setup says which historian has its readings")
+        if historian not in self.historians or any(historian == named_in(s.setup) for s in real):
+            raise PermissionError(f"this token is for exercises, and {historian} isn't a historian of one")
 
     def read_from(self) -> dict[str, str | None]:
         """Each site that has a setup, and the historian it names."""
@@ -360,16 +365,29 @@ class Setups:
             if setup.get("refresh"):
                 _duration("refresh", setup["refresh"])
             reader = LatticeAssets(cfg, self.registry, self.monitors, fetch=self.fetch, setup=site,
-                                   holder=lambda a: self.holder(a, site), changes=lambda a: self.changes_to(a, site))  # fmt: skip
+                                   holder=lambda a: self.holder(a, site), changes=lambda a: self.changes_to(a, site),
+                                   practice=self._strange if setup.get("exercise") is True else None)  # fmt: skip
             kept = (setup, reader)
         return kept[1]
 
-    def holder(self, a: Asset, site: str | None) -> str | None:
+    def _strange(self, site: str, tags: Iterable[str], joined: bool) -> list[str]:
+        """The tags that an exercise at ``site`` may not watch: those of another site. Where an asset joins conditions, each tag
+        says which historian it is read from, so all of them name this one."""
+        others = {s.site for s in self.all()} - {site}
+        return [t for t in tags if (t.partition("/")[0] != site if joined else "/" in t and t.partition("/")[0] in others)]
+
+    def _practices(self, site: str | None) -> bool:
+        return site is not None and (raw := self.store.get(site)) is not None and _read(raw).setup.get("exercise") is True
+
+    def holder(self, a: Asset, site: str | None, practice: bool | None = None) -> str | None:
         """Who else has an asset, or None when ``site`` (None: the assets file) may take it: it is new, its own,
-        or whoever it came from no longer names it. One that didn't come from Lattice is a person's, paused or not."""
+        or whoever it came from no longer names it. One that didn't come from Lattice is a person's, paused or not. An
+        exercise (``practice``) never takes over another's, whose history would be lost."""
         other = a.source.get("setup")
         if other == site:
             return None
+        if self._practices(site) if practice is None else practice:
+            return whose(other) if other else "this Sigint's own assets"
         if other is not None:
             entries = [e for s in self._kept() if s.site == other for e in s.setup.get("assets") or []]
             if a.dropped:  # its select no longer finds it: it may have moved to another site's
@@ -386,7 +404,7 @@ class Setups:
         ids |= {i: whose(s.site) for s in others if s.site != site for i in _ids(s.setup.get("assets") or [])}
         for i in _ids(setup.get("assets") or []):
             old = self.registry.get(i)
-            if had := ids.get(i) or (self.holder(old, site) if old is not None else None):
+            if had := ids.get(i) or (self.holder(old, site, setup.get("exercise") is True) if old is not None else None):
                 raise LookupError(f"asset {i!r} is already in {had}")
         try:
             books = self.books() or [AlarmBook.load()]
@@ -842,7 +860,8 @@ class Setups:
         setup = a.source.get("setup")
         cfg = LatticeAssetConfig(url="", namespace=str(a.source["lattice"]))
         reader = LatticeAssets(cfg, self.registry, self.monitors, fetch=self.fetch, setup=setup,
-                               holder=lambda x: self.holder(x, setup), changes=lambda x: self.changes_to(x, setup))  # fmt: skip
+                               holder=lambda x: self.holder(x, setup), changes=lambda x: self.changes_to(x, setup),
+                               practice=self._strange if self._practices(setup) else None)  # fmt: skip
         reader.wait = CHANGE_WAIT
         try:
             reader.rework(a)

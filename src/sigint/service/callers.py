@@ -64,6 +64,8 @@ class Caller(_Model):
     name: str
     token: str | None = Field(None, description="Its token, normally ${ENV_VAR}; a caller without one can't get in")
     may: list[May] | None = Field(None, description="Default: [work]. [] may only read; setup is only ever given by name")
+    exercises: list[str] | None = Field(None, min_length=1, description="The sites of exercises it is for. It may set those up, "
+                                                                        "and nothing else. Default: any site, real ones too")
 
     @field_validator("name")
     @classmethod
@@ -89,6 +91,8 @@ class Caller(_Model):
     def _agents_dont_set_up(self) -> Caller:
         if self.may and May.SETUP in self.may and ActorKind.of(self.name) is ActorKind.AGENT:
             raise ValueError(f"{self.name} is an agent, and an agent may only draft an alarm")
+        if self.exercises and self.may != [May.SETUP]:
+            raise ValueError(f"{self.name} is for exercises, which it can only set up here: that takes may: [setup]")
         return self
 
 
@@ -137,6 +141,7 @@ class Actor:
 
     name: str | None
     may: frozenset[May]
+    exercises: tuple[str, ...] | None = None  # the only sites it may set up, and all that it may do
 
     def named(self, given: str | None) -> str:
         """The name to record. A verified caller is itself and can't act as anyone else."""
@@ -220,15 +225,17 @@ class Door:
     def open(self) -> bool:
         return not (self.key or self.callers or self.sign_in)
 
-    def who(self, *given: str | None) -> Actor | None:
-        """Who sent these keys and tokens, or None when none of them is good. :class:`SignInError` says why a sign-in isn't."""
+    def who(self, *given: str | None, practice: bool = False) -> Actor | None:
+        """Who sent these keys and tokens, or None when none of them is good. :class:`SignInError` says why a sign-in isn't.
+        Only a door that keeps a caller for exercises to its own sites says ``practice``: any other doesn't know it."""
         if self.open:
             return ANYONE
         got = [g for g in given if g]
         for g in got:
             for c in self.callers:
-                if same(g, c.token):
-                    return Actor(c.name, frozenset([May.WORK] if c.may is None else c.may))
+                if same(g, c.token) and (practice or not c.exercises):
+                    only = tuple(c.exercises) if c.exercises else None
+                    return Actor(c.name, frozenset([May.WORK] if c.may is None else c.may), only)
         if any(same(g, self.key) for g in got):
             return READER if self.sign_in else ANYONE
         if self.sign_in and got:
@@ -247,13 +254,19 @@ def asking(request: Request, x_api_key: str | None = Header(default=None),
     """Whoever this request is from: 401 when nothing in it lets them in."""
     door: Door = request.app.state.door
     try:
-        who = door.who(x_api_key, bearer(authorization))
+        who = door.who(x_api_key, bearer(authorization), practice=True)
     except SignInError as e:
         raise HTTPException(401, f"this sign-in was not accepted: {e}") from e
     except ProviderDown as e:
         raise HTTPException(503, str(e)) from e
     if who is None:
         raise HTTPException(401, "invalid or missing X-API-Key")
+    if who.exercises is not None:
+        site = request.path_params.get("site")
+        if (request.method, request.url.path) not in {(how, f"/ops/setups/{site}") for how in ("GET", "PUT", "DELETE")}:
+            raise HTTPException(403, f"{who.name} is for exercises only, and may only set those up")
+        if site not in who.exercises:
+            raise HTTPException(403, f"{who.name} is for the exercises at {', '.join(who.exercises)}, not for {site}")
     return who
 
 

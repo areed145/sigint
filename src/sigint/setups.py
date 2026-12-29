@@ -306,11 +306,33 @@ class Setups:
         """Each site's setup, then each alarm made on its own."""
         return self.all() + _stored(self.alarm_store)
 
-    def get(self, site: str) -> Setup:
+    def get(self, site: str, only: Iterable[str] | None = None) -> Setup:
+        """A site's setup. ``only`` has the sites of a caller for exercises, who gets that of an exercise there."""
         raw = self.store.get(site)
-        if raw is None:
+        kept = _read(raw) if raw is not None else None
+        if kept is None or (only is not None and (site not in only or kept.setup.get("exercise") is not True)):
             raise KeyError(f"no setup for site {site!r}")
-        return _read(raw)
+        return kept
+
+    def _for_exercise(self, site: str, only: Iterable[str], setup: dict[str, Any], others: list[Setup]) -> None:
+        """Refuse whoever is for exercises, ``only`` at some sites, anything but the setup of an exercise at one of those, in a
+        project of its own and with readings of its own."""
+        old = next((s for s in others if s.site == site), None)
+        if site not in only:
+            raise PermissionError(f"this token is for the exercises at {', '.join(only)}, not for {site}")
+        if setup.get("exercise") is not True or (old is not None and old.setup.get("exercise") is not True):
+            raise PermissionError(f"this token is for exercises, and this setup of {site} isn't one's")
+        own = self.lattice.namespace if self.lattice else os.environ.get("LATTICE_NAMESPACE", "home")
+        theirs = [s.setup for s in others if s.site not in only and not s.site.startswith(ALARM)]
+        elsewhere = {str(s.get("namespace") or "home") for s in theirs}
+        space = str(setup.get("namespace") or "home")
+        if space in {"home", own, *elsewhere}:
+            raise PermissionError(f"this token is for exercises, and {space} is another site's project")
+        said = {str(a["site"]) for a in setup.get("assets") or [] if a.get("site")}  # the site its alerts are about
+        if away := sorted(said - set(only)):
+            raise PermissionError(f"this token is for the exercises at {', '.join(only)}, not for {', '.join(away)}")
+        if named_in(setup) is None:
+            raise PermissionError(f"this token is for exercises, so {site}'s setup says which historian has its readings")
 
     def read_from(self) -> dict[str, str | None]:
         """Each site that has a setup, and the historian it names."""
@@ -386,17 +408,27 @@ class Setups:
             if got:
                 self._lock.release()
 
-    def put(self, site: str, setup: dict[str, Any], dry_run: bool = False, by: str | None = None) -> dict[str, Any]:
-        """Use this setup for a site, in place of the one it had, and read its assets. ``dry_run`` only checks it."""
+    def put(self, site: str, setup: dict[str, Any], dry_run: bool = False, by: str | None = None,
+            only: Iterable[str] | None = None) -> dict[str, Any]:  # fmt: skip
+        """Use this setup for a site, in place of the one it had, and read its assets. ``dry_run`` only checks it. ``only``
+        has the sites of a caller for exercises."""
         _not_an_agent(by)
         if not _SITE.fullmatch(site):
             raise ValueError(f"site {site!r} must be lowercase letters, digits, '-' or '_'")
         setup = _current(setup)
-        self._check_historian(setup)
         with self._lock:
-            reader, records = self._reader(site, setup), records_of(site, setup)
             others = self._kept()
-            self._taken(site, setup, [r.id for r in records], others)
+            if only is not None:
+                self._for_exercise(site, only, setup, others)
+            self._check_historian(setup)
+            reader, records = self._reader(site, setup), records_of(site, setup)
+            try:
+                self._taken(site, setup, [r.id for r in records], others)
+            except LookupError as e:
+                if only is None:
+                    raise
+                log.warning("%s's setup of %s was refused: %s", by, site, e)  # it can name another site's
+                raise LookupError("an id in it is taken already. Sigint's log says which") from e
             for b in self.books() or [AlarmBook.load()]:  # the file's records are for every site's assets
                 check_one_unit([*(r for r in b.records if not r.setup), *records])
             old = next((s for s in others if s.site == site), None)
@@ -426,11 +458,11 @@ class Setups:
         warnings = [f"{r.get('asset') or r['entity']}: {r['note']}" for r in rows if r.get("note") and r["result"] != "paused"]
         return {"assets": rows, "warnings": warnings}
 
-    def remove(self, site: str, by: str | None = None) -> Setup:
+    def remove(self, site: str, by: str | None = None, only: Iterable[str] | None = None) -> Setup:
         """Take a site's setup away: its records go, and its assets are paused with their history kept."""
         _not_an_agent(by)
         with self._lock:
-            gone = self.get(site)
+            gone = self.get(site, only)
             self._drop(self.store, site)
             return gone
 

@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A caller can be for exercises only (#201): `exercises: [site, ...]` with `may: [setup]` in the `SIGINT_ACCESS` file. It may set up, read and take away the
+  setups of those sites, each an `exercise` with a namespace and a historian of its own, and may do and read nothing else.
 - One project at a time (areed145/relay#551). Where one Sigint watches several, `N` in the console picks one, or all of them, from a line at the top of Home,
   Alerts and Assets. It opens on this Sigint's own, and says when another that is real has an alert open. `GET /ops/projects`, `sigint ops projects` and
   the MCP tool `list_projects` list them, and `project` narrows assets, events and health. A setup can say that its site is an `exercise`.

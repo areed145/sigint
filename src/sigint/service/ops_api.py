@@ -270,17 +270,18 @@ def ops_router(ops: Ops) -> APIRouter:
         return [s.to_dict() for s in ops.setups.all()]
 
     @r.get("/setups/{site}", summary="What one site adds, and what became of its assets when Lattice was last read")
-    def setup(site: str):
-        return guard(ops.setups.get, site).to_dict() | ops.setups.read(site)
+    def setup(who: Reader, site: str):
+        return guard(ops.setups.get, site, only=who.exercises).to_dict() | ops.setups.read(site)
 
     @r.put("/setups/{site}", summary="Set a site up: replace its assets and alarm records, and read the assets from "
                                      "Lattice (dry_run only checks)")
     def set_up(who: Installer, site: str, body: SetupBody, dry_run: bool = False, by: By = None):
-        return guard(lambda: ops.setups.put(site, body.model_dump(), dry_run=dry_run, by=who.named(by)))
+        return guard(lambda: ops.setups.put(site, body.model_dump(), dry_run=dry_run, by=who.named(by),
+                                              only=who.exercises))
 
     @r.delete("/setups/{site}", summary="Take a site's setup away; its assets are paused and keep their history")
     def take_down(who: Installer, site: str, by: By = None):
-        return guard(lambda: ops.setups.remove(site, by=who.named(by))).to_dict()
+        return guard(lambda: ops.setups.remove(site, by=who.named(by), only=who.exercises)).to_dict()
 
     @r.get("/readings", summary="What a thing in Lattice has for an alarm to watch: each reading's role, unit, value now "
                                 "and range in the last day")

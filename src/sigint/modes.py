@@ -43,6 +43,7 @@ log = logging.getLogger("sigint.modes")
 
 
 GOOD_FOR = pd.Timedelta("2D")  # a mode Relay has not said for this long isn't known any more
+HEARS = pd.Timedelta("10min")  # for Relay to say how each site is after this Sigint started to listen
 UNKNOWN = "the mode of {} isn't known, so it applies in every mode"
 KEEP = 200  # changes of mode, per site
 STALE = pd.Timedelta("6h")  # what was last seen longer ago isn't taken as still so when a mode lets go of it
@@ -73,7 +74,12 @@ class Modes:
         self.store = store
         self.things = things if things is not None else make_store(None)
         self.now = now or (lambda: pd.Timestamp.now(tz="UTC"))
+        self.asked: pd.Timestamp | None = None  # when it began to listen to Relay, which it may not have heard yet
         self._lock = threading.Lock()
+
+    def not_heard_yet(self) -> bool:
+        """Whether it has only just begun to listen, so that a mode which isn't known may still be said."""
+        return self.asked is not None and self.now() - self.asked < HEARS
 
     @classmethod
     def from_url(cls, url: str | None) -> Modes:
@@ -269,12 +275,14 @@ class Holding:
     def old_news(self, event: Any) -> bool:
         """Whether ``event`` was last seen long ago, in a mode that held it back, and the mode that lets go of it began since.
         After a lost link the word of the mode comes before the readings of that time, and it may be long over (#191). The run
-        that reads them tells, if it isn't. A mode that isn't known now is no reason to wait."""
+        that reads them tells, if it isn't. A mode that isn't known now is no reason to wait, unless Sigint was off for so long
+        that it knows none any more, and Relay hasn't had the time to say it (#203)."""
         end = _t(event.end)
         if self.modes.now() - end <= self.stale_after or self(event, end, end) is None:
             return False
         rec = self.record_of(event)
-        return not self.modes.judged(rec.modes, self._site(event), None, None, self._things(event))[1]
+        unknown = self.modes.judged(rec.modes, self._site(event), None, None, self._things(event))[1]
+        return not unknown or self.modes.not_heard_yet()
 
     def wrongly(self, event: Any) -> bool:
         """Whether ``event`` was held back by a mode that turns out not to have been on all along."""

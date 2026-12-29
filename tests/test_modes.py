@@ -328,6 +328,38 @@ def test_what_was_last_seen_long_before_the_mode_changed_waits_for_the_readings_
     assert h.told.got == told
 
 
+def test_a_sigint_that_was_off_for_days_waits_to_hear_the_mode_before_it_lets_go(state):
+    """#203: it knew no mode any more when it started again, so it told of a well that had stood still in planned work."""
+    h = _House(state, AWAY | {"limit": {"high": 80, "holds": False}})
+    h.mode("home")
+    h.run(70)
+    h.run(90)
+    h.now += pd.Timedelta("9D")
+    assert h.runner.modes.all()[0]["mode"] is None
+    h.runner.modes.asked = h.now  # as watch_modes does at the start
+    h.runner.release()
+    assert h.told.got == []
+    h.mode("away", ago="8D")  # said now, and the readings of those days come later
+    assert h.told.got == []
+    h.run(70)
+    h.runner.release()
+    assert h.told.got == []
+
+
+def test_one_that_still_does_not_know_the_mode_a_while_after_its_start_lets_go(state):
+    h = _House(state, AWAY)
+    h.mode("home")
+    h.run(70)
+    h.run(90)
+    h.now += pd.Timedelta("9D")
+    h.runner.modes.asked = h.now
+    h.runner.release()
+    assert h.told.got == []
+    h.now += pd.Timedelta("11min")
+    h.runner.release()
+    assert h.told.got == ["open"]
+
+
 def test_what_was_seen_a_while_ago_is_told_when_the_mode_changes(state):
     """A sensor that says something only when it changes may have been silent for hours."""
     h = _House(state, AWAY | {"limit": {"high": 80, "holds": False}})
@@ -616,6 +648,7 @@ def test_modes_come_from_relay_also_when_it_is_down_at_the_start(state):
     sink.watch_modes = watch  # type: ignore[method-assign]
     h.runner.events.sinks.append(sink)
     assert watch_modes(h.runner, again=0.01) == 0
+    assert h.runner.modes.not_heard_yet()
     assert heard.wait(5)
     h.now, released = T + pd.Timedelta("1h"), []
     h.runner.release = lambda read: released.append(read)  # type: ignore[method-assign]

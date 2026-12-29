@@ -691,8 +691,9 @@ class EventLog:
         spans = [[s[0], s[1], s[2] if len(s) > 2 else was.get("only")] for s in was.get("spans") or []]
         if span := why.pop("span", None):
             only = why.get("only")
-            if heard is not None:
-                span = [span[0], min(span[1], max(span[0], _ts(heard).isoformat(), key=_ts), key=_ts)]
+            first, last, known = (pd.Timestamp(_ts(x)) for x in (*span, heard if heard is not None else span[1]))
+            if known < last:
+                span = [span[0], max(first, known).isoformat()]
             began = _ts(span[0]) - (_SAME if was_open else pd.Timedelta(0))
             if spans and spans[-1][2] == only and began <= _ts(spans[-1][1]) and _ts(span[1]) >= _ts(spans[-1][0]):  # it went on
                 spans[-1] = [min(spans[-1][0], span[0], key=_ts), max(spans[-1][1], span[1], key=_ts), only]

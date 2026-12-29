@@ -37,8 +37,8 @@ and the log says so.
   [monitors API](../reference/rest.md) and changes nothing there, because the monitors behind the alarms are among them. It can
   still label events and score data that it sends.
 - **A caller with `exercises` is for those sites only.** It may set them up, read their setups and take them away, and do or read nothing else, here or over MCP.
-  Such a setup says `exercise: true`, has a `namespace` that no other site has, names the `historian` that its readings are in, and its assets name no
-  other `site`. An id that something else has is refused without saying who has it, which is in Sigint's log.
+  Such a setup says `exercise: true`, has a `namespace` that no other site has, names the `historian` that its readings are in, and its assets are about no
+  other `site`. The historian can't be one that a real site's setup names, so send the real sites' setups first where they have one of their own. An id that something else has is refused without saying who has it, which is in Sigint's log.
 - **The [MCP server](deploy.md#mcp-server-for-agents) over HTTP lets in the same callers**, with the same rights as the monitors API:
   an agent with its own token reads and analyzes there, and changes no monitor. Over stdio it asks nobody, because whoever starts it already has
   Sigint's state.

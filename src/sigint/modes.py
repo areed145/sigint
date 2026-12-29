@@ -43,7 +43,7 @@ log = logging.getLogger("sigint.modes")
 
 
 GOOD_FOR = pd.Timedelta("2D")  # a mode Relay has not said for this long isn't known any more
-HEARS = pd.Timedelta("10min")  # for Relay to say how each site is after this Sigint started to listen
+HEARS = pd.Timedelta("15min")  # for Relay to say how each site is after this Sigint started to listen
 UNKNOWN = "the mode of {} isn't known, so it applies in every mode"
 KEEP = 200  # changes of mode, per site
 STALE = pd.Timedelta("6h")  # what was last seen longer ago isn't taken as still so when a mode lets go of it

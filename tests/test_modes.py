@@ -355,7 +355,7 @@ def test_one_that_still_does_not_know_the_mode_a_while_after_its_start_lets_go(s
     h.runner.modes.asked = h.now
     h.runner.release()
     assert h.told.got == []
-    h.now += pd.Timedelta("11min")
+    h.now += pd.Timedelta("16min")
     h.runner.release()
     assert h.told.got == ["open"]
 

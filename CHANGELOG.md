@@ -190,6 +190,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   where its own tags have a value, so a limit's `on_delay` is met by a sparse SCADA poll instead of never.
 ### Changed
 
+- The roadmap page no longer lists shelving an alert as next: Dispatch does it (areed145/relay#653).
 - What checks a person's sign-in is now `id_token.py`, the same file in every piece, copied from Relay's developer kit (areed145/relay#416).
   Who gets in, and what they may do, is as before.
 - Names that meant two things have one each (#140). The alert class `alert` is now `notice` and `event` is now `log`. An alarm record's

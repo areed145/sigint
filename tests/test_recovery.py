@@ -10,6 +10,8 @@ from test_setups import _setups
 from test_story import NOW, _asset, _garage
 from test_story import _Past as _Whole
 
+from sigint.historians import Historians
+
 DIP = NOW - pd.Timedelta("40min")
 WELLS = {f"w{i}": f"w{i}.tubing_p" for i in range(1, 5)}
 
@@ -27,6 +29,15 @@ class _Past(_Whole):
     def last(self, tags: list[str], before: Any, after: Any = None) -> pd.DataFrame:
         d = self.data[self.data.index < before]
         return pd.concat([d[t].dropna().tail(1) for t in tags], axis=1, sort=True)
+
+
+class _Plain:
+    """One that can't say its newest reading, as most can't."""
+
+    name = "plain"
+
+    def __init__(self, data: pd.DataFrame) -> None:
+        self.read = _Whole(data).read
 
 
 def _pad(s: Any, limit: dict[str, Any] | None = None) -> pd.DataFrame:
@@ -102,3 +113,19 @@ def test_over_http(state, monkeypatch):
     assert _states(got) == {"w1": ("fine", False), "w2": ("down", False)}
     assert c.post("/ops/recovery", json={"entities": [], "since": DIP.isoformat()}).status_code == 422
     assert c.post("/ops/recovery", json={"entities": ["w1"], "since": "soon"}).status_code == 422
+
+
+def test_each_of_several_historians_is_read_as_it_can_be(state):
+    """One that can't say its newest reading, whatever its age, is read a day back (areed145/relay#578)."""
+    s = _setups(state, _garage())
+    past = _Plain(_pad(s))
+    both = Historians(past, {}, dict, s.registry)
+    want = {"w1": ("fine", False), "w2": ("down", False), "w3": ("down", True), "w4": ("silent", False)}
+    assert _states(s.recovery(list(WELLS), DIP.isoformat(), both, NOW)) == want
+
+
+def test_one_that_is_down_with_nothing_from_before_isnt_said_to_have_been_down(state):
+    s = _setups(state, _garage())
+    past = _pad(s)
+    past.loc[past.index < DIP, "w2.tubing_p"] = None
+    assert _states(s.recovery(["w2"], DIP.isoformat(), _Plain(past), NOW)) == {"w2": ("down", False)}

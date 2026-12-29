@@ -24,10 +24,12 @@ import pandas as pd
 
 from .alarm_records import AlarmBook
 from .assets import Asset
+from .historians import Historians
 from .history import WAIT, _numbers, _reading, _turns, held, limits_of
 from .modes import Modes
 from .runner import read_history
 from .tryout import utc
+from .utils import no_readings
 
 MOST = 1000  # things in one answer
 LEAD = pd.Timedelta("1h")  # before the first alert: trouble starts some time before anybody is told
@@ -82,6 +84,8 @@ def _watches(a: Asset, book: AlarmBook, modes: Modes) -> list[_Watch]:
 
 def _last(source: Any, tags: list[str], at: pd.Timestamp) -> pd.DataFrame | None:
     """The newest reading of each tag up to a moment, however old when the historian can say."""
+    if isinstance(source, Historians):  # one of them may not be able to
+        return source.each(tags, lambda s, mine: f if (f := _last(s, mine, at)) is not None else no_readings(mine))
     if (last := getattr(source, "last", None)) is not None:
         found: pd.DataFrame | None = last(tags, at)
         return found
@@ -134,7 +138,8 @@ def of(
             "at": seen["at"] if seen else None,
             "low": w.low,
             "high": w.high,
-            "before": w.state(was, began - LEAD) != "fine",
+            # with nothing from before, only one that says nothing now either was that way already
+            "before": seen is None if was is None else w.state(was, began - LEAD) != "fine",
         }
 
     out = []

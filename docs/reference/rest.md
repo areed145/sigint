@@ -414,6 +414,9 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `GET` | `/ops/setups/{site}` | What one site adds, and what became of its assets when Lattice was last read |
 | `PUT` | `/ops/setups/{site}` | Set a site up: replace its assets and alarm records, and read the assets from Lattice (dry_run only checks) |
 | `DELETE` | `/ops/setups/{site}` | Take a site's setup away; its assets are paused and keep their history |
+| `GET` | `/ops/waiting-changes` | The changes that would weaken an alarm that [takes two people](../explanation/ops-os.md#an-alarm-that-takes-two-people-to-turn-off), until they are agreed: who asked (`by`), `why`, `until`, which `alarms`, and how many more people it `needs` |
+| `POST` | `/ops/waiting-changes/{change_id}/agree` | Want a change that somebody else asked for too: `{by}`. It is made once two people do. 403 for whoever asked, an agent or a service, 404 when it was answered or lapsed, 409 when what it changes was changed since |
+| `POST` | `/ops/waiting-changes/{change_id}/turn-down` | Say no to a change that waits, with `{by, why}`, or take back your own |
 | `GET` | `/ops/readings` | What a thing in Lattice has for an alarm to watch: each reading's role, unit, value now and range in the last day |
 | `GET` | `/ops/things` | Things in Lattice with the readings of what is in them: each one's value now, how it is watched, the alert open about it, and whether it stands out |
 | `POST` | `/ops/recovery` | Which of the things that some trouble reached (`entities`, `since`) are back to how they were before: each one `down`, `silent` or `fine` by its own limits. It changes nothing |
@@ -425,8 +428,8 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `DELETE` | `/ops/alarms/{alarm_id}` | Take the version of an alarm you name away; its history is kept |
 | `GET` | `/ops/site-alarms` | The alarms the assets file and each setup bring, as the site has them (`own`) and as they are now (`settings`) |
 | `GET` | `/ops/site-alarms/{alarm_id}` | One of a site's alarms, with the version to send back when changing it |
-| `PUT` | `/ops/site-alarms/{alarm_id}?version=` | Turn one of a site's alarms off (`on: false`), or change its settings (version 0: nobody has; dry_run only checks). 409 when someone changed it since |
-| `DELETE` | `/ops/site-alarms/{alarm_id}?version=` | Take the change to one of a site's alarms back: it is as the site has it |
+| `PUT` | `/ops/site-alarms/{alarm_id}?version=` | Turn one of a site's alarms off (`on: false`), or change its settings (version 0: nobody has; dry_run only checks), with `why`, and `until` when it is taken back by itself. 409 when someone changed it since. 202 when it waits for a second person |
+| `DELETE` | `/ops/site-alarms/{alarm_id}?version=` | Take the change to one of a site's alarms back: it is as the site has it. `?override=true&why=` turns on again what somebody else turned off, for an alarm that takes two people |
 | `GET` | `/ops/document-limits` | The limits that documents give (from Dossier), each beside Sigint's own: `items`, `total` and how many are in each of the `states`. `?state=` and `?project=` narrow it. See [Limits that documents give](../explanation/ops-os.md#limits-that-documents-give) |
 | `POST` | `/ops/document-limits/{limit_id}/answer` | Take a document's limit, or turn it down: `{take, value, alarm, why}`. A document never sets an alarm by itself |
 | `GET` | `/ops/modes` | Each site's operating mode, since when, and the names it has, as Relay last said it |

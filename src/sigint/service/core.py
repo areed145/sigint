@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 import os
 import threading
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -198,6 +199,7 @@ class MonitorService:
         self.store = store
         self._locks: dict[str, threading.Lock] = {}
         self._glock = threading.Lock()
+        self.refuse: Callable[[str], None] = lambda series_id: None  # raises for a monitor that one person can't change
 
     def _lock(self, sid: str) -> threading.Lock:
         with self._glock:
@@ -205,6 +207,7 @@ class MonitorService:
 
     def create(self, series_id: str, pipeline: dict, fit_data: dict | None = None, lookback: Any = None,
                replace: bool = False) -> dict[str, Any]:
+        self.refuse(series_id)
         with self._lock(series_id):
             if self.store.get(series_id) is not None and not replace:
                 raise FileExistsError(f"monitor {series_id!r} exists (use replace=true)")
@@ -216,12 +219,14 @@ class MonitorService:
             return m.info()
 
     def fit(self, series_id: str, data: dict) -> dict[str, Any]:
+        self.refuse(series_id)
         with self._lock(series_id):
             m = Monitor(series_id, store=self.store)
             m.fit(parse_data(data))
             return m.info()
 
     def process(self, series_id: str, data: dict, include_scores: bool = True) -> dict[str, Any]:
+        self.refuse(series_id)
         with self._lock(series_id):
             m = Monitor(series_id, store=self.store)
             res = m.process(parse_data(data))
@@ -240,10 +245,12 @@ class MonitorService:
             return {"labels": len(m.state["labels"])}
 
     def tune(self, series_id: str, apply: bool = True) -> dict[str, Any]:
+        self.refuse(series_id)
         with self._lock(series_id):
             return _clean(Monitor(series_id, store=self.store).tune_threshold(apply=apply))
 
     def maintenance(self, series_id: str, start: str, end: str, note: str = "") -> dict[str, Any]:
+        self.refuse(series_id)
         with self._lock(series_id):
             m = Monitor(series_id, store=self.store)
             m.add_maintenance(start, end, note)
@@ -258,6 +265,7 @@ class MonitorService:
             return _clean(Monitor(series_id, store=self.store).shadow_report())
 
     def shadow_promote(self, series_id: str) -> dict[str, Any]:
+        self.refuse(series_id)
         with self._lock(series_id):
             return _clean(Monitor(series_id, store=self.store).promote_shadow())
 
@@ -273,6 +281,7 @@ class MonitorService:
         return self.store.keys()
 
     def delete(self, series_id: str) -> None:
+        self.refuse(series_id)
         with self._lock(series_id):
             self.store.delete(series_id)
 

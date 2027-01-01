@@ -11,6 +11,9 @@ What a change doesn't say stays the site's. It is kept beside the setups, so sen
 file again, leaves it. Taking it back (``DELETE``) restores the site's. One that is off isn't watched at all: an alert it
 has open closes at the next run.
 
+A change can say ``why``, and ``until`` when it holds: then it is taken back by itself. For an alarm that the site lists under
+``second_person`` both are needed, and somebody else has to agree first (:mod:`sigint.second_person`).
+
 An alarm is named by its asset and the monitor its events carry: ``<asset>:limits:<role>``, ``<asset>:silent:<role>``,
 ``<asset>:forecast:<role>`` or ``<asset>:conditions``. An alarm that a person made on its own (:mod:`sigint.single_alarms`)
 isn't one of them: it is changed as itself.
@@ -51,6 +54,9 @@ class Kept:
     at: str
     by: str | None = None
     setup: str | None = None  # whose alarm it was, None for the assets file's: another site's of the same id isn't this one
+    why: str = ""
+    until: str | None = None  # when it is taken back by itself
+    agreed_by: list[str] = field(default_factory=list)  # who else wanted it, where the site asks for that
 
 
 @dataclass

@@ -12,7 +12,8 @@ forecast_setpoint, assess_control_loop, alarm_system_kpis, list_asset_templates,
 create_monitor, process_monitor, monitor_info, monitor_drift, label_event,
 add_maintenance_window, list_monitors, delete_monitor. What Sigint thinks is wrong, and what it was told to
 watch for, are read with the operations API's own answers: list_events, event_info, explain_event, list_alarms,
-alarm_info, list_site_alarms, list_document_limits.
+alarm_info, list_site_alarms, list_document_limits, list_waiting_changes. ask_alarm_change asks people to weaken an
+alarm that takes two of them.
 Data uses the same JSON payloads as the REST service (see ``service/core.py``).
 Over HTTP it lets in whom the REST service lets in, by ``SIGINT_API_KEY`` and ``SIGINT_ACCESS`` (see
 :mod:`sigint.service.callers`), and an agent may read, analyze and not change a monitor. Over stdio nobody is asked:
@@ -34,7 +35,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ..id_token import ProviderDown, SignInError
 from ..ops import Ops, jsonable, state_url
 from . import core
-from .callers import Access, Denied, Door, bearer
+from .callers import Access, Denied, Door, May, bearer
 
 log = logging.getLogger("sigint.service")
 ACTOR = "sigint.actor"  # where a request's scope keeps who it is from
@@ -94,17 +95,32 @@ def _may_change(ctx: Context) -> None:
         raise ToolError(str(e)) from e
 
 
+def _name(ctx: Context, given: str | None) -> str:
+    """Who is asking. Over stdio there is no request, so it is an agent by the name it gives."""
+    request = ctx.request_context.request
+    who = request.scope.get(ACTOR) if request is not None else None
+    if who is None:
+        return given or "agent:mcp"
+    try:
+        who.needs(May.WORK)
+        return str(who.named(given))
+    except Denied as e:
+        raise ToolError(str(e)) from e
+
+
 def _asked(fn: Any, *args: Any, **kw: Any) -> Any:
     """What the operations say, or why they can't, as the operations API's refusals say it: a tool's own crash is not told."""
     try:
         return fn(*args, **kw)
-    except (LookupError, ValueError, ConnectionError) as e:
+    except (LookupError, PermissionError, ValueError, ConnectionError) as e:
         raise ToolError(str(e.args[0] if e.args else e)) from e
 
 
 def build_server(service: core.MonitorService | None = None, ops: Any = None):
     """``ops`` answers what the operations API does, from ``SIGINT_STATE_URL`` unless given: an :class:`~sigint.ops.Ops`."""
     svc = service or core.MonitorService()
+    if ops is not None:
+        svc.refuse = ops.setups.refuse_monitor
 
     @cache
     def operations() -> Any:  # opened when first asked: most calls bring their own data
@@ -333,6 +349,21 @@ def build_server(service: core.MonitorService | None = None, ops: Any = None):
     def list_site_alarms() -> list[dict[str, Any]]:
         """The alarms that the assets file and each site's setup bring, as the site has them and as they are now."""
         return jsonable(_asked(operations().setups.site_alarms))
+
+    @mcp.tool()
+    def list_waiting_changes() -> list[dict[str, Any]]:
+        """Changes that would weaken an important alarm, and wait for a second person: who asked, why, until when, which alarms,
+        and how many more people have to agree (needs). Only people agree."""
+        return jsonable(_asked(operations().setups.waiting_changes))
+
+    @mcp.tool()
+    def ask_alarm_change(alarm_id: str, change: dict[str, Any], version: int, why: str, until: str | None = None,
+                         by: str | None = None, *, ctx: Context) -> dict[str, Any]:
+        """Ask people to weaken one of a site's alarms that takes two people (second_person in list_site_alarms): off
+        ({"on": false}), or with a looser limit. Nothing changes until two people agree. why says what for, and until when it
+        comes back. version is as list_site_alarms has it. Any other alarm is a person's to change."""
+        sent = change | {"why": why} | ({"until": until} if until else {})
+        return jsonable(_asked(operations().setups.change_alarm, alarm_id, sent, version, by=_name(ctx, by), only_ask=True))
 
     @mcp.tool()
     def list_document_limits(project: str | None = None, state: str | None = None) -> dict[str, Any]:

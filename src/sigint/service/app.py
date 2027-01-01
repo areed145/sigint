@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..id_token import ProviderDown, SignInError
+from ..second_person import Listed
 from . import core
 from .api_docs import API_DESCRIPTION, TAGS, route
 from .callers import Access, Actor, Denied, Door, May, asking, bearer
@@ -278,7 +279,7 @@ def create_app(service: core.MonitorService | None = None, access: Access | None
     def guard(fn, *a, **kw):
         try:
             return fn(*a, **kw)
-        except FileExistsError as e:
+        except (FileExistsError, Listed) as e:
             raise HTTPException(409, str(e)) from e
         except KeyError as e:
             raise HTTPException(404 if "no saved state" in str(e) else 400, str(e)) from e
@@ -461,7 +462,7 @@ def create_app(service: core.MonitorService | None = None, access: Access | None
 
     @app.delete("/monitors/{series_id:path}", dependencies=work, status_code=204, **route("DELETE /monitors/{series_id}"))
     def monitor_delete(series_id: str):
-        svc.delete(series_id)
+        guard(svc.delete, series_id)
 
     @app.websocket("/monitors/{series_id:path}/ws")
     async def monitor_ws(ws: WebSocket, series_id: str):

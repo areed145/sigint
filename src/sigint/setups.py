@@ -13,12 +13,15 @@ The files still work, and their alarm records come first. A setup's records judg
 sites can each say what ``limits:temperature`` means. Where Lattice is, and the token for it, stay on this side
 (``LATTICE_URL`` and ``LATTICE_TOKEN``, or the assets file's): a setup can't send the token somewhere else.
 
+A setup may list the alarms that it takes two people to turn off (``second_person``, :mod:`sigint.second_person`).
+
 An alarm that a person makes on its own (:mod:`sigint.single_alarms`) is kept beside the setups, never in one, so sending
 a site's setup again leaves it as it is.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -44,12 +47,28 @@ from .events import EventRecord
 from .historians import named_in
 from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, forecasts_of, names, ref_of
 from .modes import Modes, things_of
+from .second_person import (
+    LONG,
+    Listed,
+    Say,
+    SecondPerson,
+    Waiting,
+    WaitingChange,
+    new_id,
+    now_iso,
+    over,
+    person,
+    time_of,
+    weaker,
+)
 from .single_alarms import STAGE, check_stage, key_of, known, lasting, same_news, setup_of, stage_of, tidy, until_of, whose
 from .site_alarms import Changes, Kept, Watched, came_with, own_of, settings_in, still, words_of
 from .site_alarms import tidy as tidy_change
 from .state import MemoryStore, StateStore, make_store
 
 log = logging.getLogger("sigint.setups")
+TWO = "second_person"
+LOOKS = ("namespace", "tag_scheme", "role_attribute", "historian", "exercise")  # what every asset of a setup is read by
 CHANGE_WAIT = 5.0  # seconds a change to an alarm waits for the run that has its asset
 _SITE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _MATCH = ("asset", "monitor", "entity", "detection", "kind", "name")  # what an alarm record can match on, and its summary name
@@ -245,11 +264,61 @@ def alarm_book(state_url: str | None, path: str | None = None) -> AlarmBook:
     return _extend(AlarmBook.load(path), kept, AssetRegistry.from_url(state_url), changes)
 
 
-def _changes(store: StateStore) -> list[Kept]:
-    """What people changed about the alarms a site came with, without anything a newer Sigint added."""
+def _stored_changes(store: StateStore) -> list[Kept]:
+    """What people changed about the alarms a site came with, as it is kept, without anything a newer Sigint added."""
     names = {f.name for f in fields(Kept)}
     raws = [raw for k in sorted(store.keys()) if (raw := store.get(k)) is not None]
     return [Kept(**{k: v for k, v in json.loads(raw).items() if k in names}) for raw in raws]
+
+
+def _changes(store: StateStore) -> list[Kept]:
+    """The same as it counts now: a change whose time is up is taken back."""
+    return [replace(k, change=None) if over(k.until) else k for k in _stored_changes(store)]
+
+
+def _watched_by(entry: dict[str, Any]) -> Watched:
+    """What an entry of a setup has its asset watched by."""
+    limits, forecast = ({str(r): dict(v or {}) for r, v in (entry.get(k) or {}).items()} for k in ("limits", "forecast"))
+    return Watched(limits, forecast, entry.get("conditions"))
+
+
+def _entry_of(setup: dict[str, Any], asset_id: str) -> dict[str, Any] | None:
+    entries = setup.get("assets") or []
+    if str(setup.get("id") or "").startswith(ALARM):
+        return entries[0] if entries else None
+    return next((e for e in entries if e.get("id") == asset_id and not e.get("select")), None)
+
+
+def _digest(setup: dict[str, Any] | None) -> str:
+    return hashlib.sha256(json.dumps(setup, sort_keys=True, default=str).encode()).hexdigest()
+
+
+class _Lists:
+    """Which alarms take two people: by the records file's list, and that of each site's setup."""
+
+    def __init__(self, book: AlarmBook, sites: dict[str, SecondPerson]) -> None:
+        self.book, self.sites = book, sites
+        self.file: SecondPerson = book.second_person or SecondPerson()
+
+    def __bool__(self) -> bool:
+        return bool(self.file.alarms or any(s.alarms for s in self.sites.values()))
+
+    def site_of(self, a: Asset) -> str | None:
+        tags = list(a.tags.values()) or list(((a.source.get("own") or {}).get("tags") or {}).values())
+        return self.book.site(a.id, tags) if self.book.site else a.source.get("setup")
+
+    def longest(self, a: Asset, monitor: str) -> str | None:
+        """How long this alarm may be off or looser before it is agreed again. None when one person may do it."""
+        if not self:
+            return None
+        record = self.book.find(**_about(a, monitor))
+        names = (record.id if record else None, f"{a.id}:{monitor}")
+        said = [s for s in (self.file, self.sites.get(self.site_of(a) or "", SecondPerson())) if s.lists(*names)]
+        return min((s.longest for s in said), key=pd.Timedelta, default=None)
+
+
+def _about(a: Asset, monitor: str) -> dict[str, Any]:
+    return {"asset": a.id, "monitor": monitor, "entity": a.entity, "detection": "", "name": a.name}
 
 
 def _extend(book: AlarmBook, setups: list[Setup], registry: AssetRegistry, changes: list[Kept]) -> AlarmBook:
@@ -288,6 +357,8 @@ class Setups:
         self.alarm_store = make_store(state_url, namespace="alarms")
         self.change_store = make_store(state_url, namespace="alarm_changes")  # to the alarms a site came with
         self.modes = Modes.from_url(state_url)
+        self.waiting = Waiting(make_store(state_url, namespace="waiting_changes"))  # for a second person
+        self.say: Say = lambda kind, data, entities, chain: None  # publishes what became of an alarm or a change
         self.gone = make_store(state_url, namespace="alarms_gone")  # the last version of each alarm taken away
         # the books in use in this process, brought up to date with each change
         self.books: Callable[[], list[AlarmBook]] = lambda: []
@@ -427,9 +498,10 @@ class Setups:
                 self._lock.release()
 
     def put(self, site: str, setup: dict[str, Any], dry_run: bool = False, by: str | None = None,
-            only: Iterable[str] | None = None) -> dict[str, Any]:  # fmt: skip
+            only: Iterable[str] | None = None, why: str = "", agreed: WaitingChange | None = None) -> dict[str, Any]:  # fmt: skip
         """Use this setup for a site, in place of the one it had, and read its assets. ``dry_run`` only checks it. ``only``
-        has the sites of a caller for exercises."""
+        has the sites of a caller for exercises. One that weakens an alarm on a list waits for a second person, unless it is
+        what was ``agreed``."""
         _not_an_agent(by)
         if not _SITE.fullmatch(site):
             raise ValueError(f"site {site!r} must be lowercase letters, digits, '-' or '_'")
@@ -439,6 +511,7 @@ class Setups:
             if only is not None:
                 self._for_exercise(site, only, setup, others)
             self._check_historian(setup)
+            SecondPerson.parse(setup.get(TWO))
             reader, records = self._reader(site, setup), records_of(site, setup)
             try:
                 self._taken(site, setup, [r.id for r in records], others)
@@ -453,8 +526,14 @@ class Setups:
             changed = old is None or old.setup != setup
             out: dict[str, Any] = {"site": site, "changed": changed, "records": [r.id for r in records], "assets": [],
                                    "warnings": []}  # fmt: skip
+            hit = self._loosened(site, old.setup, setup) if old and changed and agreed is None else []
+            if hit:
+                out["warnings"].append(f"it waits for a second person, since it weakens {', '.join(x['name'] for x in hit)}")
             if dry_run:
-                return out
+                return out | ({"waits": True} if hit else {})
+            if hit and old:
+                asked = self._ask("setup", site, setup, hit, by, why, None, site=site, was=_digest(old.setup))
+                return out | {"changed": False, "asked": True, "waiting": asked.to_dict()}
             if changed:
                 self._keep(self.store, site, setup, old, others, reader, by=by)
             self._readers.setdefault(site, (setup, reader))
@@ -476,13 +555,18 @@ class Setups:
         warnings = [f"{r.get('asset') or r['entity']}: {r['note']}" for r in rows if r.get("note") and r["result"] != "paused"]
         return {"assets": rows, "warnings": warnings}
 
-    def remove(self, site: str, by: str | None = None, only: Iterable[str] | None = None) -> Setup:
-        """Take a site's setup away: its records go, and its assets are paused with their history kept."""
+    def remove(self, site: str, by: str | None = None, only: Iterable[str] | None = None, why: str = "",
+               agreed: WaitingChange | None = None) -> dict[str, Any]:  # fmt: skip
+        """Take a site's setup away: its records go, and its assets are paused with their history kept. With an alarm on a list
+        in it, that waits for a second person."""
         _not_an_agent(by)
         with self._lock:
             gone = self.get(site, only)
+            if agreed is None and (hit := self._loosened(site, gone.setup, None)):
+                asked = self._ask("setup", site, None, hit, by, why, None, site=site, was=_digest(gone.setup))
+                return gone.to_dict() | {"asked": True, "waiting": asked.to_dict()}
             self._drop(self.store, site)
-            return gone
+            return gone.to_dict()
 
     def _drop(self, store: StateStore, site: str) -> None:
         store.delete(site)
@@ -495,11 +579,18 @@ class Setups:
 
     # -- one alarm on its own -------------------------------------------------------------------------------
     def alarms(self) -> list[dict[str, Any]]:
-        """Every alarm made on its own, and whether it is being watched."""
-        return [self._shown(s) for s in _stored(self.alarm_store)]
+        """Every alarm made on its own, whether it is being watched, and whether it takes two people to weaken it."""
+        lists = self._lists()
+        return [self._listed(self._shown(s), lists) for s in _stored(self.alarm_store)]
 
     def alarm(self, alarm_id: str) -> dict[str, Any]:
-        return self._shown(self._alarm(alarm_id))
+        return self._listed(self._shown(self._alarm(alarm_id)), self._lists())
+
+    def _listed(self, row: dict[str, Any], lists: _Lists) -> dict[str, Any]:
+        a = self.registry.get(row["asset"]) if row["asset"] else None
+        longest = next((t for m in own_of(a).alarms() if (t := lists.longest(a, m))), None) if a is not None else None
+        waits = self.waiting.on("alarm", row["id"])
+        return row | {"second_person": longest is not None, "waiting": waits.to_dict() if waits else None}
 
     def _alarm(self, alarm_id: str) -> Setup:
         raw = self.alarm_store.get(key_of(alarm_id))
@@ -559,11 +650,13 @@ class Setups:
         return ""
 
     def put_alarm(self, alarm_id: str, alarm: dict[str, Any], version: int | None = None, dry_run: bool = False,
-                  by: str | None = None, only_drafts: bool = False) -> dict[str, Any]:  # fmt: skip
+                  by: str | None = None, only_drafts: bool = False, why: str = "", agreed: WaitingChange | None = None
+                  ) -> dict[str, Any]:  # fmt: skip
         """Add an alarm, or change ``version`` of it. The same one again changes nothing. Lattice has to have what it
         watches: an alarm that watches nothing would look like one that never goes off. A draft is kept as it is, and says
         what it still needs. ``dry_run`` only checks it. An agent, or anyone who may keep ``only_drafts``, can neither
-        turn one on nor touch one that a person did."""
+        turn one on nor touch one that a person did. A change that weakens one on a list waits for a second person, unless it
+        is what was ``agreed``."""
         if not _SITE.fullmatch(alarm_id):
             raise ValueError(f"alarm {alarm_id!r} must be lowercase letters, digits, '-' or '_'")
         key = key_of(alarm_id)
@@ -597,9 +690,14 @@ class Setups:
                 return {**shown, "changed": changed, "warnings": []}
             if changed:
                 self._found(reader, setup["assets"][0])
+            hit = self._loosened(key, old.setup, setup) if old and changed and agreed is None else []
             if dry_run:
                 r = records[0]
-                return {"id": alarm_id, "changed": changed, "class": r.cls, "priority": r.priority, "warnings": []}
+                return {"id": alarm_id, "changed": changed, "class": r.cls, "priority": r.priority, "warnings": []} | (
+                    {"waits": True} if hit else {})  # fmt: skip
+            if hit and old:
+                self._ask("alarm", alarm_id, sent, hit, by, why, None, version=old.version, site=hit[0]["site"])
+                return {"changed": False, "asked": True, **self.alarm(alarm_id), "warnings": []}
             if changed:
                 self._keep(self.alarm_store, key, setup, old, others, reader, version=last + 1, alarm=sent, by=by)
             self._readers.setdefault(key, (setup, reader))
@@ -776,14 +874,17 @@ class Setups:
         lat = self.lattice
         return {"namespace": lat.namespace, "tag_scheme": lat.tag_scheme, "role_attribute": lat.role_attribute} if lat else {}
 
-    def remove_alarm(self, alarm_id: str, version: int, by: str | None = None, only_drafts: bool = False
-                     ) -> dict[str, Any]:  # fmt: skip
+    def remove_alarm(self, alarm_id: str, version: int, by: str | None = None, only_drafts: bool = False, why: str = "",
+                     agreed: WaitingChange | None = None) -> dict[str, Any]:  # fmt: skip
         """Take ``version`` of an alarm away. Its asset is paused with its history kept, and an open alert closes at the
-        next run."""
+        next run. One on a list waits for a second person, unless that is what was ``agreed``."""
         with self._lock:
             old = self._alarm(alarm_id)
             _drafts_only(by, only_drafts, old.alarm or {})
             self._current(alarm_id, old, version)
+            if agreed is None and (hit := self._loosened(old.site, old.setup, None)):
+                self._ask("alarm", alarm_id, None, hit, by, why, None, version=old.version, site=hit[0]["site"])
+                return {"asked": True, **self.alarm(alarm_id)}
             gone = self._shown(old)
             self.gone.put(old.site, str(old.version).encode())
             self._drop(self.alarm_store, old.site)
@@ -797,12 +898,15 @@ class Setups:
 
     def site_alarms(self) -> list[dict[str, Any]]:
         """Every alarm that the assets file and the setups bring, as the site has it and as it is now."""
-        kept, book = _changes(self.change_store), self._book()
-        return [self._site_alarm(a, m, kept, book) for a in self.registry.all() if came_with(a) for m in own_of(a).alarms()]
+        kept, lists = _changes(self.change_store), self._lists()
+        waits = {w.target: w for w in self.waiting.all() if w.what == "site-alarm"}
+        mine = [a for a in self.registry.all() if came_with(a)]
+        return [self._site_alarm(a, m, kept, lists, waits) for a in mine for m in own_of(a).alarms()]
 
     def site_alarm(self, alarm_id: str) -> dict[str, Any]:
         a, monitor = self._came_with(alarm_id)
-        return self._site_alarm(a, monitor, _changes(self.change_store), self._book())
+        waits = {w.target: w for w in self.waiting.all() if w.what == "site-alarm"}
+        return self._site_alarm(a, monitor, _changes(self.change_store), self._lists(), waits)
 
     def _book(self) -> AlarmBook:
         """The records that alarms are judged by, brought up to date."""
@@ -816,11 +920,23 @@ class Setups:
                 return a, monitor
         raise KeyError(f"no site has the alarm {alarm_id!r}")
 
-    def _site_alarm(self, a: Asset, monitor: str, kept: list[Kept], book: AlarmBook) -> dict[str, Any]:
+    def _lists(self) -> _Lists:
+        """Which alarms take two people now. A list that can't be read is another version's, and says so in the log."""
+        sites = {}
+        for s in self.all():
+            try:
+                sites[s.site] = SecondPerson.parse(s.setup.get(TWO))
+            except ValueError as e:
+                log.error("the alarms that take two people at %s can't be read: %s", s.site, e)
+        return _Lists(self._book(), sites)
+
+    def _site_alarm(self, a: Asset, monitor: str, kept: list[Kept], lists: _Lists, waits: dict[str, WaitingChange]
+                    ) -> dict[str, Any]:  # fmt: skip
+        book = lists.book
         k = next((k for k in kept if k.id == f"{a.id}:{monitor}"), None)
         change, own = (k.change if k and still(k, a) else None) or {}, own_of(a)
         role = monitor.partition(":")[2]
-        about = {"asset": a.id, "monitor": monitor, "entity": a.entity, "detection": "", "name": a.name}
+        about = _about(a, monitor)
         record, says = book.find(**about), book.classify(**about)
         site_says = record.describe(about)["summary"] if record else ""
         now = own.changed({k.monitor: k.change for k in kept if k.asset == a.id and k.change and still(k, a)})
@@ -828,6 +944,14 @@ class Setups:
         settings = now.alarms().get(monitor, own.alarms()[monitor] | settings_in(change))  # what it would be, when it is off
         misfit = any(settings.get(k) != v for k, v in settings_in(change).items())
         unused = ["what a person set no longer fits what the site says, so the site's is used"] if misfit else []
+        # a forecast without a limit of its own is as loose as its limit, which somebody changed
+        cause = k if change else next((x for x in kept if x.id == f"{a.id}:limits:{role}" and x.change and still(x, a)), None)
+        was, is_now = own.alarms()[monitor], now.alarms().get(monitor)
+        weak = None
+        if cause and weaker(monitor, was, is_now):
+            weak = {"how": "off" if is_now is None else "looser", "by": cause.by, "why": cause.why, "at": cause.at,
+                    "until": cause.until, "agreed_by": cause.agreed_by}  # fmt: skip
+        longest, asked = lists.longest(a, monitor), waits.get(f"{a.id}:{monitor}")
         broken = next((m.error for m in a.monitors if m.name == monitor and m.error), None)
         return {
             "id": f"{a.id}:{monitor}", "asset": a.id, "monitor": monitor, "role": role or None, "entity": a.entity,
@@ -840,7 +964,9 @@ class Setups:
             "readings": [{k: c.get(k) for k in ("name", "entity", "role", "tag")} | {"unit": a.units.get(c.get("tag") or "")}
                          for c in conditions.leaves(a.conditions)] if monitor == conditions.NAME and a.conditions else None,
             "change": change or None, "version": k.version if k else 0, "at": k.at if k and change else None,
-            "by": k.by if k and change else None, "record": says["record"], "class": says["class"], "priority": says["priority"],
+            "by": k.by if k and change else None, "weakened": weak, "second_person": longest is not None, "longest": longest,
+            "waiting": asked.to_dict() if asked else None,
+            "record": says["record"], "class": says["class"], "priority": says["priority"],
             "cause": says["cause"], "consequence": says["consequence"], "response": says["response"],
             "respond_within_s": says["respond_within_s"], "modes": list(record.modes) if record else [], "status": a.status,
             "note": "; ".join([*unused, *a.reasons, *([broken] if broken else [])]), "pending": now.alarms() != self._watched(a),
@@ -852,37 +978,255 @@ class Setups:
         return Watched(a.source.get("limits") or {}, a.source.get("forecast") or {}, a.source.get("conditions")).alarms()
 
     def change_alarm(self, alarm_id: str, change: dict[str, Any], version: int, dry_run: bool = False,
-                     by: str | None = None) -> dict[str, Any]:  # fmt: skip
+                     by: str | None = None, only_ask: bool = False, agreed: WaitingChange | None = None
+                     ) -> dict[str, Any]:  # fmt: skip
         """Change ``version`` (0: nobody has changed it) of an alarm that a site came with, in place of any change before. The
-        same one again changes nothing. ``dry_run`` only checks it."""
-        _not_an_agent(by)
+        same one again changes nothing. ``dry_run`` only checks it. ``change`` may say ``why``, ``until`` when it holds, and
+        ``override``, for an alarm on a list that somebody else turned off.
+
+        A change that weakens an alarm on a list waits for a second person, unless it is what was ``agreed``. An agent, or
+        whoever may ``only_ask``, can do nothing else."""
+        said = {k: change[k] for k in ("why", "until", "override") if change.get(k) is not None}
         with self._lock:
             a, monitor = self._came_with(alarm_id)
             own = own_of(a)
-            sent = tidy_change(monitor, own.alarms()[monitor], change)
+            sent = tidy_change(monitor, own.alarms()[monitor], {k: v for k, v in change.items() if k not in said})
             _check_change(monitor, own, self.changes_to(a.id, a.source.get("setup")), sent)
-            return self._change(a, monitor, sent or None, version, dry_run, by)
+            return self._change(a, monitor, sent or None, version, dry_run, by, only_ask, agreed, **said)
 
-    def restore_alarm(self, alarm_id: str, version: int, by: str | None = None) -> dict[str, Any]:
-        """Take a person's change to an alarm back: it is as the site has it."""
-        _not_an_agent(by)
+    def restore_alarm(self, alarm_id: str, version: int, by: str | None = None, why: str = "", override: bool = False
+                      ) -> dict[str, Any]:  # fmt: skip
+        """Take a person's change to an alarm back: it is as the site has it. ``override`` and ``why`` are for an alarm on a list
+        that somebody else turned off."""
         with self._lock:
-            return self._change(*self._came_with(alarm_id), None, version, False, by)
+            return self._change(*self._came_with(alarm_id), None, version, False, by, why=why, override=override)
 
-    def _change(self, a: Asset, monitor: str, change: dict[str, Any] | None, version: int, dry_run: bool, by: str | None
-                ) -> dict[str, Any]:  # fmt: skip
+    def _change(self, a: Asset, monitor: str, change: dict[str, Any] | None, version: int, dry_run: bool, by: str | None,
+                only_ask: bool = False, agreed: WaitingChange | None = None, why: str = "", until: str | None = None,
+                override: bool = False) -> dict[str, Any]:  # fmt: skip
         key = f"{a.id}:{monitor}"
+        kept = [k for k in _changes(self.change_store) if k.asset == a.id and still(k, a)]
         old = next((k for k in _changes(self.change_store) if k.id == key), None)
-        changed = change != (old.change if old and still(old, a) else None)
+        was = old if old and old.change and still(old, a) else None
+        why, until = str(why).strip(), time_of(until) if until is not None else None
+        if len(why) > LONG:
+            raise ValueError(f"why is longer than {LONG} characters")
+        changed = change != (was.change if was else None) or bool(change and was and until and until != was.until)
         if changed and version != (had := old.version if old else 0):
             raise Stale(f"alarm {key!r} was changed since: it is at version {had}, not {version}")
-        if changed and not dry_run:
-            at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-            new = Kept(key, a.id, monitor, version + 1, change, at, by, a.source.get("setup"))
-            self.change_store.put(key, json.dumps(asdict(new)).encode())
-            self.refresh()
-            self._rework(a)
-        return {"changed": changed, **self.site_alarm(key)}
+        own, lists = own_of(a), self._lists()
+        mine = {k.monitor: k.change for k in kept if k.change}
+        before = own.changed(mine).alarms()
+        after = own.changed({m: c for m, c in (mine | {monitor: change}).items() if c}).alarms()
+        longest = {m: t for m in own.alarms() if (t := lists.longest(a, m))}
+        later = was is not None and was.until is not None and (until is None or until > was.until)
+        hit = [m for m in longest if weaker(m, own.alarms()[m], after.get(m))
+               and (weaker(m, before.get(m), after.get(m)) or (m == monitor and until is not None and later))]  # fmt: skip
+        if changed and was and until is None and change and any(weaker(m, own.alarms()[m], after.get(m)) for m in longest):
+            until = was.until  # a tighter change keeps the end that was agreed
+        asks = changed and bool(hit) and agreed is None
+        if not hit and agreed is None:
+            _not_an_agent(by)
+            if only_ask:
+                raise PermissionError(f"{by} may not change what is watched, only ask to weaken an alarm that takes two people")
+        elif asks:
+            most = min((longest[m] for m in hit), key=pd.Timedelta)
+            until = time_of(until, most)
+            if not dry_run:
+                rows = [self._named(a, m, lists) for m in hit]
+                self._ask("site-alarm", key, change, rows, by, why, until, version=version, site=lists.site_of(a))
+        others = was is not None and monitor in longest and person(was.by) != person(by)
+        taken_off = others and changed and not hit and agreed is None
+        taken_off = taken_off and weaker(monitor, own.alarms()[monitor], before.get(monitor))
+        if taken_off and was and not (override and why) and not dry_run:
+            raise PermissionError(f"{was.by} turned this off or made it looser, and turns it on again. To do it for them, say "
+                                  "override, and why")
+        if changed and not dry_run and not asks:
+            new = Kept(key, a.id, monitor, version + 1, change, now_iso(), by, a.source.get("setup"), why,
+                       until if change else None, agreed.agreed if agreed else [])  # fmt: skip
+            self._keep_change(a, new)
+            row = self.site_alarm(key)
+            if row["weakened"]:
+                self._tell("weakened", row, row["weakened"])
+            elif was and weaker(monitor, own.alarms()[monitor], before.get(monitor)):
+                how = "overridden" if taken_off else "restored"
+                self._tell("restored", row, {"how": how, "by": by, "why": why, "weakened_by": was.by})
+        then = {("waits" if dry_run else "asked"): True} if asks else {}
+        return {"changed": changed and (dry_run or not asks), **self.site_alarm(key), **then}
+
+    def _keep_change(self, a: Asset, new: Kept) -> None:
+        self.change_store.put(new.id, json.dumps(asdict(new)).encode())
+        self.refresh()
+        self._rework(a)
+
+    def _tell(self, event: str, row: dict[str, Any], more: dict[str, Any]) -> None:
+        """Publish that an alarm that takes two people was weakened, or is back. The change is made by now, so a failure only
+        goes to the log."""
+        if not row["second_person"]:
+            return
+        about = {k: row[k] for k in ("id", "asset", "monitor", "name", "site", "record", "priority") if row.get(k)}
+        self._say(f"sigint.alarm.{event}", about | {k: v for k, v in more.items() if v}, [row["entity"]], row["id"])
+
+    def _say(self, kind: str, data: dict[str, Any], entities: Iterable[str | None], chain: str) -> None:
+        try:
+            self.say(kind, data, list(dict.fromkeys(e for e in entities if e)), chain)
+        except Exception as e:
+            log.warning("%s about %s wasn't published: %s", kind, chain, e)
+
+    # -- a second person ------------------------------------------------------------------------------------
+    def _named(self, a: Asset, monitor: str, lists: _Lists) -> dict[str, Any]:
+        says = lists.book.classify(**_about(a, monitor))
+        return {"id": f"{a.id}:{monitor}", "name": says["summary"] or f"{a.name or a.id}: {monitor}", "entity": a.entity,
+                "site": lists.site_of(a), "priority": says["priority"]}  # fmt: skip
+
+    def _loosened(self, key: str, old: dict[str, Any], new: dict[str, Any] | None) -> list[dict[str, Any]]:
+        """The alarms on a list that a setup, a site's or an alarm's, would weaken by being ``new`` and not ``old``. What can't
+        be compared counts as weaker: a select that changed, or another record."""
+        lists = self._lists()
+        if not lists:
+            return []
+        then = lists
+        if not key.startswith(ALARM):
+            given = SecondPerson.parse(new.get(TWO)) if new else SecondPerson()
+            then = _Lists(lists.book, lists.sites | {key: given})
+        out = []
+        for a in self.registry.all():
+            if a.dropped or not a.source.get("lattice"):
+                continue
+            for m in own_of(a).alarms():
+                if (most := lists.longest(a, m)) is None:
+                    continue
+                free = then.longest(a, m)
+                less = free is None or pd.Timedelta(free) > pd.Timedelta(most)
+                if less or (a.source.get("setup") == key and (new is None or self._less(key, a, m, old, new, lists.book))):
+                    out.append(self._named(a, m, lists))
+        return out
+
+    @staticmethod
+    def _less(key: str, a: Asset, monitor: str, old: dict[str, Any], new: dict[str, Any], book: AlarmBook) -> bool:
+        if any(old.get(k) != new.get(k) for k in LOOKS):
+            return True
+        before, after = (_entry_of(s | ({"id": key} if key.startswith(ALARM) else {}), a.id) for s in (old, new))
+        if before is None:  # a select, or an entry without an id, has it
+            broad = [e for e in old.get("assets") or [] if e.get("select") or not e.get("id")]
+            if any(e not in (new.get("assets") or []) for e in broad):
+                return True
+        elif after is None:
+            return True
+        else:
+            rest = [{k: v for k, v in e.items() if k not in ("limits", "forecast", "conditions")} for e in (before, after)]
+            w, n = _watched_by(before), _watched_by(after)
+            kind, _, role = monitor.partition(":")
+            if rest[0] != rest[1] or weaker(monitor, w.alarms().get(monitor), n.alarms().get(monitor)):
+                return True
+            if kind == conditions.NAME and w.conditions != n.conditions:
+                return True
+            if (w.limits.get(role) or {}).get("holds") != (n.limits.get(role) or {}).get("holds"):
+                return True
+
+        def judged(setup: dict[str, Any]) -> tuple[Any, ...] | None:
+            mine = [] if key.startswith(ALARM) else [r for r in book.records if r.setup is None]
+            r = next((r for r in [*mine, *records_of(key, setup)] if r.matches(_about(a, monitor))), None)
+            return (r.id, r.cls, r.priority, r.modes) if r else None
+
+        return judged(old) != judged(new)
+
+    def refuse_listed(self, asset_id: str) -> None:
+        """Refuse what would silence an alarm on a list by way of its asset."""
+        a = self.registry.get(asset_id)
+        if a is None or not (lists := self._lists()):
+            return
+        for m in own_of(a).alarms():
+            if lists.longest(a, m):
+                raise Listed(f"{self._named(a, m, lists)['name']!r} takes two people to turn off, so its asset can't be paused, "
+                             f"tuned or removed by itself: change the alarm {asset_id}:{m}")
+
+    def refuse_monitor(self, series_id: str) -> None:
+        """The same by way of one of its monitors."""
+        for a in self.registry.all():
+            if any(m.monitor_id == series_id for m in a.monitors):
+                self.refuse_listed(a.id)
+
+    def _ask(self, what: str, target: str, change: dict[str, Any] | None, alarms: list[dict[str, Any]], by: str | None,
+             why: str, until: str | None, version: int | None = None, site: str | None = None, was: str | None = None
+             ) -> WaitingChange:  # fmt: skip
+        """Keep a change until enough people want it. The same one again is still the one that waits."""
+        if not (by or "").strip() or by == "api":
+            raise ValueError("this takes two people, so say who asks for it")
+        if what != "setup" and not why.strip():
+            raise ValueError("say why: whoever agrees has to know")
+        said = why.strip()[:LONG]
+        new = WaitingChange(new_id(), what, target, change, str(by), now_iso(), alarms, said, until, version, was, site)
+        if (had := self.waiting.on(what, target)) is not None:
+            if had.by != new.by:
+                raise Stale(f"{had.by} asked for a change to {target!r} already: answer that one first ({had.id})")
+            if (had.change, had.version, had.was, had.until, had.why) == (change, version, was, until, said):
+                return had
+            self.waiting.drop(had)
+        self.waiting.put(new)
+        self._tell_change("asked", new, by=new.by, why=new.why)
+        return new
+
+    def _tell_change(self, event: str, w: WaitingChange, **more: Any) -> None:
+        data = {"change_id": w.id, "what": w.what, "target": w.target, "site": w.site, "until": w.until, "asked_by": w.by,
+                "needs": w.needs, "lapses": w.lapses, "takes_away": w.change is None and w.what != "site-alarm",
+                "alarms": [{k: v for k, v in a.items() if v} for a in w.alarms]}  # fmt: skip
+        self._say(f"sigint.alarm_change.{event}", {k: v for k, v in (data | more).items() if v not in (None, "")},
+                  [a["entity"] for a in w.alarms], w.id)  # fmt: skip
+
+    def waiting_changes(self) -> list[dict[str, Any]]:
+        """What waits for a second person, the oldest first."""
+        return [w.to_dict() for w in self.waiting.all()]
+
+    def agree(self, change_id: str, by: str | None) -> dict[str, Any]:
+        """Want a change that waits too. It is made once two people do, and what it would be made to must not have changed."""
+        if person(by) is None:
+            raise PermissionError(f"{by or 'whoever asks'} isn't a person, and only people agree to weaken an alarm")
+        with self._lock:
+            w = self.waiting.get(change_id)
+            if person(by) in map(person, [w.by, *w.agreed]):
+                raise PermissionError(f"{by} wants this already: it takes somebody else")
+            w = replace(w, agreed=[*w.agreed, str(by)])
+            if w.needs > 0:
+                self.waiting.put(w)
+                self._tell_change("agreed", w, by=by)
+                return {"made": False, "waiting": w.to_dict()}
+            try:
+                got = self._make(w)
+            except (KeyError, Stale) as e:
+                self.waiting.drop(w)
+                self._tell_change("lapsed", w, why=str(e.args[0] if e.args else e))
+                raise Stale(f"it can't be made any more, so ask for it again: {e.args[0] if e.args else e}") from e
+            self.waiting.drop(w)
+            self._tell_change("agreed", w, by=by)
+            return {"made": True, "waiting": None, "result": got}
+
+    def _make(self, w: WaitingChange) -> dict[str, Any]:
+        if w.what == "site-alarm":
+            sent = (w.change or {}) | {"why": w.why, "until": w.until}
+            return self.change_alarm(w.target, sent, w.version or 0, by=w.by, agreed=w)
+        if w.what == "alarm":
+            if w.change is None:
+                return self.remove_alarm(w.target, w.version or 0, by=w.by, agreed=w)
+            return self.put_alarm(w.target, w.change, version=w.version, by=w.by, agreed=w)
+        if _digest(self.get(w.target).setup) != w.was:
+            raise Stale(f"{w.target}'s setup was changed since")
+        if w.change is None:
+            return self.remove(w.target, by=w.by, agreed=w)
+        return self.put(w.target, w.change, by=w.by, agreed=w)
+
+    def turn_down(self, change_id: str, by: str | None, why: str = "") -> dict[str, Any]:
+        """Say no to a change that waits, or take back one's own. The alarm stays as it was."""
+        with self._lock:
+            w = self.waiting.get(change_id)
+            own = (by or "").strip().casefold() == w.by.strip().casefold()
+            if not own and person(by) is None:
+                raise PermissionError(f"{by or 'whoever asks'} isn't a person, and may only take back what it asked for itself")
+            if not own and not why.strip():
+                raise ValueError("say why: whoever asked has to know")
+            self.waiting.drop(w)
+            self._tell_change("withdrawn" if own else "turned_down", w, by=by, why=why.strip()[:LONG])
+            return w.to_dict()
 
     def _rework(self, a: Asset) -> None:
         """Watch an asset by what its alarms are now. While a run has it, it waits for the next one (``pending``)."""
@@ -898,7 +1242,18 @@ class Setups:
             log.info("a change to %s waits for the run that has it: %s", a.id, e)
 
     def _settle_changes(self) -> None:
-        """Put to work the changes that came while a run had their asset."""
+        """Put to work the changes that came while a run had their asset, and take back those whose time is up."""
+        for w in self.waiting.kept():
+            if over(w.lapses):
+                self.waiting.drop(w)
+                self._tell_change("lapsed", w, why="nobody else agreed in time")
+        for k in _stored_changes(self.change_store):
+            a = self.registry.get(k.asset)
+            if not (k.change and over(k.until)) or a is None or not came_with(a) or not still(k, a):
+                continue
+            self._keep_change(a, replace(k, change=None, version=k.version + 1, at=now_iso(), by=None, until=None, agreed_by=[]))
+            if k.monitor in own_of(a).alarms():
+                self._tell("restored", self.site_alarm(k.id), {"how": "expired", "weakened_by": k.by})
         for asset_id in {k.asset for k in _changes(self.change_store)}:
             a = self.registry.get(asset_id)
             if a is None or not came_with(a):

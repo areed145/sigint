@@ -81,6 +81,13 @@ def test_a_reading_is_a_thing_with_one(state):
     assert r["tag"] == TEMP and r["now"] == pytest.approx(23.6) and r["unit"] == "°F"
 
 
+def test_a_reading_that_kept_its_value_didnt_vary(state):
+    past = _garage_past()
+    past[TEMP] = 5.0
+    got = _by_tag(_setups(state, _garage()).things(["freezer"], [], _Past(past), NOW))
+    assert got[TEMP]["now"] == 5.0 and got[TEMP]["varied"] is False and got[POWER]["varied"] is True
+
+
 def test_what_stands_out(state):
     s = _setups(state, _garage())
     _asset(s)
@@ -88,6 +95,7 @@ def test_what_stands_out(state):
     assert rows[TEMP]["stands"] == "past"  # nobody was told yet, and it is
     assert rows[POWER]["stands"] == "moved" and rows[POWER]["moved"]["did"] == "went to 0"
     assert rows[OUT]["stands"] is None and rows[OUT]["now"] is not None
+    assert rows[POWER]["varied"] and rows[DOOR]["varied"]
     assert rows[DOOR]["stands"] is None and rows[DOOR]["states"] == ["shut", "open"]  # it was open, and shut again
     rows = _by_tag(s.things(["garage"], [_alert()], _Past(_garage_past()), NOW))
     assert rows[TEMP]["stands"] == "alert" and rows[TEMP]["alert"]["id"] == "e-freezer"
@@ -165,6 +173,7 @@ def test_a_past_that_cant_be_read_leaves_the_rest(state):
     got = s.things(["freezer"], [_alert()], _Down(_garage_past()), NOW)
     assert "no route" in got["note"]
     row = _by_tag(got)[TEMP]
+    assert row["varied"] is False
     assert row["now"] is None and row["watched"] == [{"by": "limits", "held": None}] and row["stands"] == "alert"
 
 

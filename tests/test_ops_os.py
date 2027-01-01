@@ -948,7 +948,8 @@ def test_a_silent_sensors_alert_says_when_it_last_reported(tmp_path):
     assert "no readings" not in ansi(ops.view("event", id=e.id), 120)
     a.seen = {}  # one that never reported, or not since Sigint began to watch it
     ops.registry.put(a)
-    source.gaps = [(pd.Timestamp("2026-01-01", tz="UTC"), pd.Timestamp("2027-01-01", tz="UTC"))]
+    forever = pd.Timestamp.now(tz="UTC") + pd.Timedelta("1D")  # Explore reads up to now, whatever the date is
+    source.gaps = [(pd.Timestamp("2026-01-01", tz="UTC"), forever)]
     [note] = ops.explain(e.id)["notes"]
     assert note.startswith("no readings from lake/sensor.bedroom between 2026-12-22 ")
     with pytest.raises(LookupError, match="no data in range"):  # Explore, which reads the last 30 days

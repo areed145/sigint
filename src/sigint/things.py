@@ -192,7 +192,8 @@ def of(
 
     def now_of(n: Near) -> dict[str, Any]:
         seen = _numbers(frame, n.tag)
-        look = _look(n, seen[(seen.index >= day) & (seen.index <= end)], _reading(_numbers(older, n.tag)), day, lately, end, end)
+        seen = seen[(seen.index >= day) & (seen.index <= end)]
+        look = _look(n, seen, _reading(_numbers(older, n.tag)), day, lately, end, end)
         newest = _reading(look.values) or look.before
         value = newest and newest["value"]
         move = look.move if look.move is not None and look.move.until is None else None  # one that went back is over
@@ -201,6 +202,7 @@ def of(
         return {
             "now": value,
             "at": newest and newest["at"],
+            "varied": bool(seen.nunique() > 1),
             "states": list(words(n.role)) if look.steps else None,
             "watched": watching.get(n.tag, []),
             "limits": has,

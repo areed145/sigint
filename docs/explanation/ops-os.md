@@ -333,7 +333,7 @@ day, and it is null when nothing was read. When the historian can't be read, `no
 {"at": "2026-12-26T16:00:00+00:00", "note": null, "things": [
   {"entity": "lt-01J...", "name": "Garage", "kind": "area", "note": null, "readings": [
     {"tag": "lake/sensor.freezer_temperature", "role": "temperature", "label": "Freezer Temperature", "unit": "°F",
-     "entity": "lt-02K...", "thing": "Freezer", "now": 20.6, "at": "2026-12-26T16:00:00+00:00", "states": null,
+     "entity": "lt-02K...", "thing": "Freezer", "now": 20.6, "at": "2026-12-26T16:00:00+00:00", "varied": true, "states": null,
      "watched": [{"by": "limits", "held": null}, {"by": "silent", "held": "away"}],
      "limits": [{"alarm": "freezer-warm", "kind": "limits", "low": null, "high": 15.0, "summary": "The freezer is warm", "held": null}],
      "alert": {"id": "8f3c...", "severity": "warning", "state": "open", "start": "2026-12-26T14:36:00+00:00", "summary": "The freezer is warm"},
@@ -354,6 +354,7 @@ in front (`field/G1.late`) when Lattice has its tag without one, since nothing e
   now, and nobody was told yet) or `moved` (it isn't as it was for most of the day: a measured reading left the range it kept until 6 hours
   ago and hasn't gone back, or a door or a switch isn't as it usually is). It says nothing about what to do.
 - `at` is the time of the last reading, however old, when the historian can say.
+- `varied` is whether it had more than one value in the last day. A chart of one that didn't is a flat line, or empty.
 - One answer has at most 300 readings, and looks at 200 entities below a thing. A thing with more has a `note` that says so, and so
   does one that Lattice doesn't have. When the historian can't be read the `note` beside `things` says why, and what watches each still comes.
 - What is in a thing is asked of Lattice again after 10 minutes. The historian is read once for all of them.

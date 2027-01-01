@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The console's project picker shows a project's label where there is one, and its name where there isn't (areed145/relay#798). The file is Relay's, the same in every piece.
 - A caller can be for exercises only (#201): `exercises: [site, ...]` with `may: [setup]` in the `SIGINT_ACCESS` file. It may set up, read and take away the
   setups of those sites, each an `exercise` with a namespace and a historian of its own, and may do and read nothing else.
 - Sigint says which things are back after some trouble (areed145/relay#578): `POST /ops/recovery` takes Lattice ids and when it began, and answers for

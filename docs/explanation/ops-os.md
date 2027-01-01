@@ -340,6 +340,9 @@ day, and it is null when nothing was read. When the historian can't be read, `no
      "moved": {"at": "2026-12-26T12:14:00+00:00", "until": null, "way": "up", "did": "rose"}, "stands": "alert"}]}]}
 ```
 
+`tag` is what `GET /ops/history` takes. At a site with a historian of its own, a reading that no alarm watches comes back with the site
+in front (`field/G1.late`) when Lattice has its tag without one, since nothing else says which historian it is in.
+
 - `readings` has the thing's own first, then those of what is part of it or located in it, two steps down. A room has those of the
   devices in it, and a pad those of its wells. A house has those of its rooms and of what is right in them, but not those of the devices
   in its rooms: ask for the rooms.

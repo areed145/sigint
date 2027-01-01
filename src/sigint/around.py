@@ -45,6 +45,7 @@ class Near:
     of: str = ""  # who the why is about
     called: str = ""  # the reading's own name, when Lattice has one
     apart: bool = False  # another here has the same role, so its label names the thing too
+    site: str = ""  # the one its name in Lattice begins with
 
     @property
     def rank(self) -> int:
@@ -82,6 +83,11 @@ class Near:
 
 def short(name: Any) -> str:
     return str(name or "").split("/", 1)[-1]
+
+
+def site_of(name: Any) -> str:
+    """The site a name in Lattice begins with, as ``field`` in ``field/G1``."""
+    return str(name or "").rpartition("/")[0].partition("/")[0]
 
 
 def parents_of(got: dict[str, Any]) -> dict[str, str]:
@@ -260,5 +266,6 @@ class _Walk:
             if tag := self.reader._tag(full):
                 attrs = row.get("attributes") or {}
                 role = str(attrs[self.reader.cfg.role_attribute])
-                out.append(Near(tag, role, attrs.get("unit"), thing, name, why, of, short(row.get("name"))))
+                called = row.get("name")
+                out.append(Near(tag, role, attrs.get("unit"), thing, name, why, of, short(called), site=site_of(called)))
         return out

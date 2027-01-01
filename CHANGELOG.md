@@ -115,6 +115,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A reading that no alarm watches, at a site with a historian of its own, has its values in `GET /ops/things` and in an alert's story (#210). Both looked for it in the
+  default historian when Lattice has its tag without the site in front. Its `tag` comes back with the site, as `ocant/ESCRAVOS.flow`, and `GET /ops/history` takes it so.
 - An alarm that a mode held back isn't told any more when word of the mode comes after hours without any (#203). After a lost link the readings of that time
   come later than the word, and a limit that `holds` was judged by its last reading from before, so it told of planned work that was long done. It now
   waits up to thirty minutes for the readings, and so does a Sigint that was off for so long that it knows no mode when it starts.

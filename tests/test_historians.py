@@ -18,16 +18,16 @@ from sigint.ops import Ops
 NOW = pd.Timestamp.now(tz="UTC").floor("min")
 
 
-def _lattice() -> GraphLattice:
+def _lattice(*more: tuple[str, str, str], **things: Any) -> GraphLattice:
     well = ("entity", "sensor.well", {"device_class": "temperature"}, {"ha_entity": "field/sensor.well"})
     return GraphLattice(
         {"room": ("area", "lake/Bedroom", {}, {"ha_area": "lake/bedroom"}), "t1": _sensor("bedroom"),
          "d1": ("device", "D", {}, {}),
          "well": ("device", "field/Well", {}, {"ha_device": "field/well"}), "t2": well,
          "gate": ("device", "field/G1", {}, {"ha_device": "field/g1"}),
-         "t3": ("entity", "field/G1.late", {"device_class": "late"}, {"ha_entity": "G1.late"})},
+         "t3": ("entity", "field/G1.late", {"device_class": "late"}, {"ha_entity": "G1.late"}), **things},
         [("part_of", "t3", "gate"),
-         ("located_in", "d1", "room"), ("part_of", "t1", "d1"), ("part_of", "t2", "well")])  # fmt: skip
+         ("located_in", "d1", "room"), ("part_of", "t1", "d1"), ("part_of", "t2", "well"), *more])  # fmt: skip
 
 
 HOUSE = {"assets": [{"place": "ha_area=lake/bedroom", "id": "bedroom", "limits": {"temperature": {"low": 60}}}]}
@@ -138,6 +138,38 @@ def test_a_reading_that_names_no_site_is_read_from_its_things_own(serving):
     assert well["series"] == well["tag"] == "field/sensor.well"
     (room,) = h.ops.readings("ha_entity=lake/sensor.bedroom")["readings"]
     assert room["series"] == room["tag"] and room["now"] == 50.0
+
+
+def test_things_and_their_past_are_read_from_their_own_site_whether_or_not_an_alarm_watches_them(serving):
+    """What Trends and Charts ask: the readings of a thing, then the past of each by the tag that came back (#210)."""
+    h, homes, fields = serving
+    (gate,) = h.ops.things(["ha_device=field/g1"])["things"]
+    (row,) = gate["readings"]
+    assert (row["tag"], row["now"]) == ("field/G1.late", 40.0) and not homes.asked
+    (past,) = h.ops.history([row["tag"]])["tags"]
+    assert past["now"] == 40.0 and past["drawn"] and not homes.asked
+    limits = {"limits": {"late": {"high": 30}}}
+    h.ops.setups.put("field", FIELD | {"assets": [*FIELD["assets"], {"entity": "ha_device=field/g1", "id": "gate"} | limits]})
+    (gate,) = h.ops.things(["ha_device=field/g1"])["things"]
+    (row,) = gate["readings"]
+    assert (row["tag"], row["now"], row["stands"]) == ("G1.late", 40.0, "past"), "its alarm goes by the tag as Lattice has it"
+    assert not homes.asked
+
+
+def test_the_story_of_an_alert_reads_what_is_beside_it_from_the_same_site(serving):
+    h, homes, fields = serving
+    pump = ("device", "field/Pump", {}, {"ha_device": "field/pump"})
+    amps = ("entity", "field/P.amps", {"device_class": "amps"}, {"ha_entity": "P.amps"})
+    h.ops.setups.fetch = _lattice(("part_of", "pump", "well"), ("part_of", "t4", "pump"), pump=pump, t4=amps)
+    h.ops.setups.put("field", FIELD | {"refresh": "2h"})  # read again, with what is new in Lattice
+    h.start(max_runs=1)
+    _until(lambda: h.runs == 1 and h.ran)
+    (alert,) = h.runner.events.query(asset="well")
+    homes.asked.clear()
+    got = h.ops.story(alert.id)
+    there = {x["tag"]: x for x in [*got["tracks"], *got["others"]]}
+    assert set(there) == {"field/sensor.well", "field/P.amps"} and not homes.asked
+    assert there["field/P.amps"]["readings"]
 
 
 def test_a_setup_can_only_name_a_historian_of_the_file(serving, tmp_path, monkeypatch):

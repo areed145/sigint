@@ -21,7 +21,7 @@ import pandas as pd
 from . import conditions
 from .alarm_records import AlarmBook
 from .alerts import severity_rank
-from .around import UP, Kept, Near, parents_of, short
+from .around import UP, Kept, Near, parents_of, short, site_of
 from .assets import Asset
 from .events import EventRecord
 from .history import _numbers, _reading, about, limits_of, watched_by
@@ -119,7 +119,8 @@ def _with_readings(reader: LatticeAssets, ent: dict[str, Any], eid: str, name: s
         attrs, thing = rows[i].get("attributes") or {}, parents.get(i, eid)
         role = str(attrs.get(role_of) or tag.rsplit("/", 1)[-1].split(".", 1)[-1])
         why, called = ("same", name) if thing == eid else ("inside", short(rows.get(thing, {}).get("name")))
-        near.append(Near(tag, role, attrs.get("unit"), thing, called, why, name, short(rows[i].get("name"))))
+        mine = rows[i].get("name")
+        near.append(Near(tag, role, attrs.get("unit"), thing, called, why, name, short(mine), site=site_of(mine)))
     cut = len(below) > MOST_IN or len(rows) >= LATTICE_MOST
     return EntityReadings(eid, name, ent.get("kind"), tuple(_named(list({n.tag: n for n in near}.values()))), cut)
 

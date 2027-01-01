@@ -30,7 +30,7 @@ import urllib.error
 import urllib.parse
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from typing import Any
 
 import pandas as pd
@@ -38,7 +38,7 @@ import pandas as pd
 from . import conditions, story, things
 from .alarm_records import ALARM, AlarmBook, AlarmRecord, check_one_unit, current
 from .alarm_records import check_duration as _duration
-from .around import Around, Surroundings
+from .around import Around, Near, Surroundings
 from .assets import Asset, AssetRegistry
 from .events import EventRecord
 from .historians import named_in
@@ -672,6 +672,26 @@ class Setups:
             site = None  # the default historian has them, as Lattice names them
         return {t: f"{site}/{t}" if site and "/" not in t else t for t in tags}
 
+    def _near(self, near: Iterable[Near], namespace: str) -> tuple[Near, ...]:
+        """Readings by the tags they can be read by: as in :meth:`_series`, unless an asset of their own site has the tag. Then
+        the asset says which historian it is in, and the alarms on it go by the tag as it is."""
+        mine: dict[str, list[str]] = {}
+        for n in (rows := list(near)):
+            mine.setdefault(n.site, []).append(n.tag)
+        said = {site: self._series(f"{site}/", namespace, tags) for site, tags in mine.items()}
+        names = {n: series for n in rows if (series := said[n.site][n.tag]) != n.tag}
+        if not names:
+            return tuple(rows)
+        sites = self.read_from()
+        held: set[tuple[str, str]] = set()
+        for a in self.registry.all():
+            source = a.source or {}
+            site = source.get("setup") if source.get("setup") in sites else source.get("site")
+            held |= {(str(site), tag) for tag in a.tags.values()}
+        return tuple(
+            replace(n, tag=names[n]) if n in names and (names[n].partition("/")[0], n.tag) not in held else n for n in rows
+        )
+
     def modes_near(self, entity: str, **where: str | None) -> list[dict[str, Any]]:
         """The modes an alarm on a thing in Lattice goes by before its site's: the thing's own, else those of the nearest it is
         part of. ``where`` is as in :meth:`readings`."""
@@ -717,7 +737,9 @@ class Setups:
         (:mod:`sigint.things`). ``where`` is as in :meth:`readings`."""
         if not entities:
             raise ValueError("name a thing")
-        found = self._things.find(self._looks(where, entities[0]), entities)
+        reader = self._looks(where, entities[0])
+        found = [t if isinstance(t, str) else replace(t, near=self._near(t.near, reader.cfg.namespace))
+                 for t in self._things.find(reader, entities)]  # fmt: skip
         return things.of(found, source, self.registry.all(), events, self._book(), self.modes, now)
 
     def recovery(self, entities: list[str], since: Any, source: Any = None, now: Any = None) -> dict[str, Any]:
@@ -744,7 +766,8 @@ class Setups:
             site = asset.source.get("setup")
             kept = next((s.setup for s in self._kept() if s.site == site), None) if site else None
             looks = self._where() if kept is None else {k: kept[k] for k in ("tag_scheme", "role_attribute") if kept.get(k)}
-            return self._around.of(self._reader(key_of("readings"), {**looks, "namespace": space}), rec.entity, assets, watched)
+            got = self._around.of(self._reader(key_of("readings"), {**looks, "namespace": space}), rec.entity, assets, watched)
+            return replace(got, near=self._near(got.near, space))
 
         return story.of(rec, source, assets, events, self._book(), self.modes, around, add, now, points)
 

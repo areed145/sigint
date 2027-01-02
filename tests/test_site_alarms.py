@@ -186,6 +186,19 @@ def test_a_change_while_a_run_has_the_asset_waits_for_the_next_sync(state, monke
     assert not s.site_alarm(LIMIT)["pending"] and s.registry.get("bedroom").watching() == {"silent:temperature"}
 
 
+def test_one_turned_on_while_a_run_has_its_asset_is_watched_by_the_next_look_at_what_is_due(state, monkeypatch):
+    s = _setups(state)
+    s.put("lake", {"assets": [WATCHED], "records": [COLD]})
+    s.change_alarm(LIMIT, {"on": False}, 0)
+    monkeypatch.setattr("sigint.setups.CHANGE_WAIT", 0.1)
+    with s.monitors.lease("asset/bedroom") as ok:
+        assert ok
+        s.restore_alarm(LIMIT, 1)
+        assert s.site_alarm(LIMIT)["pending"]
+    s.sync(due_only=True)
+    assert not s.site_alarm(LIMIT)["pending"] and "limits:temperature" in s.registry.get("bedroom").watching()
+
+
 def test_the_routes(tmp_path, monkeypatch):
     from sigint.headless import build
 

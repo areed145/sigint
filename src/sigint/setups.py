@@ -1296,7 +1296,7 @@ class Setups:
         except TimeoutError as e:
             log.info("a change to %s waits for the run that has it: %s", a.id, e)
 
-    def _settle_changes(self) -> None:
+    def _settle_changes(self, due_only: bool = False) -> None:
         """Put to work the changes that came while a run had their asset, and take back those whose time is up."""
         for w in self.waiting.kept():
             if over(w.lapses):
@@ -1305,10 +1305,13 @@ class Setups:
             elif not w.told and self.say is not None:  # it was asked for in another process, such as the MCP server's
                 self.waiting.put(replace(w, told=True))
                 self._tell_change("asked", w, by=w.by, why=w.why)
+        kept = _stored_changes(self.change_store)  # with those taken back, whose asset may still have to hear of it
+        if due_only and not kept:  # this comes by every few seconds, and the lists take a read of every setup
+            return
         lists = self._lists()
         if not lists.guessed:
             self._keep_file_list(lists.file)
-        for k in _stored_changes(self.change_store):
+        for k in kept:
             try:
                 self._end(k, lists)
             except Exception as e:  # the others don't wait for this one
@@ -1411,7 +1414,7 @@ class Setups:
                     out[s.site] = [{"entity": "", "result": "error", "note": f"{type(e).__name__}: {e}"[:300]}]
             if mine:
                 try:
-                    self._settle_changes()
+                    self._settle_changes(due_only)
                 except Exception as e:
                     log.warning("the changes to a site's alarms could not all be put to work: %s", e)
         return out

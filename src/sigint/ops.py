@@ -257,16 +257,16 @@ class Ops:
         from . import cards
         from .events import wants_a_person
 
-        about = {entity, *inside}
+        since, about = time.monotonic(), {entity, *inside}
         opened = [e for e in self.event_log.query(open_only=True) if wants_a_person(e) and not e.same_as]
         ended, total = self.event_log.ended(about, cards.PAST)
-        things: Any = None
+        called, things = self.setups.called(), None
 
         def read() -> Any:
             return self.setups.things([entity], opened, self.historian(), self.now, namespace=namespace)
 
         try:
-            things = self._readings.get((entity, namespace), read, CARDS_WAIT)
+            things = self._readings.get((entity, namespace), read, max(CARDS_WAIT - (time.monotonic() - since), 0.1))
         except cards.StillReading:
             pass
         except (LookupError, ConnectionError, TimeoutError, ValueError) as e:
@@ -274,7 +274,7 @@ class Ops:
         rows = [r for t in things["things"] for r in t["readings"]] if isinstance(things, dict) else []
         said = [r["alert"]["id"] for r in rows if r["alert"]]
         told = [e for e in opened if e.entity in about or e.id in said]
-        return list(jsonable(cards.about(entity, things, told, ended, total, self.setups.called())))
+        return list(jsonable(cards.about(entity, things, told, ended, total, called)))
 
     def recovery(self, entities: list[str], since: str) -> dict[str, Any]:
         """Which of the things that some trouble since then reached are back to how they were before."""

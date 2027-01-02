@@ -169,7 +169,7 @@ class Waiting:
 
     def kept(self) -> list[WaitingChange]:
         names = {f.name for f in fields(WaitingChange)}
-        raws = [raw for k in self.store.keys() if (raw := self.store.get(k)) is not None]
+        raws = list(self.store.items().values())
         rows = [WaitingChange(**{k: v for k, v in json.loads(raw).items() if k in names}) for raw in raws]
         return sorted(rows, key=lambda w: (w.at, w.id))
 

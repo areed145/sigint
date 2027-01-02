@@ -4,7 +4,10 @@ such as Conn, needs to know nothing about Sigint (areed145/sigint#225)."""
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Callable
+from concurrent.futures import Executor, Future
 from typing import TYPE_CHECKING, Any
 
 from .alarm_records import AlarmBook
@@ -18,11 +21,57 @@ if TYPE_CHECKING:
 
 MOST = 200  # rows in one card
 PAST = 50  # past alerts in one card
+LAST = 600  # seconds that readings may still be shown while new ones are read: each says its own time
+AGAIN = 2  # seconds until a screen should ask for a card that is still being read
 Row = dict[str, Any]
 Called = Callable[[EventRecord], str]
 
 UNNAMED = {"limits": "past its limit", "forecast": "on its way to its limit", "silent": "has gone quiet"}
 JUDGED = {"true": "a real problem", "false": "a false alarm", "known": "expected"}
+
+
+class StillReading(Exception):
+    """It takes longer than whoever asked can wait, and nothing recent is there to show instead."""
+
+
+class Readings:
+    """The readings of things, read apart from whoever asks. A read that takes too long goes on, and the next one to ask has it.
+    Until then there is what the last one found."""
+
+    def __init__(self, pool: Executor, most: int = 256) -> None:
+        self._pool, self._lock, self.most = pool, threading.Lock(), most
+        self._reading: dict[tuple[Any, ...], Future[dict[str, Any]]] = {}
+        self._last: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+
+    def get(self, key: tuple[Any, ...], read: Callable[[], dict[str, Any]], wait: float) -> dict[str, Any]:
+        """What ``read`` gives, and what it raises. :class:`StillReading` when there is nothing within ``wait`` seconds."""
+        with self._lock:
+            going = self._reading.get(key)
+            if going is None:
+                going = self._reading[key] = self._pool.submit(self._read, key, read)
+        try:
+            return going.result(timeout=wait)
+        except TimeoutError:
+            if going.done():  # just now, or it is its own
+                return going.result()
+        with self._lock:
+            at, last = self._last.get(key, (0.0, None))
+        if last is None or time.monotonic() - at > LAST:
+            raise StillReading
+        return last
+
+    def _read(self, key: tuple[Any, ...], read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        try:
+            got = read()
+            with self._lock:
+                self._last.pop(key, None)
+                self._last[key] = (time.monotonic(), got)
+                while len(self._last) > self.most:
+                    self._last.pop(next(iter(self._last)))
+            return got
+        finally:
+            with self._lock:
+                self._reading.pop(key, None)
 
 
 def _card(card: str, title: str, rank: str, rows: list[Row], most: int = MOST, total: int | None = None) -> list[Row]:
@@ -136,16 +185,23 @@ def _reading(r: Row, entity: str) -> Row:
 STANDS = {"alert": 0, "past": 1, "moved": 2, None: 3}
 
 
-def about(entity: str, things: dict[str, Any] | str, told: list[EventRecord], ended: list[EventRecord], total: int,
+def about(entity: str, things: dict[str, Any] | str | None, told: list[EventRecord], ended: list[EventRecord], total: int,
           name: Called) -> list[Row]:  # fmt: skip
-    """The cards about a thing. ``things`` is what :func:`sigint.things.of` found of it, or why that can't be said now.
+    """The cards about a thing. ``things`` is what :func:`sigint.things.of` found of it, why that can't be said, or
+    None while it is being read.
     ``told`` are the open alerts about it and what is in it, and ``ended`` the newest of its ``total`` past ones."""
     first = sorted(told, key=lambda e: (-severity_rank(e.severity), utc(e.start)))
-    if isinstance(things, str):
+    said: list[Row]
+    if things is None:
+        wait = {"text": "Still reading them. They will be here in a moment."}
+        said = [c | {"again": AGAIN} for c in _card("no-readings", "Readings", "know", [wait])]
+    elif isinstance(things, str):
         # under an id of its own, so that a screen with values from elsewhere keeps those
         said = _card("no-readings", "Readings", "know", [{"text": things, "tone": "warning"}])
     else:
         found = [r for t in things["things"] for r in t["readings"]]
+        ids = {e.id for e in told}  # these may be the readings of the last time, and an alert over since
+        found = [r | {"alert": None, "stands": None} if r["alert"] and r["alert"]["id"] not in ids else r for r in found]
         # what stands out first, then what has a value, each as the thing has them: its own before those of what is in it
         found.sort(key=lambda r: (STANDS[r["stands"]], r["now"] is None))
         readings: list[Row] = [_reading(r, entity) for r in found]

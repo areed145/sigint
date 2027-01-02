@@ -31,6 +31,8 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
+from .cards import Readings as _Readings
+
 if TYPE_CHECKING:
     from .by_project import ByProject
 
@@ -89,6 +91,7 @@ class Ops:
         self._router_of: Any = None
         self.sink_results: list[dict] | None = None
         self._lock = threading.Lock()
+        self._readings = _Readings(_CARDS)
         self._explained: OrderedDict[str, Any] = OrderedDict()
         self._asset_data: OrderedDict[str, Any] = OrderedDict()
         self._explore: OrderedDict[str, dict] = OrderedDict()
@@ -249,23 +252,26 @@ class Ops:
         return dict(jsonable(found))
 
     def cards(self, entity: str, inside: Iterable[str] = (), namespace: str | None = None) -> list[dict[str, Any]]:
-        """What to show about one thing (:mod:`sigint.cards`). The readings are left out when they take too long: the alerts
-        are what a person can't wait for."""
+        """What to show about one thing (:mod:`sigint.cards`). When the readings take too long they are those of the
+        last time, or are left for when a screen asks again: the alerts are what a person can't wait for."""
         from . import cards
         from .events import wants_a_person
 
         about = {entity, *inside}
         opened = [e for e in self.event_log.query(open_only=True) if wants_a_person(e) and not e.same_as]
-        later = _CARDS.submit(self.setups.things, [entity], opened, self.historian(), self.now, namespace=namespace)
         ended, total = self.event_log.ended(about, cards.PAST)
+        things: Any = None
+
+        def read() -> Any:
+            return self.setups.things([entity], opened, self.historian(), self.now, namespace=namespace)
+
         try:
-            things: Any = later.result(timeout=CARDS_WAIT)
-        except TimeoutError:
-            later.cancel()
-            things = "The readings take too long to read just now"
-        except (LookupError, ConnectionError, ValueError) as e:
+            things = self._readings.get((entity, namespace), read, CARDS_WAIT)
+        except cards.StillReading:
+            pass
+        except (LookupError, ConnectionError, TimeoutError, ValueError) as e:
             things = f"The readings can't be read now: {e.args[0] if e.args else e}"
-        rows = [] if isinstance(things, str) else [r for t in things["things"] for r in t["readings"]]
+        rows = [r for t in things["things"] for r in t["readings"]] if isinstance(things, dict) else []
         said = [r["alert"]["id"] for r in rows if r["alert"]]
         told = [e for e in opened if e.entity in about or e.id in said]
         return list(jsonable(cards.about(entity, things, told, ended, total, self.setups.called())))

@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A reading goes by its `label` in Lattice, where it has one, in `GET /ops/things` and the story of an alert (#220). So a chart says *water in the gas* and not `wet`.
 - `GET /ops/things` looks a step further into a part that has no reading within two steps (#215), so a platform whose equipment is listed by
   system still has its readings.
+- A run lets a person who waits for an answer go first, for ten seconds of a run at most (#236). `GET /ops/things` reads the assets once and not four times. When it
+  takes more than 1.5 seconds it gives the answer of the last ten minutes, if there is one, where `at` says when.
 - An answer beside a run comes in a fraction of the time (#233): assets, events, setups and modes are read all at once, and no longer one by one.
   `GET /api/cards` keeps to its two seconds as a whole.
 - An important alarm takes two people to turn off (areed145/relay#748). A site lists the alarms under `second_person` in its setup, or in the alarm records

@@ -312,3 +312,13 @@ def test_centrifugal_pump_template_fits(esp):
     am.fit(d)
     assert Monitor("P1:pump_curve", store=am.store).state.get("fit_error") is None
     assert am.process(pump_train().data.iloc[20000:22000])["monitors"]["pump_curve"]["n_points"] > 0
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_each_asset_lets_people_go_first(esp, registered, workers, monkeypatch):
+    data, *_ = esp
+    reg, store = registered
+    asked = []
+    monkeypatch.setattr("sigint.runner.Patience.stand_aside", lambda self: asked.append(self))
+    Runner(reg, store, FrameSource(data), workers=workers).run_once(now="2026-01-27")
+    assert len(asked) == len(reg.ids()) > 1 and len(set(map(id, asked))) == 1, "one allowance for the whole run"

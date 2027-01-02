@@ -123,7 +123,7 @@ def moved(s: pd.Series, before: float | None, since: pd.Timestamp, start: pd.Tim
     new = s[s.index >= since]
     if new.empty:
         return None
-    low, high, middle = (float(old.quantile(q)) for q in (0.02, 0.98, 0.5))
+    low, high, middle = map(float, old.quantile([0.02, 0.98, 0.5]))
     margin = max(0.5 * (high - low), 6 * float(old.diff().abs().median()), 0.02 * abs(middle), 1e-9)
     side = np.where(s > high + margin, 1, np.where(s < low - margin, -1, 0))
     # one reading is a move when it held for longer than readings usually do: a source may report only what changes

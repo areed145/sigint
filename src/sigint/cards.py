@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from .alarm_records import AlarmBook
 from .alerts import normalize_severity, severity_rank
 from .events import EventRecord
+from .people_first import PEOPLE_FIRST
 from .things import _past
 from .tryout import utc
 
@@ -43,8 +44,10 @@ class Readings:
         self._reading: dict[tuple[Any, ...], Future[dict[str, Any]]] = {}
         self._last: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 
-    def get(self, key: tuple[Any, ...], read: Callable[[], dict[str, Any]], wait: float) -> dict[str, Any]:
-        """What ``read`` gives, and what it raises. :class:`StillReading` when there is nothing within ``wait`` seconds."""
+    def get(self, key: tuple[Any, ...], read: Callable[[], dict[str, Any]], wait: float, patient: bool = False
+    ) -> dict[str, Any]:  # fmt: skip
+        """What ``read`` gives, and what it raises. :class:`StillReading` when there is nothing within ``wait`` seconds, unless
+        ``patient``, which then waits for as long as it takes."""
         with self._lock:
             going = self._reading.get(key)
             if going is None:
@@ -57,12 +60,15 @@ class Readings:
         with self._lock:
             at, last = self._last.get(key, (0.0, None))
         if last is None or time.monotonic() - at > LAST:
+            if patient:
+                return going.result()
             raise StillReading
         return last
 
     def _read(self, key: tuple[Any, ...], read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         try:
-            got = read()
+            with PEOPLE_FIRST.asked():
+                got = read()
             with self._lock:
                 self._last.pop(key, None)
                 self._last[key] = (time.monotonic(), got)

@@ -30,6 +30,7 @@ from .runner import DataSource, NoHistorian, source_from_url
 from .utils import no_readings
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+SOON = 0.5  # seconds before a tag that no asset had is looked for again
 KEEP = 5.0  # seconds what each site's setup says is kept: a screen asks for many tags at once
 
 
@@ -71,6 +72,7 @@ class Historians:
         self._sites = sites  # each site that has a setup, and the historian it names
         self.name = default.name
         self._kept: tuple[float, dict[str, str | None]] | None = None
+        self._tags: tuple[float, dict[str, str | None]] = (float("-inf"), {})
         self._lock = threading.Lock()
 
     def sites(self) -> dict[str, str | None]:
@@ -82,7 +84,7 @@ class Historians:
     def changed(self) -> None:
         """A site's setup was sent or taken away."""
         with self._lock:
-            self._kept = None
+            self._kept, self._tags = None, (float("-inf"), {})
 
     def of(self, asset: Asset) -> str | None:
         """The name of the historian an asset is read from, or None for the default one. An asset whose tags are in several
@@ -132,12 +134,20 @@ class Historians:
         """Each tag with its historian: that of the site it names (``<site>/<ref>``), else of the asset that has it."""
         sites = self.sites()
         rest = [t for t in tags if t.partition("/")[0] not in sites]
-        held: dict[str, str | None] = {}
-        if rest and any(sites.values()):
-            for a in self.registry.all():
-                if mine := set(rest) & set(a.tags.values()):
-                    held |= dict.fromkeys(mine, self.of(a))
+        held = self._of_tags(rest) if rest and any(sites.values()) else {}
         return [(t, sites[s] if (s := t.partition("/")[0]) in sites else held.get(t)) for t in tags]
+
+    def _of_tags(self, tags: list[str]) -> dict[str, str | None]:
+        """The historian of each tag that an asset has. Kept as long as the sites, since one answer asks twice, but looked up
+        again for a tag that isn't there: its asset can be new."""
+        with self._lock:
+            at, held = self._tags
+        age = time.monotonic() - at
+        if age > KEEP or (age > SOON and any(t not in held for t in tags)):
+            held = {t: of for a in self.registry.all() for of in [self.of(a)] for t in a.tags.values()}
+            with self._lock:
+                self._tags = time.monotonic(), held
+        return held
 
 
 def named_in(setup: dict[str, Any]) -> str | None:

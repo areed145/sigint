@@ -52,6 +52,7 @@ from .assets import (
     upstream_first,
 )
 from .modes import Holding, Modes
+from .people_first import Patience
 from .state import MemoryStore, StateStore, make_store
 from .utils import no_readings
 
@@ -587,13 +588,18 @@ class Runner:
             [a for a in self.registry.all()
              if (ids is None or a.id in ids) and runnable(a, self.include_review) and self.mine(a)])]
         rows: list[dict[str, Any]] = []
-        n = sum(map(len, todo))
+        n, patience = sum(map(len, todo)), Patience()
+
+        def one(i: str) -> dict[str, Any]:
+            patience.stand_aside()
+            return self.run_asset(i, now)
+
         if self.workers > 1 and n > 1:
             with ThreadPoolExecutor(min(self.workers, n)) as ex:
                 for level in todo:  # each level waits for the one upstream of it
-                    rows += ex.map(lambda i: self.run_asset(i, now), level)
+                    rows += ex.map(one, level)
         else:
-            rows = [self.run_asset(i, now) for level in todo for i in level]
+            rows = [one(i) for level in todo for i in level]
         if self.events is not None and ids is None:  # an asset waiting in review isn't read, but its limits can be silent
             for a in self.registry.all():
                 if a.status == "review" and not runnable(a, self.include_review) and self.mine(a):

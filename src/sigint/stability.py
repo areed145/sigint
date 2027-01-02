@@ -94,6 +94,7 @@ STABILITY: dict[str, tuple[str, str]] = {
     "cli": (BETA, "`sigint` opens the console; `sigint serve` and `sigint mcp` run headless"),
     "cli_ops": (BETA, "new: `sigint ops ACTION`, the console's actions as JSON for scripts"),
     "historians": (EXPERIMENTAL, "new: a historian of its own for a site"),
+    "people_first": (EXPERIMENTAL, "new: a run lets whoever waits for an answer go first"),
     "headless": (BETA, "new: `sigint serve` with the scheduler and the diagnostics UI"),
     "ops": (BETA, "new: one operations layer for the console, /ops and the diagnostics UI"),
     "service.ops_api": (BETA, "new: /ops JSON API for scripts, CI and `sigint --connect`"),

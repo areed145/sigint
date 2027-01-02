@@ -118,6 +118,11 @@ def test_history_over_http(state, tmp_path, monkeypatch):
     got = c.get("/ops/history", params={"tag": [TAG, "lake/nothing"], "since": "7D", "points": 50}).json()
     assert 45 <= len(got["tags"][0]["drawn"]) <= 52 and got["tags"][0]["before"] is None  # a file can't say
     assert got["tags"][1]["now"] is None and got["note"] is None
+    then = END - pd.Timedelta("3D")
+    past = c.get("/ops/history", params={"tag": TAG, "since": "6h", "until": then.isoformat()}).json()
+    drawn = [pd.Timestamp(d[0]) for d in past["tags"][0]["drawn"]]
+    assert len(drawn) > 20 and then - pd.Timedelta("7h") < drawn[0] and drawn[-1] <= then and pd.Timestamp(past["until"]) == then
+    assert c.get("/ops/history", params={"tag": TAG, "until": "then"}).status_code == 422
     assert c.get("/ops/history").status_code == 422
     assert c.get("/ops/history", params={"tag": TAG, "since": "99D"}).status_code == 422
     assert c.get("/ops/history", params={"tag": [f"t{i}" for i in range(25)]}).status_code == 422

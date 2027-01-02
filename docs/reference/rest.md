@@ -421,7 +421,7 @@ The websocket `/monitors/{series_id}/ws` streams samples in and scores out for s
 | `GET` | `/ops/things` | Things in Lattice with the readings of what is in them: each one's value now, how it is watched, the alert open about it, and whether it stands out |
 | `GET` | `/api/cards` | What to show about one thing (`?entity=`, `&inside=` the things in it, `&namespace=` where Lattice has it): its open alerts, its readings with what watches each, and its past alerts, as the [cards](https://areed145.github.io/relay/reference/cards/) that every piece offers in one shape |
 | `POST` | `/ops/recovery` | Which of the things that some trouble reached (`entities`, `since`) are back to how they were before: each one `down`, `silent` or `fine` by its own limits. It changes nothing |
-| `GET` | `/ops/history` | The past of some tags (`since`, up to 31D) to chart, each with its last reading and the limits that alarms have on it |
+| `GET` | `/ops/history` | The past of some tags (`since`, up to 31D, back from `until` or now) to chart, each with its last reading and the limits that alarms have on it |
 | `GET` | `/ops/alarms` | The alarms made one at a time, and whether each is being watched |
 | `POST` | `/ops/alarms/try` | When an alarm that isn't saved would have gone off in the past (since, up to 31D). Nothing is saved or sent |
 | `GET` | `/ops/alarms/{alarm_id}` | One alarm, with the version to send back when changing it |

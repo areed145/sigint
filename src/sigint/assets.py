@@ -257,7 +257,7 @@ class AssetRegistry:
         return sorted(self.store.keys())
 
     def all(self) -> list[Asset]:
-        return [a for i in self.ids() if (a := self.get(i)) is not None]
+        return [Asset.from_dict(json.loads(raw)) for _, raw in sorted(self.store.items().items())]
 
     def set_status(self, asset_id: str, status: str, dropped: bool = False, retired: bool = False) -> Asset:
         """Set an asset's status. ``dropped`` says that it is paused because it left Lattice or the config, and not by a

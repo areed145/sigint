@@ -148,11 +148,12 @@ class Modes:
 
     def all(self) -> list[dict[str, Any]]:
         """Each site's mode now. One that Relay hasn't said for too long is null."""
-        return [self._now(m) for k in sorted(self.store.keys()) if (m := self.get(k)) is not None]
+        return [self._now(json.loads(raw)) for _, raw in sorted(self.store.items().items())]
 
     def all_things(self) -> list[dict[str, Any]]:
         """The same of each thing with a mode of its own; ``entity`` is its Lattice id."""
-        return [{"entity": k} | self._now(m) for k in sorted(self.things.keys()) if (m := self.thing(k)) is not None]
+        found = ((k, json.loads(raw)) for k, raw in sorted(self.things.items().items()))
+        return [{"entity": k} | self._now(m) for k, m in found if not m.get("gone")]
 
     def nearest_to(self, things: Things) -> list[dict[str, Any]]:
         """The same of the nearest of ``things`` (:func:`things_of`) that has modes to name, with its ``name``. More than one

@@ -204,7 +204,7 @@ class Outbox:
     def pending(self) -> list[tuple[str, dict[str, Any]]]:
         with self._lock:
             keys = sorted(k for k in self.store.keys() if k.startswith("msg/"))
-            return [(k, json.loads(v)) for k in keys if (v := self.store.get(k)) is not None]
+            return [(k, json.loads(v)) for k, v in self.store.items(keys).items()]
 
     def done(self, key: str) -> None:
         with self._lock:
@@ -223,7 +223,7 @@ class Outbox:
         """What Relay refused, oldest first. ``told`` is whether it is a dead letter there yet."""
         with self._lock:
             keys = sorted(k for k in self.store.keys() if k.startswith("aside/"))
-            return [json.loads(v) for k in keys if (v := self.store.get(k)) is not None]
+            return [json.loads(v) for v in self.store.items(keys).values()]
 
     def why(self, env_id: str) -> str | None:
         """Why a message was set aside; None when it wasn't."""

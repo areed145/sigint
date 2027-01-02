@@ -332,11 +332,7 @@ class EventLog:
 
     # ------------------------------------------------------------------ reading
     def all(self) -> list[EventRecord]:
-        out = []
-        for k in self.store.keys():
-            raw = self.store.get(k)
-            if raw is not None:
-                out.append(EventRecord.from_dict(json.loads(raw)))
+        out = [EventRecord.from_dict(json.loads(raw)) for raw in self.store.items().values()]
         self._check_marks({r.id for r in out if r.open})
         return out
 
@@ -345,8 +341,8 @@ class EventLog:
         Sigint, which marks nothing, may have written some of them."""
         if self.marks is None or not self._marked:
             return [r for r in self.all() if r.open]
-        raws = [self.store.get(k) for k in self.marks.keys()]
-        return [r for r in (EventRecord.from_dict(json.loads(raw)) for raw in raws if raw is not None) if r.open]
+        raws = self.store.items(self.marks.keys()).values()
+        return [r for r in (EventRecord.from_dict(json.loads(raw)) for raw in raws) if r.open]
 
     def get(self, event_id: str) -> EventRecord | None:
         """One record by id, or by a unique prefix of it (as short as git's)."""
@@ -430,8 +426,9 @@ class EventLog:
         """These records as they are now, but for those that are gone."""
         out = []
         with self._index.lock:
-            for i in sorted(event_ids):
-                raw = self.store.get(i)
+            found = self.store.items(want := sorted(event_ids))
+            for i in want:
+                raw = found.get(i)
                 if raw is None:
                     self._index.forget(i)
                 else:

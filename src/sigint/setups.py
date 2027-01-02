@@ -199,7 +199,7 @@ def _lately(source: Any, tags: list[str], now: Any) -> dict[str, dict[str, Any]]
 
 
 def _stored(store: StateStore) -> list[Setup]:
-    raws = [raw for k in store.keys() if (raw := store.get(k)) is not None]
+    raws = list(store.items().values())
     return sorted((_read(raw) for raw in raws), key=lambda s: s.seq)
 
 
@@ -269,7 +269,7 @@ def alarm_book(state_url: str | None, path: str | None = None) -> AlarmBook:
 def _stored_changes(store: StateStore) -> list[Kept]:
     """What people changed about the alarms a site came with, as it is kept, without anything a newer Sigint added."""
     names = {f.name for f in fields(Kept)}
-    raws = [raw for k in sorted(store.keys()) if (raw := store.get(k)) is not None]
+    raws = [raw for _, raw in sorted(store.items().items())]
     return [Kept(**{k: v for k, v in json.loads(raw).items() if k in names}) for raw in raws]
 
 

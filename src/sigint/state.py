@@ -35,6 +35,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,12 @@ class StateStore:
 
     def keys(self) -> list[str]:  # pragma: no cover - interface
         raise NotImplementedError
+
+    def items(self, keys: Iterable[str] | None = None) -> dict[str, bytes]:
+        """What is kept under each of ``keys``, or everything, by key. Without those that are gone. A store that can gives them
+        in one read: one at a time, each waits its turn beside a run, and a few hundred take seconds."""
+        found = ((k, self.get(k)) for k in (self.keys() if keys is None else keys))
+        return {k: raw for k, raw in found if raw is not None}
 
     # ------------------------------------------------------------------ leases
     # A lease is a short-lived claim on a name (for example one asset) so that two processes sharing a store
@@ -289,6 +296,17 @@ class SQLiteStore(StateStore):
         with self._conn() as c:
             return [r[0] for r in c.execute(f"SELECT key FROM {self.table} ORDER BY key")]
 
+    def items(self, keys=None):
+        read = f"SELECT key, value FROM {self.table}"
+        with self._conn() as c:
+            if keys is None:
+                return dict(c.execute(f"{read} ORDER BY key").fetchall())
+            want, out = list(keys), {}
+            for i in range(0, len(want), 500):  # SQLite takes only so many at once
+                some = want[i:i + 500]
+                out |= dict(c.execute(f"{read} WHERE key IN ({','.join('?' * len(some))})", some).fetchall())
+        return {k: out[k] for k in want if k in out}
+
     def _lease_conn(self):
         c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         try:
@@ -347,6 +365,13 @@ class RedisStore(StateStore):  # pragma: no cover - needs a server
 
     def keys(self):
         return [k.decode()[len(self.prefix):] for k in self.r.scan_iter(self.prefix + "*")]
+
+    def items(self, keys=None):
+        want, out = list(self.keys() if keys is None else keys), {}
+        for i in range(0, len(want), 500):
+            some = want[i:i + 500]
+            out |= zip(some, self.r.mget([self.prefix + k for k in some]), strict=True)
+        return {k: raw for k, raw in out.items() if raw is not None}
 
     def acquire(self, name, owner, ttl):
         k = "sigint-lease:" + name

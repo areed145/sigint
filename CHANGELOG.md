@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/things` looks a step further into a part that has no reading within two steps (#215), so a platform whose equipment is listed by
+  system still has its readings.
 - An important alarm takes two people to turn off (areed145/relay#748). A site lists the alarms under `second_person` in its setup, or in the alarm records
   file. A change that turns one off or makes it looser then waits at `GET /ops/waiting-changes` until somebody else agrees, and the alarm stays on. Once it
   is off, `weakened` says who asked, who agreed, why and until when, and it comes back by itself. A setup that would weaken one waits too, and its asset and

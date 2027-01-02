@@ -379,7 +379,8 @@ in front (`field/G1.late`) when Lattice has its tag without one, since nothing e
 
 - `readings` has the thing's own first, then those of what is part of it or located in it, two steps down. A room has those of the
   devices in it, and a pad those of its wells. A house has those of its rooms and of what is right in them, but not those of the devices
-  in its rooms: ask for the rooms.
+  in its rooms: ask for the rooms. A part that has things in it and no reading within those two steps, such as a system of a platform
+  whose pumps have them, is looked into a step further, so the platform still has its pumps' readings.
 - `watched` says how each is watched: `limits`, `silent` (it alerts when nothing is heard), `forecast` (its trend), `conditions` (it is part
   of an alarm that joins several) or `detector`. It is empty when nothing watches it. `held` names the operating mode that holds
   that back now. An alarm that is off or paused, a draft and a trial watch nothing, and so does

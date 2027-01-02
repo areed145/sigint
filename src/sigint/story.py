@@ -321,7 +321,12 @@ def _pick(looked: list[_Look]) -> tuple[list[Track], list[_Look]]:
 
 
 def _the(x: _Look, start: bool = False) -> str:
-    return f"{'The' if start else 'the'} {x.near.label}" if x.near.plain else x.near.label
+    if not x.near.plain:
+        return x.near.label
+    called = x.near.label
+    if called[:1].isupper() and called[1:2].islower():  # in a sentence: "the water in the gas"
+        called = called[:1].lower() + called[1:]
+    return f"{'The' if start else 'the'} {called}"
 
 
 def _seen_late(x: _Look) -> pd.Timedelta:

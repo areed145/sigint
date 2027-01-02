@@ -29,6 +29,7 @@ MOST_BESIDE = 12  # other parts of the same whole: when there are more, none is 
 MOST_UP = 24  # things that one depends on, the nearest first
 KEEP = 600.0  # seconds what is around a thing is kept
 RETRY = 60.0  # and when Lattice didn't answer everything
+WORDS = 60  # characters of what people call a reading
 UP = "measures,located_in,part_of"
 
 
@@ -46,6 +47,7 @@ class Near:
     called: str = ""  # the reading's own name, when Lattice has one
     apart: bool = False  # another here has the same role, so its label names the thing too
     site: str = ""  # the one its name in Lattice begins with
+    words: str = ""  # what people call it, where Lattice has a label for it
 
     @property
     def rank(self) -> int:
@@ -60,7 +62,9 @@ class Near:
     def label(self) -> str:
         role = self.role.replace("_", " ")
         if self.plain:
-            return role
+            return self.words or role
+        if self.words:
+            return f"{self.name.replace('_', ' ')}: {self.words}" if self.name else self.words
         if self.called:
             return self.called.replace("_", " ").replace(".", " ")
         words = self.name.replace("_", " ")
@@ -83,6 +87,12 @@ class Near:
 
 def short(name: Any) -> str:
     return str(name or "").split("/", 1)[-1]
+
+
+def said(attributes: dict[str, Any]) -> str:
+    """What people call a reading, as Lattice has it in ``label``: one line, and no longer than a screen has room for."""
+    words = attributes.get("label")
+    return " ".join(words.split())[:WORDS] if isinstance(words, str) else ""
 
 
 def site_of(name: Any) -> str:
@@ -267,5 +277,6 @@ class _Walk:
                 attrs = row.get("attributes") or {}
                 role = str(attrs[self.reader.cfg.role_attribute])
                 called = row.get("name")
-                out.append(Near(tag, role, attrs.get("unit"), thing, name, why, of, short(called), site=site_of(called)))
+                at, words = site_of(called), said(attrs)
+                out.append(Near(tag, role, attrs.get("unit"), thing, name, why, of, short(called), site=at, words=words))
         return out

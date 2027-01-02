@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A reading goes by what people call it (#222): its `label` in Lattice, such as *Water in the gas* for `wet`, in the story of an alert and in
+  `GET /ops/things`. One without a label goes by its role as before. Update Conn first, or a value that Relay has too can show twice.
 - An important alarm takes two people to turn off (areed145/relay#748). A site lists the alarms under `second_person` in its setup, or in the alarm records
   file. A change that turns one off or makes it looser then waits at `GET /ops/waiting-changes` until somebody else agrees, and the alarm stays on. Once it
   is off, `weakened` says who asked, who agreed, why and until when, and it comes back by itself. A setup that would weaken one waits too, and its asset and

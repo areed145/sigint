@@ -75,6 +75,15 @@ def test_a_room_lists_what_is_in_it_with_one_read(state):
     assert nope["readings"] == [] and "nope" in nope["note"]
 
 
+def test_a_reading_goes_by_what_lattice_says_people_call_it(state):
+    g = _garage()
+    g.things["t"][2]["label"] = "  Air in the\nfreezer "
+    got = _setups(state, g).things(["garage", "freezer"], [], _Past(_garage_past()), NOW)
+    assert _by_tag(got)[TEMP]["label"] == "Freezer: Air in the freezer"  # beside those of other things
+    assert _by_tag(got, 1)[TEMP]["label"] == "Air in the freezer" and _by_tag(got, 1)[TEMP]["role"] == "temperature"
+    assert _by_tag(got, 1)[POWER]["label"] == "power"
+
+
 def test_a_reading_is_a_thing_with_one(state):
     got = _setups(state, _garage()).things(["t"], [], _Past(_garage_past()), NOW)
     [r] = got["things"][0]["readings"]

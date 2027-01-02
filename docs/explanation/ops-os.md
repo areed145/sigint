@@ -363,6 +363,9 @@ day, and it is null when nothing was read. When the historian can't be read, `no
 `GET /ops/things?entity=ha_area=lake/garage` gives a screen what it needs for a panel about a thing, for up to 24 things at a time
 (repeat `entity`):
 
+A reading goes by its role, such as `wet`, unless it has a `label` in Lattice, such as *Water in the gas*. Then the story of an
+alert and every screen that reads these say that, and `role` is still what alarms go by.
+
 ```json
 {"at": "2026-12-26T16:00:00+00:00", "note": null, "things": [
   {"entity": "lt-01J...", "name": "Garage", "kind": "area", "note": null, "readings": [

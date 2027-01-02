@@ -524,11 +524,14 @@ class LatticeAssets:
         return known
 
     def within(self, entity_id: str, known: list[dict[str, str]]) -> list[dict[str, str]]:
-        """What an entity is part of, nearest first, by every hierarchy Lattice has: ids and names, those as near as each other
+        """What an entity is part of, nearest first, by every hierarchy Lattice has, but not
+        by one whose ontology says that it doesn't contain, such as what flows to what: ids and names, those as near as each other
         together. ``known`` is kept when Lattice doesn't answer; a Lattice without hierarchies has none."""
         try:
             if self._hierarchies is None:
-                self._hierarchies = [str(h["name"]) for h in self._api("/hierarchies")["hierarchies"]]
+                self._hierarchies = [
+                    str(h["name"]) for h in self._api("/hierarchies")["hierarchies"] if h.get("contains") is not False
+                ]
             found: list[tuple[int, str, str]] = []
             for h in self._hierarchies:
                 for path in self._api(f"/hierarchies/{urllib.parse.quote(h, safe='')}/path", ref=entity_id)["paths"]:

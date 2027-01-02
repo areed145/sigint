@@ -295,6 +295,7 @@ class AlarmBook:
     owner: Callable[[str], str | None] | None = field(default=None, repr=False)  # asset id -> the setup it came with
     words: Callable[[str, str], str | None] | None = field(default=None, repr=False)  # asset, monitor -> a person's summary
     site: Callable[[str, list[str]], str | None] | None = field(default=None, repr=False)  # asset id, its tags -> its site
+    second_person: Any = None  # the file's list of alarms that take two people to weaken (sigint.second_person)
 
     @classmethod
     def load(cls, path: str | None = None) -> AlarmBook:
@@ -311,6 +312,9 @@ class AlarmBook:
         if len(ids) != len(set(ids)):
             raise ValueError("alarm record ids must be unique")
         check_one_unit(book.records)
+        from .second_person import SecondPerson
+
+        book.second_person = SecondPerson.parse(doc.get("second_person"))
         return book
 
     def find(self, **fields: Any) -> AlarmRecord | None:

@@ -27,7 +27,8 @@ READS = ["list_detectors", "profile_data", "detect_anomalies", "monitor_info", "
          "analyze_alarm_floods", "deferment_accounting", "instrument_air", "batch_compare", "entity_health", "alarm_system_kpis",
          "list_asset_templates", "monitor_drift", "shadow_report", "list_monitors",
          "list_projects", "list_events", "event_info", "explain_event", "list_alarms", "alarm_info", "list_site_alarms",
-         "list_document_limits"]
+         "list_document_limits", "list_waiting_changes"]
+ASKS = ["ask_alarm_change"]  # changes nothing until people agree (test_second_person)
 HELLO = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}
 
 
@@ -97,11 +98,11 @@ def test_an_agent_reads_and_changes_no_monitor(serve):
 
 
 def test_every_tool_that_changes_a_monitor_asks(serve):
-    """A new tool belongs in ``READS`` or ``CHANGES``, and the test above tries each of ``CHANGES``."""
+    """A new tool belongs in ``READS``, ``ASKS`` or ``CHANGES``, and the test above tries each of ``CHANGES``."""
     import anyio
 
     names = [t.name for t in anyio.run(build_server(serve.svc).list_tools)]
-    assert sorted(names) == sorted([*READS, *CHANGES])
+    assert sorted(names) == sorted([*READS, *ASKS, *CHANGES])
 
 
 @pytest.mark.parametrize("transport, path", [("streamable-http", "/mcp"), ("sse", "/sse")])

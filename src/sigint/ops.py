@@ -152,11 +152,14 @@ class Ops:
     def set_status(self, asset_id: str, status: str):
         if status not in ("active", "paused", "review"):
             raise ValueError(f"unknown status {status!r}: active, paused or review")
+        if status != "active":
+            self.setups.refuse_listed(asset_id)
         return self.registry.set_status(asset_id, status)
 
     def remove(self, asset_id: str) -> None:
         if asset_id not in self.registry:
             raise KeyError(f"no asset {asset_id!r}")
+        self.setups.refuse_listed(asset_id)
         self.registry.delete(asset_id, monitor_store=self.store)
         self._asset_data.pop(asset_id, None)
         self._explore.pop(f"asset:{asset_id}", None)
@@ -363,6 +366,7 @@ class Ops:
     def apply_threshold(self, asset_id: str, monitor: str, value: float) -> dict:
         from .incidents import apply_threshold
 
+        self.setups.refuse_listed(asset_id)
         apply_threshold(self.registry, self.store, asset_id, monitor, float(value))
         hit = self._explore.get(f"asset:{asset_id}")
         if hit is not None:
@@ -418,6 +422,8 @@ class Ops:
 
         p = self._plan(plan_id)
         only = only if only is not None else [a.id for a, reg in p["plan"] if not reg]
+        for asset_id in only:
+            self.setups.refuse_listed(asset_id)
         rows = onboard(p["data"], self.registry, self.store, hierarchy=p["hier"], only=only,
                        templates={k: v for k, v in (templates or {}).items() if k in only}, source=p["ref"],
                        progress=(lambda el, i, n: progress(f"fitting {el}  ({i + 1}/{n})")) if progress else None)

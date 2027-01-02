@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -62,6 +62,25 @@ class FitBody(BaseModel):
 Project = Annotated[str | None, Query(min_length=1, description="Only of this project, as GET /ops/projects names it")]
 
 
+class SecondPersonBody(BaseModel):
+    """The alarms that it takes two people to weaken."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    alarms: list[str] = Field(default_factory=list, examples=[["gas-high"]],
+                              description="Alarm records, or alarms as GET /ops/site-alarms names them, with wildcards")
+    longest: str = Field("24h", description="How long one may be off, or looser, before it is agreed again")
+
+
+class AnswerBody(BaseModel):
+    """What a person says about a change that waits."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    by: str | None = Field(None, description="Who is asking, when the token doesn't say")
+    why: str = Field("", max_length=500)
+
+
 class SetupBody(BaseModel):
     """What one site adds: the assets to watch, as in the assets file, and their alarm records, as in the records file."""
 
@@ -74,6 +93,8 @@ class SetupBody(BaseModel):
     historian: str | None = Field(None, description="Which of the historians in this Sigint's file (SIGINT_HISTORIANS) its "
                                                     "readings are in; the one of --source when left out")
     exercise: bool = Field(False, description="The project isn't real: a console showing another one doesn't call for it")
+    second_person: SecondPersonBody | None = Field(None, description="The alarms that one person can't turn off. None when left "
+                                                                     "out")
     assets: list[dict[str, Any]] = Field(default_factory=list)
     records: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -156,6 +177,12 @@ class SiteAlarmBody(BaseModel):
     silent_after: str | None = Field(None, examples=["12h"], description="For an alarm on a sensor that stopped reporting")
     horizon: str | None = Field(None, examples=["6h"], description="For a forecast: how far ahead it looks")
     summary: str | None = Field(None, examples=["The kitchen is below 55 °F"], description="What a page starts with")
+    why: str | None = Field(None, max_length=500, examples=["The detector is being calibrated"],
+                            description="Needed to weaken an alarm that takes two people")
+    until: str | None = Field(None, examples=["2026-12-29T18:00:00Z"],
+                              description="When it is taken back by itself. Left out, an alarm that takes two people gets the "
+                                          "longest it may have")
+    override: bool | None = Field(None, description="Turn on again what somebody else turned off, which needs a why too")
 
 
 class LimitAnswerBody(BaseModel):
@@ -169,6 +196,7 @@ class LimitAnswerBody(BaseModel):
     why: str = Field("", max_length=500)
 
 
+Why = Annotated[str, Query(max_length=500, description="Why, for an alarm that takes two people to weaken")]
 By = Annotated[str | None, Query(description="Who is asking, when the token doesn't say")]
 
 
@@ -199,6 +227,12 @@ def ops_router(ops: Ops) -> APIRouter:
             raise HTTPException(502, str(e.args[0] if e.args else e)) from e
         except ValueError as e:
             raise HTTPException(422, str(e.args[0] if e.args else e)) from e
+
+    def answered(response: Response, got: dict[str, Any]) -> dict[str, Any]:
+        """202 for a change that wasn't made: it waits for a second person, and ``waiting`` says how it goes on."""
+        if got.get("asked"):
+            response.status_code = 202
+        return got
 
     @r.get("/info", summary="State URL, version and scheduler status")
     def info():
@@ -280,13 +314,17 @@ def ops_router(ops: Ops) -> APIRouter:
 
     @r.put("/setups/{site}", summary="Set a site up: replace its assets and alarm records, and read the assets from "
                                      "Lattice (dry_run only checks)")
-    def set_up(who: Installer, site: str, body: SetupBody, dry_run: bool = False, by: By = None):
-        return guard(lambda: ops.setups.put(site, body.model_dump(), dry_run=dry_run, by=who.named(by),
-                                              only=who.exercises))
+    def set_up(who: Installer, response: Response, site: str, body: SetupBody, dry_run: bool = False, by: By = None,
+               why: Why = ""):
+        sent = body.model_dump()
+        if sent["second_person"] is None:
+            del sent["second_person"]  # a setup that was sent before there was such a list is still the same one
+        return answered(response, guard(lambda: ops.setups.put(site, sent, dry_run=dry_run, by=who.named(by),
+                                                               only=who.exercises, why=why)))
 
     @r.delete("/setups/{site}", summary="Take a site's setup away; its assets are paused and keep their history")
-    def take_down(who: Installer, site: str, by: By = None):
-        return guard(lambda: ops.setups.remove(site, by=who.named(by), only=who.exercises)).to_dict()
+    def take_down(who: Installer, response: Response, site: str, by: By = None, why: Why = ""):
+        return answered(response, guard(lambda: ops.setups.remove(site, by=who.named(by), only=who.exercises, why=why)))
 
     @r.get("/readings", summary="What a thing in Lattice has for an alarm to watch: each reading's role, unit, value now "
                                 "and range in the last day")
@@ -326,16 +364,16 @@ def ops_router(ops: Ops) -> APIRouter:
 
     @r.put("/alarms/{alarm_id}", summary="Add an alarm, or change the version of it you name (dry_run only checks). "
                                          "409 when someone changed it since")
-    def put_alarm(who: Worker, alarm_id: str, body: AlarmBody, version: int | None = None, dry_run: bool = False,
-                  by: By = None):
+    def put_alarm(who: Worker, response: Response, alarm_id: str, body: AlarmBody, version: int | None = None,
+                  dry_run: bool = False, by: By = None, why: Why = ""):
         sent = body.model_dump(by_alias=True, exclude_unset=True)
-        return guard(lambda: ops.setups.put_alarm(alarm_id, sent, version=version, dry_run=dry_run, by=who.named(by),
-                                                  only_drafts=May.SETUP not in who.may))
+        return answered(response, guard(lambda: ops.setups.put_alarm(
+            alarm_id, sent, version=version, dry_run=dry_run, by=who.named(by), only_drafts=May.SETUP not in who.may, why=why)))
 
     @r.delete("/alarms/{alarm_id}", summary="Take the version of an alarm you name away; its history is kept")
-    def remove_alarm(who: Worker, alarm_id: str, version: int, by: By = None):
-        return guard(lambda: ops.setups.remove_alarm(alarm_id, version, by=who.named(by),
-                                                     only_drafts=May.SETUP not in who.may))
+    def remove_alarm(who: Worker, response: Response, alarm_id: str, version: int, by: By = None, why: Why = ""):
+        return answered(response, guard(lambda: ops.setups.remove_alarm(
+            alarm_id, version, by=who.named(by), only_drafts=May.SETUP not in who.may, why=why)))
 
     @r.get("/site-alarms", summary="The alarms the assets file and each setup bring, as the site has them and as they are now")
     def site_alarms():
@@ -347,13 +385,40 @@ def ops_router(ops: Ops) -> APIRouter:
 
     @r.put("/site-alarms/{alarm_id:path}", summary="Turn one of a site's alarms off, or change its settings (version 0: nobody "
                                                    "has; dry_run only checks). 409 when someone changed it since")
-    def change_alarm(who: Installer, alarm_id: str, body: SiteAlarmBody, version: int, dry_run: bool = False, by: By = None):
-        sent = body.model_dump(exclude_unset=True)
-        return guard(lambda: ops.setups.change_alarm(alarm_id, sent, version, dry_run=dry_run, by=who.named(by)))
+    def change_alarm(who: Reader, response: Response, alarm_id: str, body: SiteAlarmBody, version: int, dry_run: bool = False,
+                     by: By = None):
+        def change() -> dict[str, Any]:
+            if only_ask := May.SETUP not in who.may and ops.setups.takes_two(alarm_id):
+                who.needs(May.WORK)
+            else:
+                who.needs(May.SETUP)
+            sent = body.model_dump(exclude_unset=True)
+            return ops.setups.change_alarm(alarm_id, sent, version, dry_run=dry_run, by=who.named(by), only_ask=only_ask)
+
+        return answered(response, guard(change))
 
     @r.delete("/site-alarms/{alarm_id:path}", summary="Take the change to one of a site's alarms back: it is as the site has it")
-    def restore_alarm(who: Installer, alarm_id: str, version: int, by: By = None):
-        return guard(lambda: ops.setups.restore_alarm(alarm_id, version, by=who.named(by)))
+    def restore_alarm(who: Installer, alarm_id: str, version: int, by: By = None, why: Why = "", override: bool = False):
+        return guard(lambda: ops.setups.restore_alarm(alarm_id, version, by=who.named(by), why=why, override=override))
+
+    @r.get("/waiting-changes", summary="The changes that would weaken an alarm that takes two people, until they are agreed")
+    def waiting_changes():
+        return guard(ops.setups.waiting_changes)
+
+    @r.post("/waiting-changes/{change_id}/agree", summary="Want a change that somebody else asked for too. It is made once two "
+                                                          "people do. 409 when what it changes was changed since")
+    def agree(who: Installer, change_id: str, body: AnswerBody):
+        return guard(lambda: ops.setups.agree(change_id, who.named(body.by)))
+
+    @r.post("/waiting-changes/{change_id}/turn-down", summary="Say no to a change that waits, with why, or take back your own")
+    def turn_down(who: Worker, change_id: str, body: AnswerBody):
+        def answer():
+            by = who.named(body.by)
+            if May.SETUP not in who.may and by not in (w["by"] for w in ops.setups.waiting_changes() if w["id"] == change_id):
+                who.needs(May.SETUP)
+            return ops.setups.turn_down(change_id, by, body.why)
+
+        return guard(answer)
 
     @r.get("/document-limits", summary="The limits that documents give (from Dossier), each beside Sigint's own")
     def document_limits(

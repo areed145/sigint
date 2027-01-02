@@ -185,10 +185,44 @@ curl -X PUT "http://sigint:8000/ops/site-alarms/lake-front-door:limits:door?vers
 - **Off means it isn't watched.** An alert it has open closes at the next run with `reason: monitor_removed`.
 - **It needs no Lattice**, and works at once. While a run has the asset, `pending` is true and it waits for the next one.
 - A forecast without thresholds of its own follows its limit's, changed or not.
+- `why` and `until` are kept with it. At `until` it is taken back by itself.
 - `DELETE` with the version takes the change back. An agent can't change one, and a caller needs `may: [setup]`.
 
 Its record is shared with every asset it matches, so its class, response and time to respond stay the site's. Monitors that
 Sigint found by itself when it onboarded an asset aren't listed here: their asset can be paused.
+
+### An alarm that takes two people to turn off
+
+The quickest way around a protection is a setting. So a site can list the alarms that one person can't weaken, in its setup:
+
+```json
+{"second_person": {"alarms": ["gas-high", "lightning-*"], "longest": "24h"}}
+```
+
+The names are those of alarm records, or of alarms as `GET /ops/site-alarms` has them, with wildcards. The alarm records file (`SIGINT_ALARMS`) takes the
+same under `second_person`, for every site. **Nothing is listed unless a site says so**, and then nothing changes: a house where one person looks after everything leaves it out.
+
+For a listed alarm:
+
+- **A change that weakens it waits.** That is turning it off, a limit that is further away, a longer `on_delay` or `silent_after`, or a shorter `horizon`
+  than the site has. The answer is 202 with `waiting`, and the alarm stays as it was. A change that makes it stricter, or only changes its words, is made at once.
+- **It needs `why`.** `until` says when the alarm comes back, and is as late as `longest` allows when left out.
+- **Two people have to want it**: whoever asked, and somebody else who may set alarms up (`may: [setup]`), with
+  `POST /ops/waiting-changes/<id>/agree`. An agent or a service can ask, and then two people have to agree. It lapses after 24 hours.
+- **The alarm says so while it is weaker**: `weakened` has `how` (`off` or `looser`), `by`, `agreed_by`, `why` and `until`.
+- **It comes back by itself** at the first run after `until`. Keeping it off for longer is agreed again. An alarm that
+  was already off when it came on the list gets an end too, `longest` from then.
+- **Whoever turned it off turns it on again.** Somebody else has to say `override` and `why`, and the message on Relay names the first person.
+
+The ways around it are held to the same. A setup that leaves the alarm out, loosens it, gives it another record or takes it off the list waits for a second person, and
+so does taking the setup away. That is also how a site changes such an alarm for good. An alarm made on its own can be listed by its id, and removing it waits. The asset
+behind a listed alarm can't be paused or removed, and its monitors can't be tuned, by themselves (409).
+
+It can't stop whoever can edit the files on the server or its state store. Without [sign-in](../how-to/sign-in.md), a request says who it is from and Sigint takes its
+word for it, so one person could be two. It isolates nothing, and never replaces a site's own lockout/tagout or management of change.
+
+On Relay, `sigint.<site>.alarm_change.asked`, `.agreed`, `.turned_down`, `.withdrawn` and `.lapsed` say what becomes of a change that waits, and
+`sigint.<site>.alarm.weakened` and `.restored` what the alarm is now. Register the kinds again at the hub when you update.
 
 ### Limits that documents give
 

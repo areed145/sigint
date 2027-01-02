@@ -9,6 +9,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 - `GET /ops/things` looks a step further into a part that has no reading within two steps (#215), so a platform whose equipment is listed by
   system still has its readings.
+- An important alarm takes two people to turn off (areed145/relay#748). A site lists the alarms under `second_person` in its setup, or in the alarm records
+  file. A change that turns one off or makes it looser then waits at `GET /ops/waiting-changes` until somebody else agrees, and the alarm stays on. Once it
+  is off, `weakened` says who asked, who agreed, why and until when, and it comes back by itself. A setup that would weaken one waits too, and its asset and
+  monitors can't be paused, tuned or removed. Agents may ask with the MCP tool `ask_alarm_change`, and never agree. Relay carries
+  `sigint.alarm_change.*`, `sigint.alarm.weakened` and `sigint.alarm.restored`. With no list nothing changes.
+- A change to any of a site's alarms can say `why`, and `until` when it is taken back by itself (areed145/relay#748).
 - `GET /ops/things` says whether each reading `varied` in the last day (#212), so a screen can show a chart that isn't a flat line first.
 - The console's project picker shows a project's label where there is one, and its name where there isn't (areed145/relay#798). The file is Relay's, the same in every piece.
 - A caller can be for exercises only (#201): `exercises: [site, ...]` with `may: [setup]` in the `SIGINT_ACCESS` file. It may set up, read and take away the

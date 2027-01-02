@@ -138,17 +138,19 @@ def about(entity: str, things: dict[str, Any] | str, told: list[EventRecord], en
     ``told`` are the open alerts about it and what is in it, and ``ended`` the newest of its ``total`` past ones."""
     first = sorted(told, key=lambda e: (-severity_rank(e.severity), utc(e.start)))
     if isinstance(things, str):
-        readings: list[Row] = [{"text": things, "tone": "warning"}]
+        # under an id of its own, so that a screen with values from elsewhere keeps those
+        said = _card("no-readings", "Readings", "know", [{"text": things, "tone": "warning"}])
     else:
         found = [r for t in things["things"] for r in t["readings"]]
         # what stands out first, then what has a value, each as the thing has them: its own before those of what is in it
         found.sort(key=lambda r: (STANDS[r["stands"]], r["now"] is None))
-        readings = [_reading(r, entity) for r in found]
+        readings: list[Row] = [_reading(r, entity) for r in found]
         if found and things.get("note"):
             readings.insert(0, {"text": str(things["note"]), "tone": "warning"})
+        said = _card("readings", "Readings", "know", readings)
     return [
         *_card("alerts", "Open alerts", "act", [_open(e, name) for e in first]),
-        *_card("readings", "Readings", "know", readings),
+        *said,
         *_card("past-alerts", "Past alerts", "reference", [_ended(e, name) for e in ended], PAST, total),
     ]
 

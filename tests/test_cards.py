@@ -72,13 +72,13 @@ def test_the_alerts_are_there_when_the_readings_are_not(client, monkeypatch):
 
     monkeypatch.setattr(client.ops.setups, "things", down)
     got = _cards(client, "freezer")
-    assert got["alerts"]["rows"] and got["readings"]["rows"][0]["text"].startswith("The readings can't be read now: Lattice")
+    assert got["alerts"]["rows"] and got["no-readings"]["rows"][0]["text"].startswith("The readings can't be read now: Lattice")
 
     import time
 
     monkeypatch.setattr(ops_module, "CARDS_WAIT", 0.05)
     monkeypatch.setattr(client.ops.setups, "things", lambda *_, **__: time.sleep(0.3))
-    assert "take too long" in _cards(client, "freezer")["readings"]["rows"][0]["text"]
+    assert "take too long" in _cards(client, "freezer")["no-readings"]["rows"][0]["text"]
 
 
 def test_numbers_as_people_read_them():

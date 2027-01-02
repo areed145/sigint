@@ -498,6 +498,7 @@ def test_what_it_says_fits_its_kinds(s):
 
 
 def test_a_message_is_tied_to_those_before_it():
+    pytest.importorskip("relay")
     from sigint.relay_link import Outbox
     from sigint.state import MemoryStore
 

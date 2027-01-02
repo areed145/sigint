@@ -865,6 +865,12 @@ class Setups:
                  for t in self._things.find(reader, entities)]  # fmt: skip
         return things.of(found, source, self.registry.all(), events, self._book(), self.modes, now)
 
+    def called(self) -> Callable[[EventRecord], str]:
+        """What to call an alert on a card about its thing (:mod:`sigint.cards`)."""
+        from . import cards
+
+        return cards.called(self._book(), self.registry.all())
+
     def recovery(self, entities: list[str], since: Any, source: Any = None, now: Any = None) -> dict[str, Any]:
         """Which things are back to how they were before some trouble (:mod:`sigint.recovery`)."""
         from . import recovery

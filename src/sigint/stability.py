@@ -108,6 +108,7 @@ STABILITY: dict[str, tuple[str, str]] = {
     "switcher": (EXPERIMENTAL, "new: the console's key to another Ops OS piece; the same file in every piece, owned by Relay"),
     "projects": (EXPERIMENTAL, "new: the console's key to show one project; the same file in every piece, owned by Relay"),
     "by_project": (EXPERIMENTAL, "new: which project each asset and event is in, for lists that show one (Ops OS)"),
+    "cards": (EXPERIMENTAL, "new: what Sigint shows about one thing, as the cards that every piece offers (Ops OS)"),
     "links": (EXPERIMENTAL, "new: where the Ops OS pieces' consoles are; the same file in every piece, owned by Relay"),
     "tui": (EXPERIMENTAL, "the keyboard console, Sigint's interactive interface; keys and layout may change"),
     "tui_explore": (EXPERIMENTAL, "new: chart, profile, discover and tune screen for the console"),

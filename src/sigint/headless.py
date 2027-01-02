@@ -262,7 +262,7 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
     from .historians import load as load_historians
     from .ops import Ops
     from .service.app import create_app
-    from .service.ops_api import ops_router
+    from .service.ops_api import cards_router, ops_router
 
     app = create_app()
     h = Headless(app=app, url=url, every=every)
@@ -299,6 +299,7 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
     app.state.headless = h
     app.state.ops = h.ops
     app.include_router(ops_router(h.ops))
+    app.include_router(cards_router(h.ops))
 
     @app.get("/health/scheduler", include_in_schema=False)
     def scheduler_status():

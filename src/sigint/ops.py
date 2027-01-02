@@ -25,6 +25,8 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
@@ -39,6 +41,10 @@ VIEWS = ("home", "health", "runs", "asset", "event", "sinks", "detectors", "expl
 
 def state_url(url: str | None = None) -> str:
     return url or os.environ.get("SIGINT_STATE_URL", "sqlite:///sigint_state.db")
+
+
+CARDS_WAIT = 2.0  # seconds: whoever asks for cards gives up after three
+_CARDS = ThreadPoolExecutor(4, thread_name_prefix="cards")
 
 
 def jsonable(obj: Any) -> Any:
@@ -241,6 +247,28 @@ class Ops:
         """Things in Lattice with their readings, how each is watched and which stands out."""
         found = self.setups.things(entities, self.event_log.query(open_only=True), self.historian(), self.now, **where)
         return dict(jsonable(found))
+
+    def cards(self, entity: str, inside: Iterable[str] = (), namespace: str | None = None) -> list[dict[str, Any]]:
+        """What to show about one thing (:mod:`sigint.cards`). The readings are left out when they take too long: the alerts
+        are what a person can't wait for."""
+        from . import cards
+        from .events import wants_a_person
+
+        about = {entity, *inside}
+        opened = [e for e in self.event_log.query(open_only=True) if wants_a_person(e) and not e.same_as]
+        later = _CARDS.submit(self.setups.things, [entity], opened, self.historian(), self.now, namespace=namespace)
+        ended, total = self.event_log.ended(about, cards.PAST)
+        try:
+            things: Any = later.result(timeout=CARDS_WAIT)
+        except TimeoutError:
+            later.cancel()
+            things = "The readings take too long to read just now"
+        except (LookupError, ConnectionError, ValueError) as e:
+            things = f"The readings can't be read now: {e.args[0] if e.args else e}"
+        rows = [] if isinstance(things, str) else [r for t in things["things"] for r in t["readings"]]
+        said = [r["alert"]["id"] for r in rows if r["alert"]]
+        told = [e for e in opened if e.entity in about or e.id in said]
+        return list(jsonable(cards.about(entity, things, told, ended, total, self.setups.called())))
 
     def recovery(self, entities: list[str], since: str) -> dict[str, Any]:
         """Which of the things that some trouble since then reached are back to how they were before."""

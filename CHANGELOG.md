@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/things` looks a step further into a part that has no reading within two steps (#215), so a platform whose equipment is listed by
+  system still has its readings.
 - `GET /ops/things` says whether each reading `varied` in the last day (#212), so a screen can show a chart that isn't a flat line first.
 - The console's project picker shows a project's label where there is one, and its name where there isn't (areed145/relay#798). The file is Relay's, the same in every piece.
 - A caller can be for exercises only (#201): `exercises: [site, ...]` with `may: [setup]` in the `SIGINT_ACCESS` file. It may set up, read and take away the

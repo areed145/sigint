@@ -35,7 +35,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ..id_token import ProviderDown, SignInError
 from ..ops import Ops, jsonable, state_url
 from . import core
-from .callers import Access, Denied, Door, May, bearer
+from .callers import Access, ActorKind, Denied, Door, May, bearer
 
 log = logging.getLogger("sigint.service")
 ACTOR = "sigint.actor"  # where a request's scope keeps who it is from
@@ -96,11 +96,15 @@ def _may_change(ctx: Context) -> None:
 
 
 def _name(ctx: Context, given: str | None) -> str:
-    """Who is asking. Over stdio there is no request, so it is an agent by the name it gives."""
+    """Who is asking. Whoever no token names, as over stdio, is an agent here, whatever name it gives."""
     request = ctx.request_context.request
     who = request.scope.get(ACTOR) if request is not None else None
-    if who is None:
-        return given or "agent:mcp"
+    if who is None or who.name is None:
+        name = (given or "mcp").strip()
+        named = name if ActorKind.of(name) is not ActorKind.PERSON else f"agent:{name}"
+        if who is None:
+            return named
+        given = named
     try:
         who.needs(May.WORK)
         return str(who.named(given))

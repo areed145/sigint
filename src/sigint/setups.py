@@ -304,16 +304,21 @@ class _Lists:
         return bool(self.file.alarms or any(s.alarms for s in self.sites.values()))
 
     def site_of(self, a: Asset) -> str | None:
-        tags = list(a.tags.values()) or list(((a.source.get("own") or {}).get("tags") or {}).values())
-        return self.book.site(a.id, tags) if self.book.site else a.source.get("setup")
+        return self.book.site(a.id, self._tags(a)) if self.book.site else a.source.get("setup")
+
+    @staticmethod
+    def _tags(a: Asset) -> list[str]:
+        return list(a.tags.values()) or list(((a.source.get("own") or {}).get("tags") or {}).values())
 
     def longest(self, a: Asset, monitor: str) -> str | None:
-        """How long this alarm may be off or looser before it is agreed again. None when one person may do it."""
+        """How long this alarm may be off or looser before it is agreed again. None when one person may do it. The setup it came
+        with has a say, and the site it is about, and the one that its tags name."""
         if not self:
             return None
         record = self.book.find(**_about(a, monitor))
         names = (record.id if record else None, f"{a.id}:{monitor}")
-        said = [s for s in (self.file, self.sites.get(self.site_of(a) or "", SecondPerson())) if s.lists(*names)]
+        where = {a.source.get("setup"), self.site_of(a), *(t.partition("/")[0] for t in self._tags(a) if "/" in t)}
+        said = [s for s in (self.file, *(x for site, x in self.sites.items() if site in where)) if s.lists(*names)]
         return min((s.longest for s in said), key=pd.Timedelta, default=None)
 
 
@@ -358,7 +363,7 @@ class Setups:
         self.change_store = make_store(state_url, namespace="alarm_changes")  # to the alarms a site came with
         self.modes = Modes.from_url(state_url)
         self.waiting = Waiting(make_store(state_url, namespace="waiting_changes"))  # for a second person
-        self.say: Say = lambda kind, data, entities, chain: None  # publishes what became of an alarm or a change
+        self.say: Say | None = None  # publishes what became of an alarm or a change, in the process that can
         self.gone = make_store(state_url, namespace="alarms_gone")  # the last version of each alarm taken away
         # the books in use in this process, brought up to date with each change
         self.books: Callable[[], list[AlarmBook]] = lambda: []
@@ -537,7 +542,19 @@ class Setups:
             if changed:
                 self._keep(self.store, site, setup, old, others, reader, by=by)
             self._readers.setdefault(site, (setup, reader))
-            return out | self._read_now(reader)
+            out |= self._read_now(reader)
+            out["warnings"] += self._unknown(site, SecondPerson.parse(setup.get(TWO)))
+            return out
+
+    def _unknown(self, site: str, given: SecondPerson) -> list[str]:
+        """A name on a site's list that no alarm has protects nothing, so it is said."""
+        if not given.alarms:
+            return []
+        book = self._lists().book
+        mine = [(a, m) for a in self.registry.all() if a.source.get("lattice") and not a.dropped for m in own_of(a).alarms()]
+        lists = {p: _Lists(book, {site: SecondPerson((p,), given.longest)}) for p in given.alarms}
+        return [f"second_person lists {p!r}, and no alarm here is called that" for p, x in lists.items()
+                if not any(x.longest(a, m) for a, m in mine)]  # fmt: skip
 
     def _keep(self, store: StateStore, site: str, setup: dict[str, Any], old: Setup | None, others: list[Setup],
               reader: LatticeAssets, **more: Any) -> None:  # fmt: skip
@@ -898,6 +915,7 @@ class Setups:
 
     def site_alarms(self) -> list[dict[str, Any]]:
         """Every alarm that the assets file and the setups bring, as the site has it and as it is now."""
+        self._book()  # a records file that is wrong is said here
         kept, lists = _changes(self.change_store), self._lists()
         waits = {w.target: w for w in self.waiting.all() if w.what == "site-alarm"}
         mine = [a for a in self.registry.all() if came_with(a)]
@@ -921,14 +939,27 @@ class Setups:
         raise KeyError(f"no site has the alarm {alarm_id!r}")
 
     def _lists(self) -> _Lists:
-        """Which alarms take two people now. A list that can't be read is another version's, and says so in the log."""
+        """Which alarms take two people now. A list that can't be read is another version's, and says so in the log. So does a
+        records file that isn't there: what doesn't need it goes on without."""
         sites = {}
         for s in self.all():
             try:
                 sites[s.site] = SecondPerson.parse(s.setup.get(TWO))
             except ValueError as e:
                 log.error("the alarms that take two people at %s can't be read: %s", s.site, e)
-        return _Lists(self._book(), sites)
+        try:
+            book = self._book()
+        except Exception as e:  # not there, or not YAML
+            log.error("the alarm records file can't be read, so only the setups say which alarms take two people: %s", e)
+            book = _extend(AlarmBook(), self._kept(), self.registry, _changes(self.change_store))
+        return _Lists(book, sites)
+
+    def takes_two(self, alarm_id: str) -> bool:
+        """Whether it takes two people to weaken one of a site's alarms. One that isn't there takes none."""
+        try:
+            return self._lists().longest(*self._came_with(alarm_id)) is not None
+        except KeyError:
+            return False
 
     def _site_alarm(self, a: Asset, monitor: str, kept: list[Kept], lists: _Lists, waits: dict[str, WaitingChange]
                     ) -> dict[str, Any]:  # fmt: skip
@@ -1019,9 +1050,11 @@ class Setups:
         before = own.changed(mine).alarms()
         after = own.changed({m: c for m, c in (mine | {monitor: change}).items() if c}).alarms()
         longest = {m: t for m in own.alarms() if (t := lists.longest(a, m))}
-        later = was is not None and was.until is not None and (until is None or until > was.until)
+        # a forecast that follows a limit goes with it
+        mine_too = [m for m in longest if m == monitor or f"limits:{m.removeprefix('forecast:')}" == monitor]
+        later = was is not None and was.until is not None and until is not None and until > was.until
         hit = [m for m in longest if weaker(m, own.alarms()[m], after.get(m))
-               and (weaker(m, before.get(m), after.get(m)) or (m == monitor and until is not None and later))]  # fmt: skip
+               and (weaker(m, before.get(m), after.get(m)) or (m in mine_too and later))]  # fmt: skip
         if changed and was and until is None and change and any(weaker(m, own.alarms()[m], after.get(m)) for m in longest):
             until = was.until  # a tighter change keeps the end that was agreed
         asks = changed and bool(hit) and agreed is None
@@ -1035,9 +1068,9 @@ class Setups:
             if not dry_run:
                 rows = [self._named(a, m, lists) for m in hit]
                 self._ask("site-alarm", key, change, rows, by, why, until, version=version, site=lists.site_of(a))
-        others = was is not None and monitor in longest and person(was.by) != person(by)
-        taken_off = others and changed and not hit and agreed is None
-        taken_off = taken_off and weaker(monitor, own.alarms()[monitor], before.get(monitor))
+        weak = [m for m in mine_too if was is not None and weaker(m, own.alarms()[m], before.get(m))]
+        others = was is not None and person(was.by) != person(by)
+        taken_off = bool(weak) and others and changed and not hit and agreed is None
         if taken_off and was and not (override and why) and not dry_run:
             raise PermissionError(f"{was.by} turned this off or made it looser, and turns it on again. To do it for them, say "
                                   "override, and why")
@@ -1045,31 +1078,34 @@ class Setups:
             new = Kept(key, a.id, monitor, version + 1, change, now_iso(), by, a.source.get("setup"), why,
                        until if change else None, agreed.agreed if agreed else [])  # fmt: skip
             self._keep_change(a, new)
-            row = self.site_alarm(key)
-            if row["weakened"]:
-                self._tell("weakened", row, row["weakened"])
-            elif was and weaker(monitor, own.alarms()[monitor], before.get(monitor)):
-                how = "overridden" if taken_off else "restored"
-                self._tell("restored", row, {"how": how, "by": by, "why": why, "weakened_by": was.by})
+            for m in mine_too:
+                row = self.site_alarm(f"{a.id}:{m}")
+                if row["weakened"]:
+                    self._tell("weakened", row, row["weakened"])
+                elif was and m in weak:
+                    how = "overridden" if taken_off else "restored"
+                    self._tell("restored", row, {"how": how, "by": by, "why": why, "weakened_by": was.by})
         then = {("waits" if dry_run else "asked"): True} if asks else {}
         return {"changed": changed and (dry_run or not asks), **self.site_alarm(key), **then}
 
     def _keep_change(self, a: Asset, new: Kept) -> None:
         self.change_store.put(new.id, json.dumps(asdict(new)).encode())
         self.refresh()
-        self._rework(a)
+        try:
+            self._rework(a)
+        except Exception as e:  # it is kept, so the next sync puts it to work
+            log.warning("a change to %s isn't in use yet: %s", new.id, e)
 
     def _tell(self, event: str, row: dict[str, Any], more: dict[str, Any]) -> None:
-        """Publish that an alarm that takes two people was weakened, or is back. The change is made by now, so a failure only
-        goes to the log."""
-        if not row["second_person"]:
-            return
+        """Publish that an alarm that takes two people was weakened, or is back."""
         about = {k: row[k] for k in ("id", "asset", "monitor", "name", "site", "record", "priority") if row.get(k)}
         self._say(f"sigint.alarm.{event}", about | {k: v for k, v in more.items() if v}, [row["entity"]], row["id"])
 
     def _say(self, kind: str, data: dict[str, Any], entities: Iterable[str | None], chain: str) -> None:
+        """Publish it, if this process can. The change is made by now, so a failure only goes to the log."""
         try:
-            self.say(kind, data, list(dict.fromkeys(e for e in entities if e)), chain)
+            if self.say is not None:
+                self.say(kind, data, list(dict.fromkeys(e for e in entities if e)), chain)
         except Exception as e:
             log.warning("%s about %s wasn't published: %s", kind, chain, e)
 
@@ -1109,7 +1145,10 @@ class Setups:
         before, after = (_entry_of(s | ({"id": key} if key.startswith(ALARM) else {}), a.id) for s in (old, new))
         if before is None:  # a select, or an entry without an id, has it
             broad = [e for e in old.get("assets") or [] if e.get("select") or not e.get("id")]
+            added = [e for e in new.get("assets") or [] if e not in (old.get("assets") or [])]
             if any(e not in (new.get("assets") or []) for e in broad):
+                return True
+            if any(e.get("id") in (None, a.id) or e.get("select") for e in added):  # it may take the asset over
                 return True
         elif after is None:
             return True
@@ -1121,8 +1160,10 @@ class Setups:
                 return True
             if kind == conditions.NAME and w.conditions != n.conditions:
                 return True
-            if (w.limits.get(role) or {}).get("holds") != (n.limits.get(role) or {}).get("holds"):
-                return True
+            judged_by = ("low", "high", "on_delay", "silent_after", "horizon")  # by weaker(); the rest has to be the same
+            for x, y in ((w.limits.get(role), n.limits.get(role)), (w.forecast.get(role), n.forecast.get(role))):
+                if any((x or {}).get(k) != (y or {}).get(k) for k in {*(x or {}), *(y or {})} - set(judged_by)):
+                    return True
 
         def judged(setup: dict[str, Any]) -> tuple[Any, ...] | None:
             mine = [] if key.startswith(ALARM) else [r for r in book.records if r.setup is None]
@@ -1163,7 +1204,7 @@ class Setups:
             if (had.change, had.version, had.was, had.until, had.why) == (change, version, was, until, said):
                 return had
             self.waiting.drop(had)
-        self.waiting.put(new)
+        self.waiting.put(replace(new, told=self.say is not None))
         self._tell_change("asked", new, by=new.by, why=new.why)
         return new
 
@@ -1247,13 +1288,15 @@ class Setups:
             if over(w.lapses):
                 self.waiting.drop(w)
                 self._tell_change("lapsed", w, why="nobody else agreed in time")
+            elif not w.told and self.say is not None:  # it was asked for in another process, such as the MCP server's
+                self.waiting.put(replace(w, told=True))
+                self._tell_change("asked", w, by=w.by, why=w.why)
+        lists = self._lists()
         for k in _stored_changes(self.change_store):
-            a = self.registry.get(k.asset)
-            if not (k.change and over(k.until)) or a is None or not came_with(a) or not still(k, a):
-                continue
-            self._keep_change(a, replace(k, change=None, version=k.version + 1, at=now_iso(), by=None, until=None, agreed_by=[]))
-            if k.monitor in own_of(a).alarms():
-                self._tell("restored", self.site_alarm(k.id), {"how": "expired", "weakened_by": k.by})
+            try:
+                self._end(k, lists)
+            except Exception as e:  # the others don't wait for this one
+                log.warning("whether the change to %s is over couldn't be settled: %s", k.id, e)
         for asset_id in {k.asset for k in _changes(self.change_store)}:
             a = self.registry.get(asset_id)
             if a is None or not came_with(a):
@@ -1263,6 +1306,23 @@ class Setups:
                     self._rework(a)
             except Exception as e:  # the others don't wait for this one
                 log.warning("what a person changed about %s isn't in use yet: %s", asset_id, e)
+
+    def _end(self, k: Kept, lists: _Lists) -> None:
+        """Take a change back when its time is up. One that weakens an alarm on a list gets an end if it has none."""
+        a = self.registry.get(k.asset)
+        if not k.change or a is None or not came_with(a) or not still(k, a) or k.monitor not in own_of(a).alarms():
+            return
+        row = self._site_alarm(a, k.monitor, [replace(k, until=None)], lists, {})
+        if k.until is None and row["weakened"] and row["longest"]:  # weakened before it was on the list: it ends too
+            self.change_store.put(k.id, json.dumps(asdict(replace(k, until=time_of(None, row["longest"])))).encode())
+        if not over(k.until):
+            return
+        self._keep_change(a, replace(k, change=None, version=k.version + 1, at=now_iso(), by=None, until=None, agreed_by=[]))
+        for m in own_of(a).alarms():
+            follows = m == k.monitor or f"limits:{m.removeprefix('forecast:')}" == k.monitor
+            back = self._site_alarm(a, m, [replace(k, until=None)], lists, {})
+            if follows and back["weakened"] and back["second_person"]:
+                self._tell("restored", back, {"how": "expired", "weakened_by": k.by})
 
     @staticmethod
     def _current(alarm_id: str, old: Setup | None, version: int | None) -> None:

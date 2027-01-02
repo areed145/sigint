@@ -210,7 +210,8 @@ For a listed alarm:
 - **Two people have to want it**: whoever asked, and somebody else who may set alarms up (`may: [setup]`), with
   `POST /ops/waiting-changes/<id>/agree`. An agent or a service can ask, and then two people have to agree. It lapses after 24 hours.
 - **The alarm says so while it is weaker**: `weakened` has `how` (`off` or `looser`), `by`, `agreed_by`, `why` and `until`.
-- **It comes back by itself** at the first run after `until`. Keeping it off for longer is agreed again.
+- **It comes back by itself** at the first run after `until`. Keeping it off for longer is agreed again. An alarm that
+  was already off when it came on the list gets an end too, `longest` from then.
 - **Whoever turned it off turns it on again.** Somebody else has to say `override` and `why`, and the message on Relay names the first person.
 
 The ways around it are held to the same. A setup that leaves the alarm out, loosens it, gives it another record or takes it off the list waits for a second person, and

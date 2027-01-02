@@ -257,6 +257,93 @@ def test_the_files_list_counts_too(state, tmp_path, monkeypatch):
             _setups(state).site_alarms()
 
 
+def test_a_direct_entry_does_not_take_a_selects_asset_over(state):
+    s = _setups(state)
+    wide = {k: v for k, v in WATCHED.items() if k != "id"}
+    setup = {"assets": [wide], "records": [COLD]} | TWO
+    s.put("lake", setup, by="adam")
+    [mine] = [r["id"] for r in s.site_alarms() if "limits" in r["id"]]
+    low = WATCHED | {"id": mine.partition(":")[0], "limits": {"temperature": {"low": -50}}}
+    assert s.put("lake", setup | {"assets": [wide, low]}, by="adam")["asked"]
+    other = {"place": "ha_area=lake/guest_bedroom", "id": "guest", "limits": {"temperature": {"low": 40}}}
+    assert s.put("lake", setup | {"assets": [wide, other]}, by="sam", dry_run=True).get("waits") is None
+
+
+FORECAST = {"temperature": {"horizon": "6h", "window": "2h"}}
+
+
+def test_a_forecasts_window_and_the_limit_it_follows(state, monkeypatch):
+    s = _setups(state)
+    s.said, asset = [], WATCHED | {"forecast": FORECAST}
+    s.say = lambda kind, data, entities, chain: s.said.append((kind, data))
+    setup = {"assets": [asset], "records": [COLD], "second_person": {"alarms": ["bedroom:forecast:*"], "longest": "12h"}}
+    s.put("lake", setup, by="adam")
+    longer = asset | {"forecast": {"temperature": {"horizon": "6h", "window": "3650D"}}}
+    assert s.put("lake", setup | {"assets": [longer]}, by="adam", dry_run=True)["waits"]
+    w = s.change_alarm(LIMIT, {"low": 50, "why": "x"}, 0, by="adam")["waiting"]
+    s.agree(w["id"], "sam")
+    assert s.site_alarm("bedroom:forecast:temperature")["weakened"]["agreed_by"] == ["sam"]
+    with pytest.raises(ValueError, match="12h at most"):
+        s.change_alarm(LIMIT, {"low": 50, "why": "x", "until": "2099-01-01T00:00:00Z"}, 1, by="adam")
+    with pytest.raises(PermissionError):
+        s.restore_alarm(LIMIT, 1, by="sam")
+    _later(monkeypatch, 13)
+    s.sync()
+    assert [k for k, _ in s.said][-3:] == ["sigint.alarm.weakened", "sigint.alarm_change.agreed", "sigint.alarm.restored"]
+    assert s.said[-1][1]["id"] == "bedroom:forecast:temperature"
+
+
+def test_an_asset_that_is_about_another_site_is_still_its_setups(state):
+    s = _setups(state)
+    got = s.put("lake", LAKE | {"assets": [WATCHED | {"site": "shed"}], "second_person": {"alarms": ["room-cold", "gone"]}})
+    assert s.site_alarm(LIMIT)["second_person"] and "'gone'" in " ".join(got["warnings"])
+    assert "room-cold" not in " ".join(got["warnings"])
+
+
+def test_a_records_file_that_is_not_there_stops_nothing(state, monkeypatch):
+    from sigint.ops import Ops
+
+    s = _setups(state)
+    s.put("lake", {"assets": [WATCHED], "records": [COLD]})
+    monkeypatch.setenv("SIGINT_ALARMS", "/nowhere/alarms.yaml")
+    assert Ops(state).set_status("bedroom", "paused").status == "paused" and s.remove("lake")["site"] == "lake"
+
+
+def test_a_change_that_is_kept_is_made_though_its_asset_cannot_be_refitted_yet(s, monkeypatch):
+    def broken(a: Any) -> None:
+        raise OSError("disk")
+
+    w = s.change_alarm(LIMIT, OFF, 0, by="adam")["waiting"]
+    with monkeypatch.context() as m:
+        m.setattr(s, "_rework", broken)
+        assert s.agree(w["id"], "sam")["made"] and s.site_alarm(LIMIT)["pending"]
+    s.sync()
+    assert not s.site_alarm(LIMIT)["pending"] and _limit(s) is None
+    assert "sigint.alarm.weakened" in [k for k, _ in s.said]
+
+
+def test_one_that_was_off_before_it_was_listed_ends_too(state, monkeypatch):
+    s = _setups(state)
+    s.put("lake", {"assets": [WATCHED, GUEST], "records": [COLD]}, by="adam")
+    s.change_alarm(LIMIT, {"on": False}, 0, by="adam")
+    s.sync()
+    assert s.site_alarm(LIMIT)["weakened"]["until"] is None
+    s.put("lake", LAKE, by="adam")
+    s.sync()
+    assert s.site_alarm(LIMIT)["weakened"]["until"]
+    _later(monkeypatch, 13)
+    s.sync()
+    assert s.site_alarm(LIMIT)["on"]
+
+
+def test_what_another_process_was_asked_is_told_by_the_one_that_can(s, state):
+    _setups(state).change_alarm(LIMIT, OFF, 0, by="agent:seer", only_ask=True)
+    assert s.said == []
+    s.sync()
+    s.sync()
+    assert [k for k, _ in s.said] == ["sigint.alarm_change.asked"]
+
+
 def test_its_asset_and_its_monitors_are_no_way_around_it(s, state):
     from sigint.ops import Ops
     from sigint.service.core import MonitorService
@@ -294,6 +381,7 @@ def test_the_routes(state, tmp_path, monkeypatch):
     url = f"/site-alarms/{LIMIT}?version=0"
     assert ask("PUT", url, "adam", json={"on": False}).status_code == 422
     assert ask("PUT", url, "kim", json={"low": 65}).status_code == 403
+    assert ask("PUT", "/site-alarms/nothing:limits:x?version=7", "kim", json={"on": False}).status_code == 403
     got = ask("PUT", url, "adam", json=OFF)
     assert got.status_code == 202 and got.json()["on"]
     w = got.json()["waiting"]["id"]

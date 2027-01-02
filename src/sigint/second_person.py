@@ -140,6 +140,7 @@ class WaitingChange:
     was: str | None = None  # a setup has no version: what it was, in short
     site: str | None = None
     agreed: list[str] = field(default_factory=list)
+    told: bool = False  # whether Relay was told that it waits
 
     @property
     def lapses(self) -> str:
@@ -153,7 +154,7 @@ class WaitingChange:
 
     def to_dict(self) -> dict[str, Any]:
         """What a screen needs. A setup is too long to read there, and is another's to see, so only its alarms are named."""
-        d = {k: v for k, v in asdict(self).items() if k != "was"}
+        d = {k: v for k, v in asdict(self).items() if k not in ("was", "told")}
         if self.what == "setup":
             d["change"] = None if self.change is None else {}
         return d | {"takes_away": self.change is None and self.what != "site-alarm", "lapses": self.lapses, "needs": self.needs}

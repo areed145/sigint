@@ -387,9 +387,15 @@ def ops_router(ops: Ops) -> APIRouter:
                                                    "has; dry_run only checks). 409 when someone changed it since")
     def change_alarm(who: Worker, response: Response, alarm_id: str, body: SiteAlarmBody, version: int, dry_run: bool = False,
                      by: By = None):
-        sent, only_ask = body.model_dump(exclude_unset=True), May.SETUP not in who.may
-        return answered(response, guard(lambda: ops.setups.change_alarm(
-            alarm_id, sent, version, dry_run=dry_run, by=who.named(by), only_ask=only_ask)))
+        def change() -> dict[str, Any]:
+            if only_ask := May.SETUP not in who.may and ops.setups.takes_two(alarm_id):
+                who.needs(May.WORK)
+            else:
+                who.needs(May.SETUP)
+            sent = body.model_dump(exclude_unset=True)
+            return ops.setups.change_alarm(alarm_id, sent, version, dry_run=dry_run, by=who.named(by), only_ask=only_ask)
+
+        return answered(response, guard(change))
 
     @r.delete("/site-alarms/{alarm_id:path}", summary="Take the change to one of a site's alarms back: it is as the site has it")
     def restore_alarm(who: Installer, alarm_id: str, version: int, by: By = None, why: Why = "", override: bool = False):

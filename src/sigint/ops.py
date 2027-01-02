@@ -232,9 +232,9 @@ class Ops:
         """What a thing in Lattice has for an alarm to watch."""
         return self.setups.readings(entity, self.historian(), now=self.now, **where)
 
-    def history(self, tags: list[str], since: str = "1D", points: int = 300) -> dict[str, Any]:
-        """The past of some tags, to chart, with the limits that alarms have on them."""
-        return self.setups.history(tags, self.historian(), since=since, until=self.now, points=points)
+    def history(self, tags: list[str], since: str = "1D", points: int = 300, until: Any = None) -> dict[str, Any]:
+        """The past of some tags, to chart, with the limits that alarms have on them: ``since`` long, up to ``until`` (now)."""
+        return self.setups.history(tags, self.historian(), since=since, until=until or self.now, points=points)
 
     def story(self, event_id: str, add: list[str] | None = None, points: int = 200) -> dict[str, Any]:
         """The readings that belong beside an alert, to draw on one time axis, and in what order they moved."""

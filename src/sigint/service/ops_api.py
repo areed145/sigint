@@ -8,6 +8,7 @@ then ``/ops/onboard/{plan_id}/fit``) returns a job id to poll at ``GET /ops/jobs
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -357,11 +358,12 @@ def ops_router(ops: Ops) -> APIRouter:
     def recovery(body: RecoveryBody):
         return guard(ops.recovery, body.entities, body.since)
 
-    @r.get("/history", summary="The past of some tags (since, up to 31D) to chart, each with its last reading and the limits "
-                               "that alarms have on it")
+    @r.get("/history", summary="The past of some tags (since, up to 31D, until then or now) to chart, each with its last "
+                               "reading and the limits that alarms have on it")
     def history(tag: Annotated[list[str], Query(min_length=1, description="A historian tag, as GET /ops/readings names it")],
-                since: str = "1D", points: Annotated[int, Query(ge=20, le=1000)] = 300):
-        return guard(ops.history, tag, since=since, points=points)
+                since: str = "1D", points: Annotated[int, Query(ge=20, le=1000)] = 300,
+                until: Annotated[datetime | None, Query(description="The end, for a time that is over")] = None):
+        return guard(ops.history, tag, since=since, points=points, until=until)
 
     @r.get("/alarms", summary="The alarms made one at a time, and whether each is being watched")
     def alarms():

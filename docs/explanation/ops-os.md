@@ -347,6 +347,7 @@ day, and it is null when nothing was read. When the historian can't be read, `no
    "limits": [{"alarm": "freezer-warm", "kind": "limits", "low": null, "high": 15.0, "summary": "The freezer is warm", "held": null}]}]}
 ```
 
+- `until=2026-12-20T09:00:00Z` ends it then, to look back at a time that is over. `now` and `at` are then the last reading of that time. The limits are always today's.
 - `drawn` has the lowest, highest and last reading of each stretch of time, `points` stretches in all (300). A stretch with no reading
   isn't in it.
 - `before` is the last reading from before that, however old, when the historian can say. A door that has been shut for a week is

@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `GET /ops/history` takes `until` (#228), for the past as it was at a time that is over: an hour three weeks ago has all its points, and not one or two of three weeks.
 - A reading goes by its `label` in Lattice, where it has one, in `GET /ops/things` and the story of an alert (#220). So a chart says *water in the gas* and not `wet`.
 - `GET /ops/things` looks a step further into a part that has no reading within two steps (#215), so a platform whose equipment is listed by
   system still has its readings.

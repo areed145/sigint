@@ -46,6 +46,7 @@ class Near:
     called: str = ""  # the reading's own name, when Lattice has one
     apart: bool = False  # another here has the same role, so its label names the thing too
     site: str = ""  # the one its name in Lattice begins with
+    says: str = ""  # what people call it, such as "water in the gas": its ``label`` in Lattice, where it has one
 
     @property
     def rank(self) -> int:
@@ -58,9 +59,11 @@ class Near:
 
     @property
     def label(self) -> str:
-        role = self.role.replace("_", " ")
+        role = self.says or self.role.replace("_", " ")
         if self.plain:
             return role
+        if self.says:
+            return f"{self.name.replace('_', ' ')} {role}"
         if self.called:
             return self.called.replace("_", " ").replace(".", " ")
         words = self.name.replace("_", " ")
@@ -79,6 +82,11 @@ class Near:
             "beside": f"also part of {self.of}",
             "dependent": f"depends on {self.of}",
         }[self.why]
+
+
+def said(attributes: dict[str, Any]) -> str:
+    """What people call a reading: its ``label`` in Lattice."""
+    return str(attributes.get("label") or "").strip()
 
 
 def short(name: Any) -> str:
@@ -267,5 +275,7 @@ class _Walk:
                 attrs = row.get("attributes") or {}
                 role = str(attrs[self.reader.cfg.role_attribute])
                 called = row.get("name")
-                out.append(Near(tag, role, attrs.get("unit"), thing, name, why, of, short(called), site=site_of(called)))
+                out.append(
+                    Near(tag, role, attrs.get("unit"), thing, name, why, of, short(called), False, site_of(called), said(attrs))
+                )
         return out

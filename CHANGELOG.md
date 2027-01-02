@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A reading goes by its `label` in Lattice, where it has one, in `GET /ops/things` and the story of an alert (#220). So a chart says *water in the gas* and not `wet`.
 - An important alarm takes two people to turn off (areed145/relay#748). A site lists the alarms under `second_person` in its setup, or in the alarm records
   file. A change that turns one off or makes it looser then waits at `GET /ops/waiting-changes` until somebody else agrees, and the alarm stays on. Once it
   is off, `weakened` says who asked, who agreed, why and until when, and it comes back by itself. A setup that would weaken one waits too, and its asset and

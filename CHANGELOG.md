@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A reading goes by its `label` in Lattice, where it has one, in `GET /ops/things` and the story of an alert (#220). So a chart says *water in the gas* and not `wet`.
 - `GET /ops/things` looks a step further into a part that has no reading within two steps (#215), so a platform whose equipment is listed by
   system still has its readings.
 - An important alarm takes two people to turn off (areed145/relay#748). A site lists the alarms under `second_person` in its setup, or in the alarm records

@@ -374,6 +374,7 @@ day, and it is null when nothing was read. When the historian can't be read, `no
      "moved": {"at": "2026-12-26T12:14:00+00:00", "until": null, "way": "up", "did": "rose"}, "stands": "alert"}]}]}
 ```
 
+`label` is the reading's `label` in Lattice where it has one, such as *water in the gas* for a role `wet`, and its role or its name otherwise.
 `tag` is what `GET /ops/history` takes. At a site with a historian of its own, a reading that no alarm watches comes back with the site
 in front (`field/G1.late`) when Lattice has its tag without one, since nothing else says which historian it is in.
 

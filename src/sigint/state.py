@@ -260,10 +260,17 @@ class SQLiteStore(StateStore):
         with self._conn() as c:
             c.execute(f"CREATE TABLE IF NOT EXISTS {table} (key TEXT PRIMARY KEY, value BLOB, updated REAL)")
 
+    @contextmanager
     def _conn(self):
+        """A connection for one piece of work, committed and then closed. Leaving ``with`` on a connection doesn't close it, and
+        it is part of a reference cycle, so without this its file stays open until the garbage collector comes by."""
         c = sqlite3.connect(self.path, timeout=30)
-        c.execute("PRAGMA journal_mode=WAL")
-        return c
+        try:
+            c.execute("PRAGMA journal_mode=WAL")
+            with c:
+                yield c
+        finally:
+            c.close()
 
     def get(self, key):
         with self._conn() as c:
@@ -284,7 +291,11 @@ class SQLiteStore(StateStore):
 
     def _lease_conn(self):
         c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
-        c.execute("CREATE TABLE IF NOT EXISTS _leases (name TEXT PRIMARY KEY, owner TEXT, expires REAL)")
+        try:
+            c.execute("CREATE TABLE IF NOT EXISTS _leases (name TEXT PRIMARY KEY, owner TEXT, expires REAL)")
+        except BaseException:
+            c.close()
+            raise
         return c
 
     def acquire(self, name, owner, ttl):

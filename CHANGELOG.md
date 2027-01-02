@@ -122,6 +122,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Sigint closes each connection to a SQLite state store when its work is done (#219). Before, its files stayed open until Python's garbage collector came by, so a
+  busy Sigint could pass its limit of open files and fail with "unable to open database file". The look at what is due, every few seconds, reads less too.
 - A reading that no alarm watches, at a site with a historian of its own, has its values in `GET /ops/things` and in an alert's story (#210). Both looked for it in the
   default historian when Lattice has its tag without the site in front. Its `tag` comes back with the site, as `ocant/ESCRAVOS.flow`, and `GET /ops/history` takes it so.
 - An alarm that a mode held back isn't told any more when word of the mode comes after hours without any (#203). After a lost link the readings of that time

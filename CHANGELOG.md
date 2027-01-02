@@ -13,6 +13,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   monitors can't be paused, tuned or removed. Agents may ask with the MCP tool `ask_alarm_change`, and never agree. Relay carries
   `sigint.alarm_change.*`, `sigint.alarm.weakened` and `sigint.alarm.restored`. With no list nothing changes.
 - A change to any of a site's alarms can say `why`, and `until` when it is taken back by itself (areed145/relay#748).
+- What an alarm's thing is part of leaves out a hierarchy whose ontology says `contains: false` (#216), such as what flows to what. So a well isn't under the sales meter's
+  mode, nor grouped with everything else that feeds it. A Lattice that doesn't say it is read as before.
 - `GET /ops/things` says whether each reading `varied` in the last day (#212), so a screen can show a chart that isn't a flat line first.
 - The console's project picker shows a project's label where there is one, and its name where there isn't (areed145/relay#798). The file is Relay's, the same in every piece.
 - A caller can be for exercises only (#201): `exercises: [site, ...]` with `may: [setup]` in the `SIGINT_ACCESS` file. It may set up, read and take away the

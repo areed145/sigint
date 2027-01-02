@@ -91,14 +91,17 @@ def _lasted(minutes: float) -> str:
 
 def _watch(r: Row) -> str:
     """What watches a reading, in words."""
-    unit, by = r["unit"], {str(w["by"]) for w in r["watched"]}
+    unit, states, by = r["unit"], r["states"], {str(w["by"]) for w in r["watched"]}
     ends = []
     for x in r["limits"]:
         if x["kind"] == "limits":
+            on = states and {0: x["low"] is not None and x["low"] > 0, 1: x["high"] is not None and x["high"] < 1}
             ways = (("low", "below"), ("high", "above"))
             sides = [f"{way} {_value(x[side], unit)}" for side, way in ways if x[side] is not None]
+            if on:  # a limit of 0.5 on a switch is a way to say which of the two it is about
+                sides = [f"when {states[i]}" for i, yes in on.items() if yes]
             said = f"alarm {' or '.join(sides)}" + (f", off in {x['held']}" if x["held"] else "")
-            if said not in ends:
+            if sides and said not in ends:
                 ends.append(said)
     if ends:
         return "; ".join(ends)
@@ -118,9 +121,10 @@ def _reading(r: Row, entity: str) -> Row:
         notes.insert(0, f"{moved['did']} lately")
     if alert:
         notes.insert(0, "an alert is open about it")
-    elsewhere = r["entity"] != entity
+    elsewhere, thing = r["entity"] != entity, str(r["thing"] or "")
+    named = not elsewhere or not thing or r["label"].lower().startswith(thing.lower())  # its label says whose it is already
     return {
-        "label": f"{r['thing']}: {r['label']}" if elsewhere and r["thing"] else r["label"],
+        "label": r["label"] if named else f"{thing}: {r['label']}",
         "text": "nothing in the last day" if r["now"] is None else _value(r["now"], r["unit"], r["states"]),
         "note": ", ".join(notes),
         "at": r["at"],

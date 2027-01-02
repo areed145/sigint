@@ -10,7 +10,7 @@ from test_story import NOW, START, _alert, _asset, _garage_past, _Past
 from test_things import _garage, state  # noqa: F401
 
 from sigint import ops as ops_module
-from sigint.cards import number
+from sigint.cards import _watch, number
 
 
 @pytest.fixture
@@ -45,11 +45,17 @@ def test_what_is_open_comes_first_then_the_readings_then_what_was(client):
     assert alert["text"] == "Freezer: temperature past its limit" and alert["tone"] == "warning"
     assert "at 21.4, and its limit is 15" in alert["note"] and alert["at"].endswith("+00:00")
     first = got["readings"]["rows"][0]
-    assert first["label"] == "Freezer: Freezer Temperature" and first["text"].endswith("°F") and first["tone"] == "warning"
+    assert first["label"] == "Freezer Temperature" and first["text"].endswith("°F") and first["tone"] == "warning"
     assert "alarm above 15 °F" in first["note"] and first["to"] == {"kind": "entity", "id": "freezer"}
     assert any("no alarm watches it" in r["note"] for r in got["readings"]["rows"])
     [was] = got["past-alerts"]["rows"]
     assert was["note"] == "warning, lasted 2 hours, a false alarm"
+
+
+def test_a_switch_is_told_in_its_own_words(client):
+    door = {"limits": [{"kind": "limits", "low": None, "high": 0.5, "held": None}], "watched": [], "unit": None}
+    assert _watch(door | {"states": ["shut", "open"]}) == "alarm when open"
+    assert _watch(door | {"states": None}) == "alarm above 0.5"
 
 
 def test_a_thing_it_has_nothing_on_has_no_cards(client):

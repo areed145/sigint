@@ -84,8 +84,6 @@ def _find(reader: LatticeAssets, ref: str) -> EntityReadings:
             raise Unknown(f"Lattice has no single entity for {ref}")
         ent = reader._api(f"/entities/{urllib.parse.quote(eid)}")
         eid, name = str(ent.get("id") or eid), short(ent.get("name"))
-        if reader._tag(ent):  # one that is a reading itself has nothing in it
-            return _with_readings(reader, ent, eid, name, {}, MOST_IN)[0]
         at = pd.Timestamp.now(tz="UTC").isoformat()
 
         def below(i: str) -> dict[str, Any]:

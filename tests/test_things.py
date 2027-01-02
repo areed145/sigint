@@ -75,6 +75,16 @@ def test_a_room_lists_what_is_in_it_with_one_read(state):
     assert nope["readings"] == [] and "nope" in nope["note"]
 
 
+def test_a_thing_with_a_reading_of_its_own_still_has_those_of_what_is_in_it(state):
+    lat = _garage()
+    kind, name, attributes, _ = lat.things["freezer"]
+    lat.things["freezer"] = (kind, name, attributes, {"ha_entity": "lake/freezer.mode"})  # as a well has its mode
+    s = _setups(state, lat)
+    _asset(s)
+    [freezer] = s.things(["freezer"], [], _Past(_garage_past()), NOW)["things"]
+    assert {"lake/freezer.mode", TEMP, POWER} == {r["tag"] for r in freezer["readings"]}
+
+
 def test_a_reading_goes_by_what_lattice_says_people_call_it(state):
     g = _garage()
     g.things["t"][2]["label"] = "air in the freezer"

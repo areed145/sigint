@@ -49,6 +49,7 @@ from .lattice_assets import Fetch, LatticeAssetConfig, LatticeAssets, forecasts_
 from .modes import Modes, things_of
 from .second_person import (
     LONG,
+    SLACK,
     Listed,
     Say,
     SecondPerson,
@@ -68,6 +69,7 @@ from .state import MemoryStore, StateStore, make_store
 
 log = logging.getLogger("sigint.setups")
 TWO = "second_person"
+FILE = "records-file"  # the key that its list is remembered by
 LOOKS = ("namespace", "tag_scheme", "role_attribute", "historian", "exercise")  # what every asset of a setup is read by
 CHANGE_WAIT = 5.0  # seconds a change to an alarm waits for the run that has its asset
 _SITE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -289,6 +291,11 @@ def _entry_of(setup: dict[str, Any], asset_id: str) -> dict[str, Any] | None:
     return next((e for e in entries if e.get("id") == asset_id and not e.get("select")), None)
 
 
+def _follows(monitor: str, changed: str) -> bool:
+    """Whether a change to one alarm is one to the other: a forecast can take its limit from the limit's alarm."""
+    return monitor == changed or f"limits:{monitor.removeprefix('forecast:')}" == changed
+
+
 def _digest(setup: dict[str, Any] | None) -> str:
     return hashlib.sha256(json.dumps(setup, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -296,8 +303,8 @@ def _digest(setup: dict[str, Any] | None) -> str:
 class _Lists:
     """Which alarms take two people: by the records file's list, and that of each site's setup."""
 
-    def __init__(self, book: AlarmBook, sites: dict[str, SecondPerson]) -> None:
-        self.book, self.sites = book, sites
+    def __init__(self, book: AlarmBook, sites: dict[str, SecondPerson], guessed: bool = False) -> None:
+        self.book, self.sites, self.guessed = book, sites, guessed  # guessed: the file had a list, and can't be read now
         self.file: SecondPerson = book.second_person or SecondPerson()
 
     def __bool__(self) -> bool:
@@ -364,6 +371,7 @@ class Setups:
         self.modes = Modes.from_url(state_url)
         self.waiting = Waiting(make_store(state_url, namespace="waiting_changes"))  # for a second person
         self.say: Say | None = None  # publishes what became of an alarm or a change, in the process that can
+        self.file_list = make_store(state_url, namespace="second_person")  # how long the records file's list lets one be off
         self.gone = make_store(state_url, namespace="alarms_gone")  # the last version of each alarm taken away
         # the books in use in this process, brought up to date with each change
         self.books: Callable[[], list[AlarmBook]] = lambda: []
@@ -951,7 +959,10 @@ class Setups:
             book = self._book()
         except Exception as e:  # not there, or not YAML
             log.error("the alarm records file can't be read, so only the setups say which alarms take two people: %s", e)
-            book = _extend(AlarmBook(), self._kept(), self.registry, _changes(self.change_store))
+            had = self.file_list.get(FILE)  # which alarms it named can't be told without its records, so it is all of them
+            every = SecondPerson(("*",), had.decode()) if had else None
+            book = _extend(AlarmBook(second_person=every), self._kept(), self.registry, _changes(self.change_store))
+            return _Lists(book, sites, guessed=every is not None)
         return _Lists(book, sites)
 
     def takes_two(self, alarm_id: str) -> bool:
@@ -1124,7 +1135,7 @@ class Setups:
         then = lists
         if not key.startswith(ALARM):
             given = SecondPerson.parse(new.get(TWO)) if new else SecondPerson()
-            then = _Lists(lists.book, lists.sites | {key: given})
+            then = _Lists(lists.book, lists.sites | {key: given}, lists.guessed)
         out = []
         for a in self.registry.all():
             if a.dropped or not a.source.get("lattice"):
@@ -1143,12 +1154,15 @@ class Setups:
         if any(old.get(k) != new.get(k) for k in LOOKS):
             return True
         before, after = (_entry_of(s | ({"id": key} if key.startswith(ALARM) else {}), a.id) for s in (old, new))
+        # an entry that is new, or changed, may take the asset over: a select's goes to any entry that names its thing, and one
+        # with an id to an entry that is given the same one by its name
+        added = [] if key.startswith(ALARM) else [e for e in new.get("assets") or [] if e not in (old.get("assets") or [])]
+        selects = any(e.get("select") for e in old.get("assets") or [])
+        if any(e.get("select") or not e.get("id") or (before is None and (selects or e["id"] == a.id)) for e in added):
+            return True
         if before is None:  # a select, or an entry without an id, has it
             broad = [e for e in old.get("assets") or [] if e.get("select") or not e.get("id")]
-            added = [e for e in new.get("assets") or [] if e not in (old.get("assets") or [])]
             if any(e not in (new.get("assets") or []) for e in broad):
-                return True
-            if any(e.get("id") in (None, a.id) or e.get("select") for e in added):  # it may take the asset over
                 return True
         elif after is None:
             return True
@@ -1292,6 +1306,8 @@ class Setups:
                 self.waiting.put(replace(w, told=True))
                 self._tell_change("asked", w, by=w.by, why=w.why)
         lists = self._lists()
+        if not lists.guessed:
+            self._keep_file_list(lists.file)
         for k in _stored_changes(self.change_store):
             try:
                 self._end(k, lists)
@@ -1307,21 +1323,34 @@ class Setups:
             except Exception as e:  # the others don't wait for this one
                 log.warning("what a person changed about %s isn't in use yet: %s", asset_id, e)
 
+    def _keep_file_list(self, of_file: SecondPerson) -> None:
+        """Remember that the records file has a list, for when it can't be read."""
+        had, now = self.file_list.get(FILE), of_file.longest.encode() if of_file.alarms else None
+        if now is None and had is not None:
+            self.file_list.delete(FILE)
+        elif now is not None and now != had:
+            self.file_list.put(FILE, now)
+
+    def _most(self, a: Asset, k: Kept, lists: _Lists) -> str | None:
+        """How long a change may last by the alarms on a list that it weakens: its own, and a forecast that follows its limit."""
+        rows = [self._site_alarm(a, m, [replace(k, until=None)], lists, {}) for m in own_of(a).alarms() if _follows(m, k.monitor)]
+        return min((r["longest"] for r in rows if r["weakened"] and r["longest"]), key=pd.Timedelta, default=None)
+
     def _end(self, k: Kept, lists: _Lists) -> None:
         """Take a change back when its time is up. One that weakens an alarm on a list gets an end if it has none."""
         a = self.registry.get(k.asset)
         if not k.change or a is None or not came_with(a) or not still(k, a) or k.monitor not in own_of(a).alarms():
             return
-        row = self._site_alarm(a, k.monitor, [replace(k, until=None)], lists, {})
-        if k.until is None and row["weakened"] and row["longest"]:  # weakened before it was on the list: it ends too
-            self.change_store.put(k.id, json.dumps(asdict(replace(k, until=time_of(None, row["longest"])))).encode())
+        most = None if lists.guessed else self._most(a, k, lists)
+        if most and (k.until is None or pd.Timestamp(k.until) > pd.Timestamp.now(tz="UTC") + pd.Timedelta(most) + SLACK):
+            self.change_store.put(k.id, json.dumps(asdict(replace(k, until=time_of(None, most)))).encode())
+            return
         if not over(k.until):
             return
         self._keep_change(a, replace(k, change=None, version=k.version + 1, at=now_iso(), by=None, until=None, agreed_by=[]))
         for m in own_of(a).alarms():
-            follows = m == k.monitor or f"limits:{m.removeprefix('forecast:')}" == k.monitor
             back = self._site_alarm(a, m, [replace(k, until=None)], lists, {})
-            if follows and back["weakened"] and back["second_person"]:
+            if _follows(m, k.monitor) and back["weakened"] and back["second_person"]:
                 self._tell("restored", back, {"how": "expired", "weakened_by": k.by})
 
     @staticmethod

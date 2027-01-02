@@ -269,6 +269,64 @@ def test_a_direct_entry_does_not_take_a_selects_asset_over(state):
     assert s.put("lake", setup | {"assets": [wide, other]}, by="sam", dry_run=True).get("waits") is None
 
 
+def test_an_entry_that_names_the_same_thing_or_the_same_id_does_not_take_it_over(state):
+    s = _setups(state)
+    low = {"temperature": {"low": -50}}
+    select = {"select": {"kind": "area"}, "id": "{name}", "limits": {"temperature": {"low": 60}}}
+    setup = {"assets": [select], "records": [COLD], "second_person": {"alarms": ["bedroom:*"]}}
+    s.put("lake", setup, by="adam")
+    mine = {"entity": "ha_area=lake/bedroom", "id": "mine", "limits": low}
+    assert s.put("lake", setup | {"assets": [select, mine]}, by="adam")["asked"]
+    one = _setups(state.replace("s.db", "other.db"))
+    named = WATCHED | {"id": "lake-bedroom"}
+    setup = {"assets": [named], "records": [COLD], "second_person": {"alarms": ["lake-bedroom:*"]}}
+    one.put("lake", setup, by="adam")
+    nameless = {"place": WATCHED["place"], "limits": low}
+    assert one.put("lake", setup | {"assets": [nameless, named]}, by="adam")["asked"]
+
+
+def test_a_records_file_that_breaks_does_not_turn_its_list_off(state, tmp_path, monkeypatch):
+    from sigint.ops import Ops
+
+    file = tmp_path / "alarms.yaml"
+    file.write_text("records: []\nsecond_person: {alarms: ['bedroom:*']}\n")
+    monkeypatch.setenv("SIGINT_ALARMS", str(file))
+    s = _setups(state)
+    s.put("lake", {"assets": [WATCHED], "records": [COLD]})
+    s.sync()
+    file.write_text("records: [\n")
+    with pytest.raises(Listed):
+        Ops(state).set_status("bedroom", "paused")
+    assert _setups(state).takes_two(LIMIT)
+    file.write_text("records: []\n")
+    s.sync()
+    assert not _setups(state).takes_two(LIMIT)
+
+
+@pytest.mark.parametrize("listed", ["room-cold", "bedroom:forecast:*"])
+def test_an_end_from_before_it_was_listed_is_no_later_than_the_list_allows(state, listed):
+    s = _setups(state)
+    setup = {"assets": [WATCHED | {"forecast": FORECAST}], "records": [COLD]}
+    s.put("lake", setup, by="adam")
+    s.change_alarm(LIMIT, {"low": 50, "until": "2099-01-01T00:00:00Z"}, 0, by="adam")
+    s.put("lake", setup | {"second_person": {"alarms": [listed]}}, by="adam")
+    s.sync()
+    until = pd.Timestamp(s.site_alarm(LIMIT)["weakened"]["until"])
+    assert until < pd.Timestamp.now(tz="UTC") + pd.Timedelta("25h")
+
+
+def test_whoever_sets_alarms_up_need_not_work_cases_too(state, tmp_path, monkeypatch):
+    from sigint.headless import build
+
+    file = tmp_path / "access.yaml"
+    file.write_text("callers:\n  - {name: installer, token: one, may: [setup]}\n")
+    monkeypatch.setenv("SIGINT_ACCESS", str(file))
+    _setups(state).put("lake", {"assets": [WATCHED], "records": [COLD]})
+    c = TestClient(build(state).app)
+    got = c.put(f"/ops/site-alarms/{LIMIT}?version=0", json={"on": False}, headers={"X-API-Key": "one"})
+    assert got.status_code == 200 and not got.json()["on"]
+
+
 FORECAST = {"temperature": {"horizon": "6h", "window": "2h"}}
 
 

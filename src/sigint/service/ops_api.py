@@ -385,7 +385,7 @@ def ops_router(ops: Ops) -> APIRouter:
 
     @r.put("/site-alarms/{alarm_id:path}", summary="Turn one of a site's alarms off, or change its settings (version 0: nobody "
                                                    "has; dry_run only checks). 409 when someone changed it since")
-    def change_alarm(who: Worker, response: Response, alarm_id: str, body: SiteAlarmBody, version: int, dry_run: bool = False,
+    def change_alarm(who: Reader, response: Response, alarm_id: str, body: SiteAlarmBody, version: int, dry_run: bool = False,
                      by: By = None):
         def change() -> dict[str, Any]:
             if only_ask := May.SETUP not in who.may and ops.setups.takes_two(alarm_id):

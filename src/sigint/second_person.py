@@ -37,6 +37,7 @@ from .state import StateStore
 
 LONGEST = "24h"
 WAITS = pd.Timedelta("24h")  # a change that nobody answered for this long lapses
+SLACK = pd.Timedelta("5min")  # the clock of whoever asks may be off
 LONG = 500  # characters in a reason
 
 
@@ -106,7 +107,7 @@ def time_of(until: Any, longest: str | None = None, now: pd.Timestamp | None = N
         raise ValueError(f"until must be a time with its zone, such as 2026-12-29T18:00:00Z, not {until!r}")
     if end <= now:
         raise ValueError(f"until is in the past: {until}")
-    if most is not None and end > most + pd.Timedelta("5min"):  # the clock of whoever asks may be off
+    if most is not None and end > most + SLACK:
         raise ValueError(f"this alarm can be off, or looser, for {longest} at most, and then it is agreed again")
     return _iso(end)
 

@@ -810,12 +810,13 @@ def test_what_a_thing_is_part_of_comes_from_every_hierarchy_nearest_first():
         return {"id": f"lt-{name.lower()}", "name": name, "kind": "x"}
 
     asked: list[str] = []
-    paths = {"places": [["Field", "Pad", "GL-12"]], "routes": [["North", "GL-12"]], "nothing": [["GL-12"]]}
+    paths = {"places": [["Field", "Pad", "GL-12"]], "routes": [["North", "GL-12"]], "nothing": [["GL-12"]],
+             "flow": [["Sales", "GL-12"]]}
 
     def fetch(url: str) -> Any:
         asked.append(url)
         if url.endswith("/hierarchies"):
-            return {"hierarchies": [{"name": n} for n in paths]}
+            return {"hierarchies": [{"name": n, "contains": n != "flow"} if n != "routes" else {"name": n} for n in paths]}
         return {"paths": [[node(n) for n in p] for p in paths[url.split("/hierarchies/")[1].split("/")[0]]]}
 
     la = LatticeAssets(LatticeAssetConfig(url="http://l"), AssetRegistry(make_store(None)), make_store(None), fetch=fetch)

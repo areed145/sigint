@@ -721,7 +721,7 @@ The mode is the site's own, such as a helper in Home Assistant, and Relay's hub 
 
 One thing can have a mode of its own, such as a well in workover or a nursery at nap time, when Relay's hub is told which reading says
 it (`relay.<hub>.entity_mode.changed`). An alarm goes by the nearest mode: its own thing's, else that of what the thing is part of in
-Lattice's hierarchies, else its site's. A mode that hasn't all the names a record lists is passed over unless it is
+Lattice's hierarchies that contain, else its site's. A mode that hasn't all the names a record lists is passed over unless it is
 one of them now, so a list of `[away]` still
 goes by the house, whatever mode a room in it has. `suppressed` then says whose mode it was, as `entity` and `of`, and
 `GET /ops/modes/things` lists them, and with `?entity=` gives the nearest to one thing. Sigint reads what things are part of at each sync, and keeps it while Lattice is away.

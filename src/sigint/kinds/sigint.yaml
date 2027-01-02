@@ -177,3 +177,85 @@ kinds:
         properties:
           <<: *closed
           class: {enum: [alarm, notice, log]}
+  # What became of an alarm that takes two people to weaken (its site lists it under second_person). ``chain`` is the alarm.
+  - kind: sigint.alarm.weakened
+    description: An alarm that takes two people is off, or has a looser limit than its site gives it
+    versions:
+      1:
+        type: object
+        required: [id, how, by, at]
+        properties:
+          id: {type: string, description: "The alarm, as GET /ops/site-alarms names it"}
+          asset: {type: string}
+          monitor: {type: string}
+          name: {type: string, description: What it watches}
+          site: {type: string}
+          record: {type: string}
+          priority: {enum: [low, normal, high, urgent]}
+          how: {enum: ["off", looser]}
+          by: {type: string, description: Who asked for it}
+          agreed_by: {type: array, items: {type: string}}
+          why: {type: string}
+          at: {type: string}
+          until: {type: string, description: When it comes back by itself}
+  - kind: sigint.alarm.restored
+    description: An alarm that takes two people, and was off or looser, is as its site has it again
+    versions:
+      1:
+        type: object
+        required: [id, how]
+        properties:
+          id: {type: string}
+          asset: {type: string}
+          monitor: {type: string}
+          name: {type: string}
+          site: {type: string}
+          record: {type: string}
+          priority: {enum: [low, normal, high, urgent]}
+          how: {enum: [restored, overridden, expired], description: "overridden: by someone else than weakened_by, who should hear of it. expired: its time was up"}
+          by: {type: string}
+          why: {type: string}
+          weakened_by: {type: string}
+  # A change that would weaken such an alarm, from when it is asked for until it is made or not. One chain of messages each.
+  - kind: sigint.alarm_change.asked
+    description: Somebody asked to weaken an alarm that takes two people, and it waits
+    versions:
+      1: &change
+        type: object
+        required: [change_id, what, target, asked_by, needs, lapses, alarms]
+        properties:
+          change_id: {type: string}
+          what: {enum: [site-alarm, alarm, setup], description: What target is the id of}
+          target: {type: string}
+          takes_away: {type: boolean, description: The alarm or the setup would be gone}
+          site: {type: string}
+          asked_by: {type: string}
+          by: {type: string, description: Who did this}
+          why: {type: string}
+          until: {type: string, description: When the alarm would come back}
+          needs: {type: integer, description: How many more people have to agree}
+          lapses: {type: string, description: When it stops waiting}
+          alarms:
+            type: array
+            description: The alarms that it weakens
+            items:
+              type: object
+              required: [id, name]
+              properties:
+                id: {type: string}
+                name: {type: string}
+                entity: {type: string}
+                site: {type: string}
+                priority: {enum: [low, normal, high, urgent]}
+  - kind: sigint.alarm_change.agreed
+    description: "Somebody agreed. With needs 0 the change was made"
+    versions: {1: *change}
+  - kind: sigint.alarm_change.turned_down
+    description: Somebody else said no, and the alarm stays as it was
+    versions: {1: *change}
+  - kind: sigint.alarm_change.withdrawn
+    description: Whoever asked took it back
+    versions: {1: *change}
+  - kind: sigint.alarm_change.lapsed
+    description: Nobody else agreed in time, or what it changes was changed since
+    versions: {1: *change}

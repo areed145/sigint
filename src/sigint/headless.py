@@ -294,6 +294,8 @@ def build(url: str | None = None, source: str | None = None, every: str = "15min
         watch_sites(h.runner.events, h.runner.registry)
         watch_modes(h.runner, beside=list(h.beside.values()))
         watch_things(h.runner.events.sinks, h.reread)
+        h.ops.setups.say = partial(tell, h.runner.events.sinks)
+    app.state.monitors.refuse = h.ops.setups.refuse_monitor
     app.state.headless = h
     app.state.ops = h.ops
     app.include_router(ops_router(h.ops))
@@ -363,6 +365,15 @@ def listen_for_labels(sinks: list, ops: Any) -> int:
 
                 logging.getLogger("sigint.relay").warning("not listening for triage labels: %s", e)
     return n
+
+
+def tell(sinks: list[Any], kind: str, data: dict[str, Any], entities: list[str], chain: str) -> None:
+    """Publish on Relay what became of an alarm that was weakened, or of a change that waits for a second person."""
+    from .relay_link import RelaySink
+
+    for s in sinks or []:
+        if isinstance(s, RelaySink):
+            s.say(kind, data, entities, chain)
 
 
 def watch_sites(events: Any, registry: Any) -> int:

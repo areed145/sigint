@@ -38,6 +38,11 @@ not sent (:mod:`sigint.modes`).
 Lattice says there when a thing was retired (``lattice.<site>.entity.retired``), and when one is back. Sigint then reads its
 assets from Lattice again, so that it stops watching what is gone and closes its alerts (relay#381).
 
+When an alarm that takes two people is off or has a looser limit, and when it is back, that goes out as
+``sigint.<site>.alarm.weakened`` and ``.restored``. What becomes of a change that waits for a second person
+(:mod:`sigint.second_person`) is ``sigint.<site>.alarm_change.asked``, ``.agreed``, ``.turned_down``, ``.withdrawn`` and
+``.lapsed``. They go through the same outbox.
+
 As a sink URL (``--sink`` or ``SIGINT_SINKS``)::
 
     relay+nats://hub:4222?site=lake                   # user and password from SIGINT_NATS_USER / SIGINT_NATS_PASSWORD
@@ -176,6 +181,20 @@ class Outbox:
             }
             self.store.put(f"msg/{time.time_ns():020d}-{env_id}", json.dumps(msg).encode())
         return env_id
+
+    def say(self, kind: str, data: dict[str, Any], entities: list[str], chain: str) -> None:
+        """Queue something that isn't an alert's. ``chain`` ties it to those before it about the same: they share the
+        correlation of the first, and each names the one before it as its cause."""
+        from relay import new_id
+
+        env_id = new_id()
+        with self._lock:
+            first, last = (v.decode() if (v := self.store.get(f"{k}/{chain}")) else None for k in ("corr", "last"))
+            if first is None:
+                self.store.put(f"corr/{chain}", env_id.encode())
+            self.store.put(f"last/{chain}", env_id.encode())
+            msg = {"id": env_id, "kind": kind, "data": data, "entities": entities, "correlation": first, "causation": last}
+            self.store.put(f"msg/{time.time_ns():020d}-{env_id}", json.dumps(msg).encode())
 
     def correlation(self, alert_id: str) -> str | None:
         """The correlation of an alert's messages: the id of the one that opened it."""
@@ -373,6 +392,12 @@ class RelaySink:
             raise Refused(f"the alert was not sent, and is set aside: {why}")
         if any(msg["id"] == env_id for _, msg in left):  # though older ones may have gone out
             raise ConnectionError("Relay unreachable; the alert is queued and will be sent when it is back")
+
+    def say(self, kind: str, data: dict[str, Any], entities: list[str], chain: str) -> None:
+        """Publish something that isn't an alert, in its turn. It returns at once: whoever changed an alarm doesn't wait for
+        Relay."""
+        self.outbox.say(kind, data, entities, chain)
+        self._start_retry(at_once=True)
 
     @staticmethod
     def _bare(a: Alert, env_id: str) -> dict[str, Any]:

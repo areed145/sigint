@@ -169,11 +169,17 @@ class DocumentLimits:
         own, new = fits[0], {row["way"]: row["value"]}
         if own["site_alarm"]:
             now = self.setups.site_alarm(own["alarm"])
-            self.setups.change_alarm(own["alarm"], (now["change"] or {}) | new, now["version"], by=by)
+            change = (now["change"] or {}) | new
+            if now["second_person"] and self.setups.change_alarm(own["alarm"], change, now["version"], True, by).get("waits"):
+                raise LookupError("it is looser, and this alarm takes two people to weaken: change the alarm itself")
+            self.setups.change_alarm(own["alarm"], change, now["version"], by=by)
         else:
             now = self.setups.alarm(own["alarm"])
             sent = {k: v for k, v in now["alarm"].items() if k != "severity"}
-            self.setups.put_alarm(own["alarm"], sent | {"limit": sent["limit"] | new}, version=now["version"], by=by)
+            sent |= {"limit": sent["limit"] | new}
+            if now["second_person"] and self.setups.put_alarm(own["alarm"], sent, now["version"], True, by).get("waits"):
+                raise LookupError("it is looser, and this alarm takes two people to weaken: change the alarm itself")
+            self.setups.put_alarm(own["alarm"], sent, version=now["version"], by=by)
         return str(own["alarm"])
 
     def _draft(self, row: dict[str, Any], by: str | None) -> str:

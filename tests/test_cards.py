@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import pandas as pd
@@ -9,6 +10,7 @@ import pytest
 from test_story import NOW, START, _alert, _asset, _garage_past, _Past
 from test_things import _garage, state  # noqa: F401
 
+from sigint import cards as cards_module
 from sigint import ops as ops_module
 from sigint.cards import _watch, number
 
@@ -80,11 +82,36 @@ def test_the_alerts_are_there_when_the_readings_are_not(client, monkeypatch):
     got = _cards(client, "freezer")
     assert got["alerts"]["rows"] and got["no-readings"]["rows"][0]["text"].startswith("The readings can't be read now: Lattice")
 
-    import time
 
+def test_a_slow_read_goes_on_and_what_was_read_last_shows_until_then(client, monkeypatch):
+    client.ops.event_log.put(_alert())
     monkeypatch.setattr(ops_module, "CARDS_WAIT", 0.05)
-    monkeypatch.setattr(client.ops.setups, "things", lambda *_, **__: time.sleep(0.3))
-    assert "take too long" in _cards(client, "freezer")["no-readings"]["rows"][0]["text"]
+    whole, go, reads = client.ops.setups.things, threading.Event(), []
+
+    def slow(*a: Any, **kw: Any) -> Any:
+        reads.append(1)
+        go.wait(10)
+        return whole(*a, **kw)
+
+    monkeypatch.setattr(client.ops.setups, "things", slow)
+    for _ in range(2):  # nothing is there yet, and whoever asks again waits for the same read
+        got = _cards(client, "freezer")
+        assert got["no-readings"]["again"] == 2 and "Still reading" in got["no-readings"]["rows"][0]["text"]
+        assert "tone" not in got["no-readings"]["rows"][0] and got["alerts"]["rows"]
+    assert len(reads) == 1
+    monkeypatch.setattr(ops_module, "CARDS_WAIT", 10)
+    go.set()
+    first = _cards(client, "freezer")["readings"]
+    assert "again" not in first and first["rows"][0]["note"].startswith("an alert is open")
+    go.clear()
+    monkeypatch.setattr(ops_module, "CARDS_WAIT", 0.05)
+    assert _cards(client, "freezer")["readings"] == first, "those of the last time, each with its own time"
+    client.ops.event_log.put(_alert(open=False, end=START))
+    after = _cards(client, "freezer")
+    assert "alerts" not in after and "an alert is open" not in str(after["readings"])
+    monkeypatch.setattr(cards_module, "LAST", -1)
+    assert "no-readings" in _cards(client, "freezer"), "but not from long ago"
+    go.set()
 
 
 def test_numbers_as_people_read_them():

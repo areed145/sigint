@@ -386,6 +386,22 @@ class EventLog:
         recs = self.all() if recs is None else recs
         return pd.DataFrame([r.to_dict() for r in recs])
 
+    def ended(self, entities: set[str], limit: int = 50) -> tuple[list[EventRecord], int]:
+        """The newest events about any of ``entities`` that are over and that people were told of, and how many are over."""
+        with self._index.lock:
+            self._fresh_index()
+            briefs = self._index.about("", entities)
+            over = sorted((i for i, b in briefs.items() if not b.open), key=lambda i: briefs[i].end, reverse=True)
+            out: list[EventRecord] = []
+            left = len(over)
+            for i in over:
+                if len(out) == limit:
+                    break
+                got = [r for r in self._read([i]) if not r.open and r.sent and not r.held and not r.same_as]
+                out += got
+                left -= not got
+        return out, left
+
     def _fresh_index(self) -> dict[str, _Brief]:
         """What is known of every event, with those another process added or dropped. Every record is read the first time."""
         ix = self._index

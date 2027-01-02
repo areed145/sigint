@@ -200,6 +200,20 @@ Why = Annotated[str, Query(max_length=500, description="Why, for an alarm that t
 By = Annotated[str | None, Query(description="Who is asking, when the token doesn't say")]
 
 
+def cards_router(ops: Ops) -> APIRouter:
+    """What every piece offers under the same path, which is why it isn't under ``/ops``."""
+    r = APIRouter(tags=["Operations"], dependencies=[Depends(asking)])
+
+    @r.get("/api/cards", summary="What to show about one thing: its open alerts, its readings and its past alerts, as the cards "
+                                 "that every piece offers in one shape")
+    def cards(entity: Annotated[str, Query(min_length=1, description="The thing, by its Lattice id")],
+              inside: Annotated[list[str], Query(max_length=1000, description="The ids of the things in it")] = [],  # noqa: B006
+              namespace: Annotated[str | None, Query(description="Where Lattice has it")] = None) -> dict[str, Any]:
+        return {"cards": ops.cards(entity, inside, namespace)}
+
+    return r
+
+
 def ops_router(ops: Ops) -> APIRouter:
     """The ``/ops`` API over ``ops``: JSON for scripts and CI, and the console's calls for ``sigint --connect``."""
     r = APIRouter(prefix="/ops", tags=["Operations"], dependencies=[Depends(asking)])

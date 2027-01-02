@@ -45,8 +45,9 @@ def state_url(url: str | None = None) -> str:
     return url or os.environ.get("SIGINT_STATE_URL", "sqlite:///sigint_state.db")
 
 
+THINGS_WAIT = 1.5  # seconds before the answer of the last time does: screens give up after two or three
 CARDS_WAIT = 2.0  # seconds: whoever asks for cards gives up after three
-_CARDS = ThreadPoolExecutor(4, thread_name_prefix="cards")
+_CARDS = ThreadPoolExecutor(8, thread_name_prefix="cards")
 
 
 def jsonable(obj: Any) -> Any:
@@ -247,9 +248,14 @@ class Ops:
         return jsonable(self.setups.story(rec, self.event_log.all(), self.historian(), add, self.now, points))
 
     def things(self, entities: list[str], **where: str | None) -> dict[str, Any]:
-        """Things in Lattice with their readings, how each is watched and which stands out."""
-        found = self.setups.things(entities, self.event_log.query(open_only=True), self.historian(), self.now, **where)
-        return dict(jsonable(found))
+        """Things in Lattice with their readings, how each is watched and which stands out. When it takes
+        too long and somebody asked the same a moment ago, it is what they got, where ``at`` and each reading say when."""
+
+        def read() -> Any:
+            return self.setups.things(entities, self.event_log.query(open_only=True), self.historian(), self.now, **where)
+
+        key = ("things", *entities, *sorted((k, v) for k, v in where.items() if v))
+        return dict(jsonable(self._readings.get(key, read, THINGS_WAIT, patient=True)))
 
     def cards(self, entity: str, inside: Iterable[str] = (), namespace: str | None = None) -> list[dict[str, Any]]:
         """What to show about one thing (:mod:`sigint.cards`). When the readings take too long they are those of the

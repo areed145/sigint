@@ -395,6 +395,8 @@ in front (`field/G1.late`) when Lattice has its tag without one, since nothing e
 - One answer has at most 300 readings, and looks at 200 entities below a thing. A thing with more has a `note` that says so, and so
   does one that Lattice doesn't have. When the historian can't be read the `note` beside `things` says why, and what watches each still comes.
 - What is in a thing is asked of Lattice again after 10 minutes. The historian is read once for all of them.
+- An answer that takes more than 1.5 seconds is the one of the last time, when the same was asked in the last ten minutes: the `at` beside `things` says when.
+  A run lets whoever waits for an answer go first, for 10 seconds of a run at most, so many open screens don't hold up the alarms.
 
 ### Say whether things are back
 

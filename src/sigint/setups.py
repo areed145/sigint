@@ -795,7 +795,7 @@ class Setups:
             site = None  # the default historian has them, as Lattice names them
         return {t: f"{site}/{t}" if site and "/" not in t else t for t in tags}
 
-    def _near(self, near: Iterable[Near], namespace: str) -> tuple[Near, ...]:
+    def _near(self, near: Iterable[Near], namespace: str, assets: list[Asset] | None = None) -> tuple[Near, ...]:
         """Readings by the tags they can be read by: as in :meth:`_series`, unless an asset of their own site has the tag. Then
         the asset says which historian it is in, and the alarms on it go by the tag as it is."""
         mine: dict[str, list[str]] = {}
@@ -807,7 +807,7 @@ class Setups:
             return tuple(rows)
         sites = self.read_from()
         held: set[tuple[str, str]] = set()
-        for a in self.registry.all():
+        for a in self.registry.all() if assets is None else assets:
             source = a.source or {}
             site = source.get("setup") if source.get("setup") in sites else source.get("site")
             held |= {(str(site), tag) for tag in a.tags.values()}
@@ -860,10 +860,10 @@ class Setups:
         (:mod:`sigint.things`). ``where`` is as in :meth:`readings`."""
         if not entities:
             raise ValueError("name a thing")
-        reader = self._looks(where, entities[0])
-        found = [t if isinstance(t, str) else replace(t, near=self._near(t.near, reader.cfg.namespace))
+        reader, assets = self._looks(where, entities[0]), self.registry.all()
+        found = [t if isinstance(t, str) else replace(t, near=self._near(t.near, reader.cfg.namespace, assets))
                  for t in self._things.find(reader, entities)]  # fmt: skip
-        return things.of(found, source, self.registry.all(), events, self._book(), self.modes, now)
+        return things.of(found, source, assets, events, self._book(), self.modes, now)
 
     def called(self) -> Callable[[EventRecord], str]:
         """What to call an alert on a card about its thing (:mod:`sigint.cards`)."""
@@ -896,7 +896,7 @@ class Setups:
             kept = next((s.setup for s in self._kept() if s.site == site), None) if site else None
             looks = self._where() if kept is None else {k: kept[k] for k in ("tag_scheme", "role_attribute") if kept.get(k)}
             got = self._around.of(self._reader(key_of("readings"), {**looks, "namespace": space}), rec.entity, assets, watched)
-            return replace(got, near=self._near(got.near, space))
+            return replace(got, near=self._near(got.near, space, assets))
 
         return story.of(rec, source, assets, events, self._book(), self.modes, around, add, now, points)
 

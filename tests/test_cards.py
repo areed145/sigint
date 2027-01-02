@@ -114,5 +114,24 @@ def test_a_slow_read_goes_on_and_what_was_read_last_shows_until_then(client, mon
     go.set()
 
 
+def test_a_slow_answer_about_things_is_the_last_one_or_waits(client, monkeypatch):
+    whole, go, reads = client.ops.setups.things, threading.Event(), []
+
+    def slow(*a: Any, **kw: Any) -> Any:
+        reads.append(1)
+        go.wait(10)
+        return whole(*a, **kw) | {"n": len(reads)}
+
+    monkeypatch.setattr(client.ops.setups, "things", slow)
+    monkeypatch.setattr(ops_module, "THINGS_WAIT", 0.05)
+    threading.Timer(0.3, go.set).start()
+    first = client.ops.things(["freezer"])
+    assert first["things"][0]["readings"], "nobody has asked before, so it waits for as long as it takes"
+    go.clear()
+    assert client.ops.things(["freezer"]) == first
+    threading.Timer(0.3, go.set).start()
+    assert client.ops.things(["freezer", "garage"])["n"] == 3, "another question has no last answer"
+
+
 def test_numbers_as_people_read_them():
     assert [number(v) for v in (1240.4, 61.27, 7.0, 0.04212, -3.456)] == ["1,240", "61.3", "7", "0.0421", "-3.46"]

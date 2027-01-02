@@ -229,6 +229,32 @@ def test_a_thing_with_more_than_is_looked_at_says_so(state, monkeypatch):
     assert len(pad["readings"]) == 15 and "more in it" in pad["note"]
 
 
+def test_a_part_without_a_reading_is_looked_into_a_step_further(state, monkeypatch):
+    lat, past = _pad(3, 2)
+    lat.things |= {"site": _thing("Platform", "platform"), "crane": _thing("Crane")}
+    lat.things["wx"] = _reading("Wind", "wind", tag="wx.wind")
+    lat.rels += [("part_of", i, "site") for i in ("pad", "wx", "crane")]
+    past["wx.wind"] = 12.0
+    s, src = _setups(state, lat), _Past(past)
+    [site] = s.things(["site"], [], src, NOW)["things"]
+    assert {r["tag"] for r in site["readings"]} == set(past.columns) and site["note"] is None
+    assert site["readings"][0]["tag"] == "wx.wind" and site["readings"][1]["thing"] == "GL-00"
+    lat.things["pad0"] = _reading("Pad Pressure", "p", tag="wx.wind2")  # a part with a reading of its own stays as it was
+    lat.rels.append(("part_of", "pad0", "pad"))
+    past["wx.wind2"] = 5.0
+    [site] = _setups(state + "2", lat).things(["site"], [], _Past(past), NOW)["things"]
+    assert {r["tag"] for r in site["readings"]} == {"wx.wind", "wx.wind2"}
+
+
+def test_looking_further_keeps_to_what_may_be_looked_at(state, monkeypatch):
+    lat, past = _pad(3, 2)
+    lat.things["site"] = _thing("Platform", "platform")
+    lat.rels.append(("part_of", "pad", "site"))
+    monkeypatch.setattr(things, "MOST_IN", 7)
+    [site] = _setups(state, lat).things(["site"], [], _Past(past), NOW)["things"]
+    assert len(site["readings"]) == 3 and "more in it" in site["note"]
+
+
 def test_an_alarm_for_silence_watches(state):
     s = _setups(state, _garage())
     _asset(s, temperature={"silent_after": "6h"})

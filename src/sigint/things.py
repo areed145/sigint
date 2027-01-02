@@ -3,9 +3,9 @@
 
 ``GET /ops/things?entity=...`` answers for several things at once with one read of the historian. A thing's readings are its
 own, then those of what is part of it or located in it, two steps down: a room has those of the devices in it, a pad those of its
-wells. Each says what watches it, the alert that is open about it, and whether it ``stands`` out: an alert is open, it is past its
-limit now, or it moved, which is judged as in the story of an alert (:mod:`sigint.moves`). What to show first is for the screen to
-choose.
+wells. A part that has none within those steps, such as a system of a platform, is looked into a step further. Each says what
+watches it, the alert that is open about it, and whether it ``stands`` out: an alert is open, it is past its limit now, or it
+moved, which is judged as in the story of an alert (:mod:`sigint.moves`). What to show first is for the screen to choose.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from __future__ import annotations
 import urllib.error
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import pandas as pd
@@ -84,11 +84,24 @@ def _find(reader: LatticeAssets, ref: str) -> EntityReadings:
             raise Unknown(f"Lattice has no single entity for {ref}")
         ent = reader._api(f"/entities/{urllib.parse.quote(eid)}")
         eid, name = str(ent.get("id") or eid), short(ent.get("name"))
-        got: dict[str, Any] = {}
-        if not reader._tag(ent):  # one that is a reading itself has nothing in it
-            at = pd.Timestamp.now(tz="UTC").isoformat()
-            got = reader._api(f"/entities/{urllib.parse.quote(eid)}/neighbors", type=UP, direction="in", depth=2, at=at)
-        return _with_readings(reader, ent, eid, name, got)
+        if reader._tag(ent):  # one that is a reading itself has nothing in it
+            return _with_readings(reader, ent, eid, name, {}, MOST_IN)[0]
+        at = pd.Timestamp.now(tz="UTC").isoformat()
+
+        def below(i: str) -> dict[str, Any]:
+            return dict(reader._api(f"/entities/{urllib.parse.quote(i)}/neighbors", type=UP, direction="in", depth=2, at=at))
+
+        whole, bare, left = _with_readings(reader, ent, eid, name, below(eid), MOST_IN)
+        near, cut = {n.tag: n for n in whole.near}, whole.cut
+        for part in bare:
+            if left <= 0:
+                cut = True
+                break
+            i = str(part["id"])
+            inner, _, left = _with_readings(reader, part, i, short(part.get("name")), below(i), left)
+            near |= {n.tag: replace(n, of=name) for n in inner.near if n.tag not in near}
+            cut = cut or inner.cut
+        return replace(whole, near=tuple(_named(list(near.values()))), cut=cut)
     except urllib.error.HTTPError as e:
         if e.code in (400, 404):  # 400: it isn't a reference
             raise Unknown(f"Lattice has no {ref}") from e
@@ -97,7 +110,11 @@ def _find(reader: LatticeAssets, ref: str) -> EntityReadings:
         raise ConnectionError(f"Lattice can't be read: {e}") from e
 
 
-def _with_readings(reader: LatticeAssets, ent: dict[str, Any], eid: str, name: str, got: dict[str, Any]) -> EntityReadings:
+def _with_readings(
+    reader: LatticeAssets, ent: dict[str, Any], eid: str, name: str, got: dict[str, Any], most: int
+) -> tuple[EntityReadings, list[dict[str, Any]], int]:
+    """A thing with the readings up to two steps down, its parts that have things in them and no reading within those steps, and
+    how many more entities may be looked at."""
     rows = {str(e["id"]): e for e in got.get("entities") or []} | {eid: ent}
     parents, role_of = parents_of(got), reader.cfg.role_attribute
 
@@ -109,7 +126,7 @@ def _with_readings(reader: LatticeAssets, ent: dict[str, Any], eid: str, name: s
         return no_role and i in holds, parents.get(i) != eid, no_role, str(rows[i].get("name"))
 
     below = sorted((i for i in rows if i != eid), key=order)
-    look = below[:MOST_IN]
+    look = below[:most]
     with ThreadPoolExecutor(8) as pool:
         fulls = dict(zip(look, pool.map(lambda i: reader._api(f"/entities/{urllib.parse.quote(i)}"), look), strict=True))
     near = []
@@ -120,9 +137,15 @@ def _with_readings(reader: LatticeAssets, ent: dict[str, Any], eid: str, name: s
         role = str(attrs.get(role_of) or tag.rsplit("/", 1)[-1].split(".", 1)[-1])
         why, called = ("same", name) if thing == eid else ("inside", short(rows.get(thing, {}).get("name")))
         mine = rows[i].get("name")
-        near.append(Near(tag, role, attrs.get("unit"), thing, called, why, name, short(mine), False, site_of(mine), said(attrs)))
-    cut = len(below) > MOST_IN or len(rows) >= LATTICE_MOST
-    return EntityReadings(eid, name, ent.get("kind"), tuple(_named(list({n.tag: n for n in near}.values()))), cut)
+        near.append(
+            Near(tag, role, attrs.get("unit"), thing, called, why, name, short(mine), site=site_of(mine), says=said(attrs))
+        )
+    cut = len(below) > most or len(rows) >= LATTICE_MOST
+    found = EntityReadings(eid, name, ent.get("kind"), tuple(_named(list({n.tag: n for n in near}.values()))), cut)
+    tagged = {i for i in look if reader._tag(fulls[i])}
+    has = tagged | {parents.get(i) for i in tagged}
+    bare = [rows[i] for i in below if parents.get(i) == eid and i in holds and i not in has]
+    return found, bare, most - len(look)
 
 
 def _tags(a: Asset) -> set[str]:
